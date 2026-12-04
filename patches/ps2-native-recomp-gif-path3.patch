@@ -1,0 +1,53 @@
+diff --git a/runtime/src/gs/gif.cpp b/runtime/src/gs/gif.cpp
+--- a/runtime/src/gs/gif.cpp
++++ b/runtime/src/gs/gif.cpp
+@@ -32,6 +32,7 @@
+ 
+ Path g_paths[4];
+ std::uint32_t g_stat = 0;
++std::uint64_t g_path3_until = 0;
+ std::uint64_t g_tags[4][4];
+ 
+ template <typename Sink>
+@@ -383,6 +384,7 @@
+ 
+ void reset() {
+     g_stat = 0;
++    if (gs::queue::role() == gs::queue::Role::Emulation) g_path3_until = 0;
+     if (hold_here()) {
+         drop_held();
+         g_scan[1] = Path{};  // PATH1's reader belongs to the thread that runs VU1; the vector thread resets its own (reset_path1_scan)
+@@ -442,6 +444,10 @@
+ }
+ 
+ void transfer(int path, const std::uint8_t *data, std::uint32_t qwc) {
++    if (path == 3 && qwc && gs::queue::role() == gs::queue::Role::Emulation && !(g_stat & 3u)) {
++        // Bulk transfers finish synchronously here. Expose Path 3 ownership during the corresponding EE bus time.
++        g_path3_until = std::max(g_path3_until, now() + 32u) + 2ull * qwc;
++    }
+     if (path & kEndPacket) [[unlikely]] {  // the message above, should it come through the vector thread's queue
+         end_runaway_kick(qwc);
+         return;
+@@ -596,7 +602,10 @@
+     // While PATH3 is masked a real GIF holds the stalled channel 2 transfer in its FIFO, and
+     // games wait for FQC to read non-zero before they touch the GS; channel 2 finishes at
+     // once here, so report the FIFO full for as long as the mask is up.
+-    if ((a & 0xF0u) == 0x20u) return g_stat | ((g_stat & 2u) ? 16u << 24 : 0u);
++    if ((a & 0xF0u) == 0x20u) {
++        const std::uint32_t output_path = now() < g_path3_until ? (1u << 9) | (3u << 10) : 0;
++        return g_stat | output_path | ((g_stat & 2u) ? 16u << 24 : 0u);
++    }
+     return 0;
+ }
+ 
+@@ -642,6 +651,7 @@
+     s.pod(g_stat);
+     s.pod(g_tags);
+     s.pod(g_scan);
+-}
+-
+-}
++    if (s.loading()) g_path3_until = 0;
++}
++
++}

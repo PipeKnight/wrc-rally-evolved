@@ -1,6 +1,8 @@
 # WRC: Rally Evolved Recomp
 
-This project builds a native runner for the PlayStation 2 game WRC: Rally Evolved from the user's own DVD image. It uses [ps2-native-recomp v0.0.5](https://github.com/exoteric33/ps2-native-recomp/releases/tag/v0.0.5) to translate the boot ELF into C++ and provide the PS2 runtime.
+This project builds a native runner for the PlayStation 2 game WRC: Rally Evolved from the user's own DVD image. It uses a pinned [ps2-native-recomp snapshot](https://github.com/exoteric33/ps2-native-recomp/tree/157e1781de61c1b338986a8f6350024838c048f1) to translate the boot ELF into C++ and provide the PS2 runtime.
+
+Both tested European revisions reach the language selection screen on Windows 11. Stage completion, audio and save reload are still under investigation.
 
 ## Windows bring-up
 
@@ -15,7 +17,7 @@ Use `-Mode Prepare` to build without opening the game. The disc stays in its ori
 
 ## Disc compatibility
 
-The probe reads `SYSTEM.CNF`, checks that the boot executable is a PS2 ELF and checks the `WRC/DATA/DVD.BIN` and `WRC/DATA/DVD.DAT` entries. It recognizes the documented retail IDs `SCES-53247` and `SCES-53680`. Each distinct boot executable gets its own runner cache. Edition detection and launch do not require a known whole-image checksum.
+The probe reads `SYSTEM.CNF`, checks that the boot executable is a PS2 ELF and checks the `WRC/DATA/DVD.BIN` and `WRC/DATA/DVD.DAT` entries. It recognizes the documented retail IDs `SCES-53247` and `SCES-53680`. It reuses a runner when the ELF matches byte for byte and creates a new cache slot for changed code. The running game always reads the selected image. No disc or executable checksum is needed.
 
 Retail Original and Platinum discs can share `SCES-53247` while having different revision metadata. Identification of an edition and successful native gameplay are separate checks. See the [verification record](docs/windows-probe.md) and [disc list](https://wiki.pcsx2.net/index.php?title=WRC%3A_Rally_Evolved).
 

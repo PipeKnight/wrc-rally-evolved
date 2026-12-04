@@ -1,7 +1,7 @@
-"""Identify a retail WRC: Rally Evolved DVD and fingerprint its boot ELF."""
+"""Identify a WRC: Rally Evolved DVD and select a runner by comparing its boot ELF."""
 
 import argparse
-import hashlib
+import itertools
 import json
 import re
 import struct
@@ -67,8 +67,25 @@ def inspect(image):
         "program": program,
         "version": version,
         "video": video,
-        "elf_key": hashlib.blake2b(elf, digest_size=16).hexdigest(),
-    }
+    }, elf
+
+
+def runner_slot(backend, identity, elf):
+    prefix = f"wrc-{identity['serial'].lower()}-"
+    games = backend / "games"
+    builds = backend / "build"
+    for game in sorted(games.glob(f"{prefix}*")):
+        # Existing numeric slots and older cache directories can both be reused.
+        if not re.fullmatch(r"[a-z0-9-]+", game.name):
+            continue
+        cached = game / "disc" / identity["program"]
+        if cached.is_file() and cached.stat().st_size == len(elf) and cached.read_bytes() == elf:
+            return game.name
+
+    for index in itertools.count(1):
+        name = f"{prefix}{index:04d}"
+        if not (games / name).exists() and not (builds / f"native-{name}").exists():
+            return name
 
 
 def main():
@@ -80,9 +97,12 @@ def main():
     from disc import Image
 
     try:
+        backend = args.backend.resolve()
         image = Image(args.iso)
         with image.file:
-            print(json.dumps(inspect(image)))
+            identity, elf = inspect(image)
+        identity["runner_slot"] = runner_slot(backend, identity, elf)
+        print(json.dumps(identity))
     except (OSError, ValueError, struct.error) as error:
         parser.exit(2, f"WRC disc inspection failed. {error}\n")
 

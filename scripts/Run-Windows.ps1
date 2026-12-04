@@ -15,10 +15,12 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = Join-Path $local 'setup'
-$backend = Join-Path $setup 'ps2-native-recomp-0.0.5'
+$backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
+$runnerRevision = 'gif-path3-1'
+$backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
-$archive = Join-Path $setup 'ps2-native-recomp-v0.0.5.zip'
-$archiveHash = 'CC2C7478463A967A80D058FEAC9359EFCE74683AEE8805E5E8FA4AD1C8C84CD0'
+$archive = Join-Path $setup "ps2-native-recomp-$backendRevision.zip"
+$archiveHash = '4548F2B3354BB7CD10A42E93B1769AC4D21F69A1F22037F41A8B12A3C146DC4E'
 $discPath = (Resolve-Path -LiteralPath $Disc).Path
 if (![IO.File]::Exists($discPath) -or [IO.Path]::GetExtension($discPath) -ine '.iso') {
     throw 'Choose an extracted PS2 DVD ISO.'
@@ -31,20 +33,22 @@ foreach ($entry in [Environment]::GetEnvironmentVariables('Process').GetEnumerat
 
 [void][IO.Directory]::CreateDirectory($setup)
 $lock = [IO.File]::Open((Join-Path $setup '.setup.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+$discHandle = $null
 try {
+    $discHandle = [IO.File]::OpenRead($discPath)
     $env:TEMP = (New-Item -ItemType Directory -Force -Path (Join-Path $local 'temp')).FullName
     $env:TMP = $env:TEMP
     if (!(Test-Path -LiteralPath (Join-Path $backend 'scripts/port.sh') -PathType Leaf)) {
         if (!(Test-Path -LiteralPath $archive -PathType Leaf)) {
             $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -Uri 'https://github.com/exoteric33/ps2-native-recomp/releases/download/v0.0.5/ps2-native-recomp-v0.0.5.zip' -OutFile "$archive.partial" -TimeoutSec 120
+            Invoke-WebRequest -Uri "https://codeload.github.com/exoteric33/ps2-native-recomp/zip/$backendRevision" -OutFile "$archive.partial" -TimeoutSec 120
             if ((Get-FileHash -LiteralPath "$archive.partial").Hash -ne $archiveHash) {
-                throw 'The downloaded backend checksum does not match v0.0.5.'
+                throw 'The downloaded backend archive does not match the pinned snapshot.'
             }
             Move-Item -LiteralPath "$archive.partial" -Destination $archive
         }
         if ((Get-FileHash -LiteralPath $archive).Hash -ne $archiveHash) {
-            throw 'The local backend archive checksum does not match v0.0.5.'
+            throw 'The local backend archive does not match the pinned snapshot.'
         }
         tar.exe -xf $archive -C $setup
         if ($LASTEXITCODE) { throw 'Extracting the backend failed.' }
@@ -61,27 +65,28 @@ try {
         return
     }
     $identity = $identityJson | ConvertFrom-Json
-    $game = 'wrc-' + $identity.serial.ToLowerInvariant() + '-' + $identity.elf_key
+    $game = $identity.runner_slot
     Write-Host "WRC: Rally Evolved $($identity.serial) $($identity.version) ($($identity.video))"
 
     $env:MSYSTEM = 'MINGW64'
     $env:PS2_JOBS = [string]$Jobs
     & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG'
-    $patch = Join-Path $root 'patches/ps2-native-recomp-v0.0.5-windows-setup.patch'
     $env:GIT_CEILING_DIRECTORIES = $setup
-    git -C $backend apply --check --reverse --no-index $patch 2>$null
-    if ($LASTEXITCODE) {
-        git -C $backend apply --check --no-index $patch
-        if ($LASTEXITCODE) { throw 'The Windows compatibility patch does not fit the backend.' }
-        git -C $backend apply --no-index $patch
-        if ($LASTEXITCODE) { throw 'Applying the Windows compatibility patch failed.' }
+    foreach ($patchName in 'ps2-native-recomp-v0.0.5-windows-setup.patch', 'ps2-native-recomp-gif-path3.patch') {
+        $patch = Join-Path $root "patches/$patchName"
+        git -C $backend apply --check --reverse --no-index $patch 2>$null
+        if ($LASTEXITCODE) {
+            git -C $backend apply --no-index $patch
+            if ($LASTEXITCODE) { throw "Could not apply $patchName to the pinned backend." }
+        }
     }
 
     $runnerDirectory = Join-Path $backend "build/native-$game"
     $runner = Join-Path $runnerDirectory 'ps2run.exe'
     $ready = Join-Path $runnerDirectory '.wrc-ready'
     $discUnix = $discPath.Replace('\', '/')
-    if (!(Test-Path -LiteralPath $ready -PathType Leaf) -or !(Test-Path -LiteralPath $runner -PathType Leaf) -or
+    if (!(Test-Path -LiteralPath $ready -PathType Leaf) -or [IO.File]::ReadAllText($ready) -ne $runnerRevision -or
+        !(Test-Path -LiteralPath $runner -PathType Leaf) -or
         !(Test-Path -LiteralPath (Join-Path $runnerDirectory 'SDL2.dll') -PathType Leaf)) {
         Push-Location -LiteralPath $backend
         try {
@@ -89,7 +94,7 @@ try {
             if ($LASTEXITCODE -or !(Test-Path -LiteralPath $runner -PathType Leaf)) {
                 throw 'Native runner build failed.'
             }
-            [IO.File]::WriteAllText($ready, $identity.elf_key)
+            [IO.File]::WriteAllText($ready, $runnerRevision)
         } finally {
             Pop-Location
         }
@@ -104,7 +109,7 @@ try {
     if (!$DataDirectory) { $DataDirectory = Join-Path $local 'player' }
     $player = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($DataDirectory)).FullName
     $logs = [IO.Directory]::CreateDirectory((Join-Path $player 'logs')).FullName
-    $runtime = Join-Path $player "cache/$game"
+    $runtime = Join-Path $player "cache/$backendRevision/$game"
     $env:PS2_EE_LIVE = Join-Path $runtime 'ee'
     $env:PS2_VU_LIVE = Join-Path $runtime 'vu'
     $env:PS2_VU_CXX = Join-Path $toolchain 'llvm-mingw/bin/clang++.exe'
@@ -114,7 +119,8 @@ try {
     if (!$NoSave) { $runnerArgs += '--memcard', (Join-Path $player ("wrc-" + $identity.serial.ToLowerInvariant() + '.ps2')) }
     if ($FrameLimit) { $runnerArgs += '--frames', $FrameLimit.ToString() }
     if ($CaptureFrame) {
-        $runnerArgs += '--frames-dir', (Join-Path $player 'frames'), '--frame-every', '0'
+        $frames = [IO.Directory]::CreateDirectory((Join-Path $player 'frames')).FullName
+        $runnerArgs += '--frames-dir', $frames, '--frame-every', '0'
         foreach ($frame in $CaptureFrame) { $runnerArgs += '--frame-at', $frame.ToString() }
     }
     foreach ($inputPress in $Press) { $runnerArgs += '--press', $inputPress }
@@ -128,6 +134,7 @@ try {
         throw "The runner stopped with exit code $($process.ExitCode)."
     }
 } finally {
+    if ($discHandle) { $discHandle.Dispose() }
     if ($lock) { $lock.Dispose() }
     foreach ($key in [Environment]::GetEnvironmentVariables('Process').Keys) {
         if (!$priorEnvironment.ContainsKey($key)) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') }
