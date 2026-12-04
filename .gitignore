@@ -1,0 +1,8 @@
+/local/
+/build/
+__pycache__/
+*.iso
+*.chd
+*.elf
+*.ps2
+*.state
