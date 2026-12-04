@@ -4,8 +4,8 @@
 
 | Disc | Setup | Native run |
 | --- | --- | --- |
-| `SCES-53247` v2.00, PAL | ISO inspection and Windows x64 build passed | Entered Finland SS1 and Monte Carlo SS1 on Direct3D 12. A separately launched process loaded the saved profile. |
-| `SCES-53247` v1.01, PAL | ISO inspection selected the same Windows runner by exact ELF comparison | Entered Finland SS1 and Monte Carlo SS1 on Direct3D 12. A separately launched process loaded the saved profile. |
+| `SCES-53247` v2.00, PAL | ISO inspection and Windows x64 build passed | Finished Monte Carlo SS1 in 12:44.72 on Direct3D 12. The post-race profile loaded after a full restart. |
+| `SCES-53247` v1.01, PAL | ISO inspection selected the same Windows runner by exact ELF comparison | Finished Monte Carlo SS1 in 12:50.86 on Direct3D 12. The post-race profile loaded after a full restart. |
 | `SCES-53680`, French retail edition | Inspector accepts the retail serial | Requires a complete image for a real test. |
 
 The ZIP and 7z each contained the same 3,691,479,040-byte v2.00 ISO. The separately supplied v1.01 ISO is 3,670,540,288 bytes. Both European discs have the same boot ELF and a 57-file directory listing. `SYSTEM.CNF`, the `DVD.BIN` index and the length of the `DVD.DAT` archive differ. Each launch keeps using the selected disc for assets. Four synthetic tests cover cache reuse across revisions, separate slots for different code of the same size, incomplete builds and reuse of previously prepared runners by exact ELF comparison.
@@ -36,13 +36,19 @@ The intro expands video fields by drawing from a texture into the same GS surfac
 
 The IOP runtime now frees the stack of a temporary module start thread when it returns. A synthetic module test checks both removal of the thread and recovery of the stack memory. The `0x2FE00` allocation from `IOP_SNDM` subsequently succeeded on both discs. Requests for `0xBA200` and `0x86300` still fell back to a smaller `0x8000` buffer. Both revisions supplied nonzero PCM at startup and during the test runs. The logs and chip output are under `local/qa/audio-alloc-v1/` and `local/qa/audio-alloc-v2/`. Full audio parity remains open.
 
-The English console setting restored the menu labels. Each disc wrote a new profile to its own formatted test memory card. A fresh process read each card and reached the main menu without entering a name again. Finland SS1 Parkkola ran on both discs, with a running stage timer, controller response and active SPU2 voices. The v2.00 build also started Monte Carlo SS1 Prunières. The original retail discs and primary player data were untouched. These checks cover saving and reloading the profile. A classified stage finish and cold reload of that stage result remain open.
+The English console setting restored the menu labels. Each disc wrote a new profile to its own formatted test memory card. A fresh process read each card and reached the main menu without entering a name again. Finland SS1 Parkkola ran on both discs, with a running stage timer, controller response and active SPU2 voices. Both editions also started Germany SS1 Bosenberg. The original retail discs and primary player data were untouched.
 
 ## Stage rendering and live translation
 
 A Monte Carlo SS1 trace showed that VU1 sometimes reused the previous triangle strip's final vertex while already sending texture coordinates for the current strip. The runtime now reads the pending XGKICK packet at the next kick or at the end of the VU1 program. On the same Monte Carlo frame, the software trace drew 23,985 triangles before and after the change. The number of triangles with an edge longer than 500 pixels dropped from 22 to zero. The compiled VU1 path also drew zero such triangles in Direct3D 12 on that frame. Both PAL discs were driven on the stage with the fix enabled.
 
 The engine can reload EE code at the same address during a stage. An earlier test spent approximately 47 to 53 seconds on each successive translation at `0x00257220`. The launcher now enables an entry-specific fallback. When native code is still unavailable after a second miss at the same entry, execution there proceeds in the interpreter for the rest of the run. In a v2.00 run with the stage translations removed from the cache, the first compile took 55 seconds. The next miss at that entry logged the interpreter fallback and the game advanced by 1,090 frames. Existing translations continue to run natively.
+
+## Monte Carlo finish and save reload
+
+Both revisions completed all five sectors of Prunières in Single Stage. The local test driver supplied ordinary controller inputs and used the game's Select reset after going off course. The long runs resumed from test checkpoints and used an additional interpreter range for the known live translation site. A separate cache test above exercises the shipped automatic fallback.
+
+The v1.01 run finished in 12:50.86 and the v2.00 run finished in 12:44.72. Each displayed the first-finish Ford Focus RS WRC reward. Accepting the reward through the regular runner wrote the respective test memory card. A new process then booted each revision with the saved card and no emulator state loaded. The Unlocks screen showed three miles driven, 20 total points and 20 unspent points on both cards. The original v2.00 profile showed zero miles and points in the same screen. The Ford Focus RS WRC was available in the car selection menu on both cold boots. The times were slower than the entries in the stage high-score table. These runs verified persistence of completion progress and rewards. Reload of a qualifying stage time remains open.
 
 ## Windows package and display
 

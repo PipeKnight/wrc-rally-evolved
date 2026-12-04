@@ -2,7 +2,7 @@
 
 This project builds a native runner for the PlayStation 2 game WRC: Rally Evolved from the user's own DVD image. It uses a pinned [ps2-native-recomp snapshot](https://github.com/exoteric33/ps2-native-recomp/tree/157e1781de61c1b338986a8f6350024838c048f1) to translate the boot ELF into C++ and provide the PS2 runtime.
 
-Both tested European revisions reach timed stages on Windows 11 and reload a previously created profile from a PS2 memory card image. See the [verification record](docs/windows-probe.md) for the status of stage completion, result reload and audio.
+Both tested European revisions finished Monte Carlo SS1 on Windows 11. After a full restart, both profiles retained the distance and points awarded for the finish. See the [verification record](docs/windows-probe.md) for the stage times, high-score coverage and remaining audio work.
 
 ## Windows preview
 
