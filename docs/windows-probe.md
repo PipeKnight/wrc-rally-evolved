@@ -5,7 +5,7 @@
 | Disc | Setup | Native run |
 | --- | --- | --- |
 | `SCES-53247` v2.00, PAL | ISO inspection and Windows x64 build passed | Entered Finland SS1 and Monte Carlo SS1 on Direct3D 12. A separately launched process loaded the saved profile. |
-| `SCES-53247` v1.01, PAL | ISO inspection selected the same Windows runner by exact ELF comparison | Entered Finland SS1 on Direct3D 12. A separately launched process loaded the saved profile. |
+| `SCES-53247` v1.01, PAL | ISO inspection selected the same Windows runner by exact ELF comparison | Entered Finland SS1 and Monte Carlo SS1 on Direct3D 12. A separately launched process loaded the saved profile. |
 | `SCES-53680`, French retail edition | Inspector accepts the retail serial | Requires a complete image for a real test. |
 
 The ZIP and 7z each contained the same 3,691,479,040-byte v2.00 ISO. The separately supplied v1.01 ISO is 3,670,540,288 bytes. Both European discs have the same boot ELF and a 57-file directory listing. `SYSTEM.CNF`, the `DVD.BIN` index and the length of the `DVD.DAT` archive differ. Each launch keeps using the selected disc for assets. Four synthetic tests cover cache reuse across revisions, separate slots for different code of the same size, incomplete builds and reuse of previously prepared runners by exact ELF comparison.
@@ -38,4 +38,12 @@ The IOP runtime now frees the stack of a temporary module start thread when it r
 
 The English console setting restored the menu labels. Each disc wrote a new profile to its own formatted test memory card. A fresh process read each card and reached the main menu without entering a name again. Finland SS1 Parkkola ran on both discs, with a running stage timer, controller response and active SPU2 voices. The v2.00 build also started Monte Carlo SS1 Prunières. The original retail discs and primary player data were untouched. These checks cover saving and reloading the profile. A classified stage finish and cold reload of that stage result remain open.
 
-Both discs showed stretched polygons on stages. The VU1 interpreter reproduced the defect, and a delayed XGKICK trial did not produce a verified fix. In some runs the backend repeatedly translated a code window at `0x00257220`, causing long pauses. A diagnostic run that interpreted that small range progressed beyond the repeated pauses. Follow-up should verify the graphics and timing before stage and save acceptance.
+## Stage rendering and live translation
+
+A Monte Carlo SS1 trace showed that VU1 sometimes reused the previous triangle strip's final vertex while already sending texture coordinates for the current strip. The runtime now reads the pending XGKICK packet at the next kick or at the end of the VU1 program. On the same Monte Carlo frame, the software trace drew 23,985 triangles before and after the change. The number of triangles with an edge longer than 500 pixels dropped from 22 to zero. The compiled VU1 path also drew zero such triangles in Direct3D 12 on that frame. Both PAL discs were driven on the stage with the fix enabled.
+
+The engine can reload EE code at the same address during a stage. An earlier test spent approximately 47 to 53 seconds on each successive translation at `0x00257220`. The launcher now enables an entry-specific fallback. When native code is still unavailable after a second miss at the same entry, execution there proceeds in the interpreter for the rest of the run. The first translation can still pause the game. Existing translations continue to run natively.
+
+## Windows package and display
+
+The preview contains a portable Windows x64 launcher and an Easy Setup ZIP. The ZIP was extracted into a separate directory and its setup arguments were used to download the toolchain and build the runner from a retail ISO. The launcher inspected both tested ISOs from a path with spaces. On an RTX 4070, the Direct3D 12 launcher created windows at 3840×2160 and 3440×1440 with 4× internal scaling and a 16:9 picture. The output also supports 4:3. Ultrawide windows preserve the configured picture aspect.

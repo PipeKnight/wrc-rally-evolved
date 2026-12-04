@@ -3,10 +3,17 @@ param(
     [Parameter(Mandatory)][string]$Disc,
     [ValidateSet('Inspect', 'Prepare', 'Play')][string]$Mode = 'Play',
     [string]$DataDirectory,
+    [string]$SetupDirectory,
+    [string]$BackendArchive,
     [ValidateRange(1, 16)][int]$Jobs = 8,
     [ValidateRange(0, 100000)][int]$FrameLimit = 0,
+    [ValidateRange(1, 4)][int]$RenderScale,
+    [ValidatePattern('^[0-9]{3,4}x[0-9]{3,4}$')][string]$WindowSize,
     [int[]]$CaptureFrame,
     [string[]]$Press,
+    [switch]$Direct,
+    [switch]$Fullscreen,
+    [switch]$Widescreen,
     [switch]$Headless,
     [switch]$NoSave
 )
@@ -14,12 +21,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
-$setup = Join-Path $local 'setup'
+$setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gif-path3-field-snapshot-iop-1'
+$runnerRevision = 'vu-transfer-live-fallback-window-1'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
-$archive = Join-Path $setup "ps2-native-recomp-$backendRevision.zip"
+$archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
+    Join-Path $setup "ps2-native-recomp-$backendRevision.zip"
+}
 $archiveHash = '4548F2B3354BB7CD10A42E93B1769AC4D21F69A1F22037F41A8B12A3C146DC4E'
 $discPath = (Resolve-Path -LiteralPath $Disc).Path
 if (![IO.File]::Exists($discPath) -or [IO.Path]::GetExtension($discPath) -ine '.iso') {
@@ -36,9 +45,11 @@ $lock = [IO.File]::Open((Join-Path $setup '.setup.lock'), 'OpenOrCreate', 'ReadW
 $discHandle = $null
 try {
     $discHandle = [IO.File]::OpenRead($discPath)
-    $env:TEMP = (New-Item -ItemType Directory -Force -Path (Join-Path $local 'temp')).FullName
+    if ($Mode -eq 'Prepare') { Write-Output 'progress 0.05 Preparing the local tools' }
+    $env:TEMP = [IO.Directory]::CreateDirectory((Join-Path $setup 'temp')).FullName
     $env:TMP = $env:TEMP
     if (!(Test-Path -LiteralPath (Join-Path $backend 'scripts/port.sh') -PathType Leaf)) {
+        if ($Direct) { throw 'Run Prepare before launching this disc.' }
         if (!(Test-Path -LiteralPath $archive -PathType Leaf)) {
             $ProgressPreference = 'SilentlyContinue'
             Invoke-WebRequest -Uri "https://codeload.github.com/exoteric33/ps2-native-recomp/zip/$backendRevision" -OutFile "$archive.partial" -TimeoutSec 120
@@ -55,6 +66,7 @@ try {
     }
     $environment = Join-Path $toolchain 'env.ps1'
     if (!(Test-Path -LiteralPath $environment -PathType Leaf)) {
+        if ($Direct) { throw 'Run Prepare before launching this disc.' }
         & (Join-Path $backend 'scripts/portable.ps1') -Dir $toolchain
     }
     $python = Join-Path $toolchain 'python/python.exe'
@@ -70,14 +82,25 @@ try {
 
     $env:MSYSTEM = 'MINGW64'
     $env:PS2_JOBS = [string]$Jobs
-    & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_LANGUAGE'
+    & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_LANGUAGE', 'PS2_SCALE'
     $env:GIT_CEILING_DIRECTORIES = $setup
+    $git = Join-Path $toolchain 'mingit/cmd/git.exe'
     foreach ($patchName in 'ps2-native-recomp-v0.0.5-windows-setup.patch', 'ps2-native-recomp-gif-path3.patch',
-        'ps2-native-recomp-gs-field-snapshot.patch', 'ps2-native-recomp-iop-loader-stack.patch') {
+        'ps2-native-recomp-gs-field-snapshot.patch', 'ps2-native-recomp-iop-loader-stack.patch',
+        'ps2-native-recomp-track-runtime.patch') {
+        if ($Direct) { break }
         $patch = Join-Path $root "patches/$patchName"
-        git -C $backend apply --check --reverse --no-index $patch 2>$null
-        if ($LASTEXITCODE) {
-            git -C $backend apply --no-index $patch
+        # A reverse-check miss is expected on a clean install. Windows PowerShell
+        # represents Git's stderr as an error record even when it is redirected.
+        try {
+            $ErrorActionPreference = 'Continue'
+            & $git -C $backend apply --check --reverse --no-index $patch 2>$null
+            $applied = $LASTEXITCODE -eq 0
+        } finally {
+            $ErrorActionPreference = 'Stop'
+        }
+        if (!$applied) {
+            & $git -C $backend apply --no-index $patch
             if ($LASTEXITCODE) { throw "Could not apply $patchName to the pinned backend." }
         }
     }
@@ -89,9 +112,10 @@ try {
     if (!(Test-Path -LiteralPath $ready -PathType Leaf) -or [IO.File]::ReadAllText($ready) -ne $runnerRevision -or
         !(Test-Path -LiteralPath $runner -PathType Leaf) -or
         !(Test-Path -LiteralPath (Join-Path $runnerDirectory 'SDL2.dll') -PathType Leaf)) {
+        if ($Direct) { throw 'Run Prepare before launching this disc.' }
         Push-Location -LiteralPath $backend
         try {
-            bash scripts/port.sh $game $discUnix --native-only --no-explore
+            & (Join-Path $toolchain 'mingit/usr/bin/bash.exe') scripts/port.sh $game $discUnix --native-only --no-explore
             if ($LASTEXITCODE -or !(Test-Path -LiteralPath $runner -PathType Leaf)) {
                 throw 'Native runner build failed.'
             }
@@ -101,6 +125,7 @@ try {
         }
     }
     if ($Mode -eq 'Prepare') {
+        Write-Output 'progress 1.0 Ready to play'
         Write-Output $runner
         return
     }
@@ -114,9 +139,15 @@ try {
     $env:PS2_EE_LIVE = Join-Path $runtime 'ee'
     $env:PS2_VU_LIVE = Join-Path $runtime 'vu'
     $env:PS2_VU_CXX = Join-Path $toolchain 'llvm-mingw/bin/clang++.exe'
+    $env:PS2_VU_DEFER_XGKICK = '1'
+    $env:PS2_EE_LIVE_REPEATED_INTERPRET = '1'
     if (!$env:PS2_LANGUAGE) { $env:PS2_LANGUAGE = '1' }
+    if ($RenderScale) { $env:PS2_SCALE = $RenderScale.ToString() }
+    if ($WindowSize) { $env:PS2_WINDOW_SIZE = $WindowSize }
     $runnerArgs = @('--disc', $discUnix, '--game-dir', $player, '--no-record')
     if (!$Headless) { $runnerArgs += '--window' }
+    if ($Fullscreen) { $runnerArgs += '--fullscreen' }
+    if ($Widescreen) { $runnerArgs += '--widescreen' }
     $runnerArgs += if ($identity.video -eq 'PAL') { '--pal' } else { '--ntsc' }
     if (!$NoSave) { $runnerArgs += '--memcard', (Join-Path $player ("wrc-" + $identity.serial.ToLowerInvariant() + '.ps2')) }
     if ($FrameLimit) { $runnerArgs += '--frames', $FrameLimit.ToString() }

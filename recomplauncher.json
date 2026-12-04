@@ -1,0 +1,62 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "PipeKnight/wrc-rally-evolved",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your retail PS2 DVD of WRC: Rally Evolved",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "ids": ["SCES-53247", "SCES-53680"] }
+    }
+  ],
+  "start": {
+    "program": ["WrcRecomp-Windows-x64.exe"],
+    "args": ["--disc", "{input:game}", "--data-dir", "{data}", "--setup-dir", "{data}/cache/setup", "--direct"]
+  },
+  "prepare": {
+    "program": ["WrcRecomp-Windows-x64.exe"],
+    "args": ["--prepare", "--disc", "{input:game}", "--data-dir", "{data}", "--setup-dir", "{data}/cache/setup"],
+    "label": "Build the native runner from your disc"
+  },
+  "settings": [
+    {
+      "id": "display",
+      "label": "Display mode",
+      "in": "args",
+      "choices": [
+        { "label": "Windowed", "args": [] },
+        { "label": "Fullscreen", "args": ["--fullscreen"] },
+        { "label": "4K window", "args": ["--window-size", "3840x2160"] },
+        { "label": "Ultrawide window", "args": ["--window-size", "3440x1440"] }
+      ]
+    },
+    {
+      "id": "aspect",
+      "label": "Picture format",
+      "in": "args",
+      "choices": [
+        { "label": "4:3", "args": [] },
+        { "label": "Request 16:9", "args": ["--widescreen"] }
+      ]
+    },
+    {
+      "id": "render-scale",
+      "label": "Internal resolution",
+      "in": "args",
+      "choices": [
+        { "label": "Automatic", "args": [] },
+        { "label": "2x", "args": ["--render-scale", "2"] },
+        { "label": "3x", "args": ["--render-scale", "3"] },
+        { "label": "4x", "args": ["--render-scale", "4"] }
+      ]
+    }
+  ],
+  "saves": ["{data}/*.ps2", "{data}/keys.ini"],
+  "folders": { "logs": [{ "path": "{data}/logs" }] },
+  "system": { "windows": { "version": "11" } },
+  "exit_codes": {
+    "2": "Choose a readable retail PS2 DVD ISO.",
+    "3": "Setup or launch failed. Open the full log for details."
+  }
+}

@@ -2,7 +2,20 @@
 
 This project builds a native runner for the PlayStation 2 game WRC: Rally Evolved from the user's own DVD image. It uses a pinned [ps2-native-recomp snapshot](https://github.com/exoteric33/ps2-native-recomp/tree/157e1781de61c1b338986a8f6350024838c048f1) to translate the boot ELF into C++ and provide the PS2 runtime.
 
-Both tested European revisions start Finland SS1 on Windows 11 and reload a previously created profile from a PS2 memory card image. Stage completion and result reload are still under investigation.
+Both tested European revisions reach timed stages on Windows 11 and reload a previously created profile from a PS2 memory card image. See the [verification record](docs/windows-probe.md) for the status of stage completion, result reload and audio.
+
+## Windows preview
+
+Download `WrcRecomp-Windows-x64.exe` from [GitHub Releases](https://github.com/PipeKnight/wrc-rally-evolved/releases) and run it from a writable directory. Pick your retail PS2 DVD ISO when prompted. On first setup, the launcher downloads a portable compiler toolchain and builds a runner on your machine. Allow roughly 2 GB of free space for the toolchain and caches in addition to the ISO. Initial translation can pause during the first boot or when entering a stage. Subsequent runs reuse cached translations when possible.
+
+`WrcRecompData` next to the executable stores the memory card, logs and cache. Keep that folder when updating the launcher. Use `--data-dir` to select a different location. The Easy Setup ZIP contains the same executable and its `recomplauncher.json` profile.
+
+```powershell
+.\WrcRecomp-Windows-x64.exe --disc 'C:\Discs\WRC Rally Evolved.iso' --window-size 3840x2160 --render-scale 4 --widescreen
+.\WrcRecomp-Windows-x64.exe --window-size 3440x1440 --render-scale 4
+```
+
+`--window-size` changes the output window. `--render-scale` controls the internal render scale from 1 to 4. The window preserves the 4:3 presentation by default or requests 16:9 with `--widescreen`. An ultrawide window adds side bars and retains that picture aspect. Use `--fullscreen` for desktop fullscreen or `--help` to list options.
 
 ## Windows bring-up
 

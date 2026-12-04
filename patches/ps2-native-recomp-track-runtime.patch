@@ -1,0 +1,162 @@
+diff --git a/runtime/src/vu_micro.cpp b/runtime/src/vu_micro.cpp
+--- a/runtime/src/vu_micro.cpp
++++ b/runtime/src/vu_micro.cpp
+@@ -567,6 +567,21 @@
+     }
+ }
+ 
++thread_local std::uint32_t g_pending_kick = ~0u;
++
++void issue_kick(Unit &u, std::uint32_t address) {
++    static const bool deferred = os::env("PS2_VU_DEFER_XGKICK") == "1";
++    if (g_reference_dry) return;
++    if (!deferred || u.data_qwords != 1024) {
++        xgkick(u, address);
++        return;
++    }
++    // GIF consumes VU1 memory asynchronously. Let the following stores finish before
++    // reading this packet, then hand it off before the next kick reuses the buffer.
++    if (g_pending_kick != ~0u) xgkick(u, g_pending_kick);
++    g_pending_kick = address;
++}
++
+ // A VU branch that reads an integer register the instruction right before it
+ // wrote sees the value from before that write: the integer pipeline commits
+ // after the branch unit reads, and compiled game code counts on it (a loop
+@@ -719,7 +734,7 @@
+         // ITOP in the VIF0. Sharing them lost VU1 its TOP whenever the VIF0 started a program, and gave VU0 whatever VU1 had latched.
+         case 0x68: store_vi(r, it, u.code == g_vu1_code ? g_top : 0u); break;
+         case 0x69: store_vi(r, it, u.code == g_vu1_code ? g_itop : vif::itop(0)); break;
+-        case 0x6C: xgkick(u, r.vi[is]); break;
++        case 0x6C: issue_kick(u, r.vi[is]); break;
+         case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75: case 0x76: case 0x78: case 0x79: case 0x7A: case 0x7C: case 0x7D: case 0x7E:
+             vuops::efu(r, index, fs, fsf);
+             break;
+@@ -1041,7 +1056,14 @@
+ void kick(int unit, std::uint32_t address) {
+     if (g_kick_log && unit == 1) g_kick_log->push_back(address);
+     Unit u = unit_of(unit);
+-    xgkick(u, address);
++    issue_kick(u, address);
++}
++
++void finish_kick() {
++    if (g_pending_kick == ~0u) return;
++    Unit u = unit_of(1);
++    xgkick(u, g_pending_kick);
++    g_pending_kick = ~0u;
+ }
+ 
+ static void current_program(std::uint32_t &entry, std::uint64_t &key, bool &compiled) {
+@@ -1190,6 +1212,7 @@
+         g_chained = -1;
+     }
+     g_chaining = false;
++    finish_kick();
+ }
+ 
+ // PS2_VU_TIME=1: the time stamp counter ticks spent in each compiled vector program, printed when the runner ends (a headless
+@@ -1532,6 +1555,7 @@
+     static const bool exact = std::getenv("PS2_VU_EXACT") != nullptr;
+     if (n == 1 && !exact) { interpret(n, address); return; }
+     run_reference(n, address);
++    if (n == 1) finish_kick();
+ }
+ 
+ void run_reference(int n, std::uint32_t address) {
+diff --git a/runtime/src/dispatch.cpp b/runtime/src/dispatch.cpp
+--- a/runtime/src/dispatch.cpp
++++ b/runtime/src/dispatch.cpp
+@@ -13,6 +13,7 @@
+ #include <fstream>
+ #include <set>
+ #include <unordered_map>
++#include <unordered_set>
+ #include <string>
+ #include <vector>
+ 
+@@ -325,11 +326,16 @@
+     std::uint32_t lo = 0, hi = 0;
+ };
+ InterpRange g_forced;
++std::unordered_set<std::uint32_t> g_live_attempts, g_live_fallback;
++bool g_repeated_live_fallback = false;
+ 
+ }
+ 
+ void read_dispatch_switches() {
+ #ifndef __EMSCRIPTEN__
++    g_repeated_live_fallback = os::env("PS2_EE_LIVE_REPEATED_INTERPRET") == "1";
++    g_live_attempts.clear();
++    g_live_fallback.clear();
+     InterpRange r;
+     if (const char *s = std::getenv("PS2_INTERP_RANGE"); s && *s) {
+         if (std::string(s) == "all") r = {true, 0, 0xFFFFFFFFu};
+@@ -341,8 +347,11 @@
+ #endif
+ }
+ 
+-bool interp_forced_any() { return g_forced.on; }
+-bool interp_forced(std::uint32_t pc) { return g_forced.on && pc - g_forced.lo < g_forced.hi - g_forced.lo; }
++bool interp_forced_any() { return g_forced.on || !g_live_fallback.empty(); }
++bool interp_forced(std::uint32_t pc) {
++    return (g_forced.on && pc - g_forced.lo < g_forced.hi - g_forced.lo) ||
++           (!g_live_fallback.empty() && g_live_fallback.contains(pc));
++}
+ 
+ std::uint32_t modules_epoch() { return g_epoch; }
+ 
+@@ -380,7 +389,7 @@
+     const std::uint32_t pc = c.pc;
+     if (pc & kUnwind) return;
+     if (pc == kHandlerReturn || pc == kIdle) return;
+-    if (g_forced.on && interp_forced(pc)) [[clang::musttail]] return interpret(c, 0u, depth);
++    if (interp_forced(pc)) [[clang::musttail]] return interpret(c, 0u, depth);
+     const UnitInfo *u = unit_for(pc);
+     const std::uint16_t id = u ? u->entries[(pc - u->base) >> 2] : 0;
+     if (!id) {
+@@ -398,7 +407,13 @@
+                 [[clang::musttail]] return mu->function(c, entry, depth);
+             }
+             // Code the build does not have: translate it now, while the game waits, and look again (ee_live.cpp, docs/ee-live.md).
+-            if (translated || !ee::live::translate_missing(pc)) break;
++            if (translated) break;
++            if (g_repeated_live_fallback && ee::live::active() && !g_live_attempts.insert(pc).second) {
++                g_live_fallback.insert(pc);
++                std::fprintf(stderr, "[ee] repeated translation at 0x%08X; interpreting this entry for the rest of the run\n", pc);
++                [[clang::musttail]] return interpret(c, 0u, depth);
++            }
++            if (!ee::live::translate_missing(pc)) break;
+         }
+         record_miss(pc);
+         char reason[64];
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1880,7 +1880,25 @@
+ #endif
+     g_game_title = ps2::os::env("PS2_WINDOW_TITLE");
+     const std::string initial_title = g_game_title.empty() ? g_speed_title : g_game_title + "   |   " + g_speed_title;
+-    g_window = SDL_CreateWindow(initial_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ps2::g_options.widescreen ? 1280 : 960, 720, flags);
++    const std::string requested_size = ps2::os::env("PS2_WINDOW_SIZE");
++    int width = ps2::g_options.widescreen ? 1280 : 960, height = 720;
++    if (!requested_size.empty()) {
++        int w = 0, h = 0;
++        char trailing = '\0';
++        if (std::sscanf(requested_size.c_str(), "%dx%d%c", &w, &h, &trailing) == 2 &&
++            w >= 320 && w <= 7680 && h >= 240 && h <= 4320) {
++            width = w;
++            height = h;
++        } else {
++            std::fprintf(stderr, "[video] invalid window size: %s\n", requested_size.c_str());
++        }
++    }
++    g_window = SDL_CreateWindow(initial_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, flags);
++    if (g_window) {
++        SDL_GetWindowSize(g_window, &width, &height);
++        std::fprintf(stderr, "[video] window %dx%d, picture aspect %s\n", width, height,
++                     ps2::g_options.widescreen ? "16:9" : "4:3");
++    }
+     if (!g_window) {
+         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
+         return false;
