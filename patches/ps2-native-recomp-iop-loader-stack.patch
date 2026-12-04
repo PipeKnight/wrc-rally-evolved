@@ -1,0 +1,105 @@
+diff --git a/runtime/src/iop/kernel.cpp b/runtime/src/iop/kernel.cpp
+--- a/runtime/src/iop/kernel.cpp
++++ b/runtime/src/iop/kernel.cpp
+@@ -359,6 +359,26 @@
+     return true;
+ }
+ 
++void exit_current_thread(Cpu &c, bool remove) {
++    Thread *t = current();
++    if (!t) return;
++    const int id = t->id;
++    t->context = c;
++    t->status = kDormant;
++    auto done = std::move(t->on_exit);
++    t->on_exit = nullptr;
++    if (done) {
++        // The temporary loader thread has returned its result and cannot be started again.
++        done();
++        remove = true;
++    }
++    if (remove) {
++        if (g_current == id) set_current(0);
++        delete_thread(id);
++    }
++    g_switch = true;
++}
++
+ void start_thread(int id, std::uint32_t a0, std::uint32_t a1) {
+     Thread *t = thread(id);
+     if (!t) return;
+@@ -599,16 +619,7 @@
+     g_interrupts.clear();
+     std::memset(&g_cpu, 0, sizeof g_cpu);
+     g_return_stub = hle_stub([](Cpu &) { g_nested_done = true; });
+-    g_exit_stub = hle_stub([](Cpu &c) {
+-        Thread *t = current();
+-        if (!t) return;
+-        t->context = c;
+-        t->status = kDormant;
+-        auto on_exit = std::move(t->on_exit);
+-        t->on_exit = nullptr;
+-        if (on_exit) on_exit();
+-        g_switch = true;
+-    });
++    g_exit_stub = hle_stub([](Cpu &c) { exit_current_thread(c, false); });
+     install_libraries();
+     install_io();
+     install_cdvd();
+diff --git a/runtime/src/iop/kernel.hpp b/runtime/src/iop/kernel.hpp
+--- a/runtime/src/iop/kernel.hpp
++++ b/runtime/src/iop/kernel.hpp
+@@ -86,6 +86,7 @@
+ int create_thread(std::uint32_t entry, std::uint32_t stack_size, int priority, std::uint32_t gp, std::uint32_t attr, std::uint32_t option);
+ void start_thread(int id, std::uint32_t a0, std::uint32_t a1 = 0);
+ bool delete_thread(int id);
++void exit_current_thread(Cpu &c, bool remove);
+ void ready(Thread &t);
+ void block(Cpu &c, WaitKind kind, int id);
+ void wake(Thread &t, std::uint32_t result);
+diff --git a/runtime/src/iop/libs.cpp b/runtime/src/iop/libs.cpp
+--- a/runtime/src/iop/libs.cpp
++++ b/runtime/src/iop/libs.cpp
+@@ -447,23 +447,8 @@
+         start_thread(t->id, arg(c, 1), arg(c, 2));
+         c.r[2] = 0;
+     });
+-    auto exit_thread = [](Cpu &c) {
+-        Thread *t = current();
+-        if (!t) return;
+-        t->context = c;
+-        t->status = kDormant;
+-        auto on_exit = std::move(t->on_exit);
+-        t->on_exit = nullptr;
+-        if (on_exit) on_exit();
+-        reschedule();
+-    };
+-    def("thbase", 8, "ExitThread", exit_thread);
+-    def("thbase", 9, "ExitDeleteThread", [exit_thread](Cpu &c) {
+-        Thread *t = current();
+-        const int id = t ? t->id : 0;
+-        exit_thread(c);
+-        if (id) schedule(now() + 1, Job{kJobDeleteThread, static_cast<std::uint32_t>(id)});
+-    });
++    def("thbase", 8, "ExitThread", [](Cpu &c) { exit_current_thread(c, false); });
++    def("thbase", 9, "ExitDeleteThread", [](Cpu &c) { exit_current_thread(c, true); });
+     auto terminate = [](Cpu &c) {
+         Thread *t = thread(static_cast<int>(arg(c, 0)));
+         if (t && t != current()) {
+diff --git a/tests/iop_thbase.cpp b/tests/iop_thbase.cpp
+--- a/tests/iop_thbase.cpp
++++ b/tests/iop_thbase.cpp
+@@ -97,7 +97,13 @@
+         g_thbase[index] = op & 0x03FFFFFFu;
+     }
+     for (unsigned index : kThsemap) g_thsemap[index] = iop::ram32(stub_address(kThsemap, index, 0x100)) & 0x03FFFFFFu;
++    const auto starters = kernel::thread_ids();
++    check(starters.size() == 1, "loading creates one temporary module start thread");
++    const std::uint32_t startup_stack = starters.empty() ? 0 : kernel::thread(starters.front())->stack_size;
++    const std::uint32_t memory_during_start = kernel::free_total();
+     run();  // finish the module's start thread
++    check(kernel::thread_ids().empty(), "the temporary module start thread is reaped after it returns");
++    check(kernel::free_total() >= memory_during_start + startup_stack, "reaping the module start thread returns its stack memory");
+     g_scratch = kernel::alloc(0x1000);
+ 
+     // 42 GetThreadCurrentPriority: no thread running means the idle thread (127)

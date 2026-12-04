@@ -4,8 +4,8 @@
 
 | Disc | Setup | Native run |
 | --- | --- | --- |
-| `SCES-53247` v2.00, PAL | ISO inspection and Windows x64 build passed | Reached language selection and entered characters on the profile screen with scripted controller input and software rendering. |
-| `SCES-53247` v1.01, PAL | ISO inspection selected the same Windows runner by exact ELF comparison | Reached language selection and entered characters on the profile screen with scripted controller input on Direct3D 12. |
+| `SCES-53247` v2.00, PAL | ISO inspection and Windows x64 build passed | Entered Finland SS1 and Monte Carlo SS1 on Direct3D 12. A separately launched process loaded the saved profile. |
+| `SCES-53247` v1.01, PAL | ISO inspection selected the same Windows runner by exact ELF comparison | Entered Finland SS1 on Direct3D 12. A separately launched process loaded the saved profile. |
 | `SCES-53680`, French retail edition | Inspector accepts the retail serial | Requires a complete image for a real test. |
 
 The ZIP and 7z each contained the same 3,691,479,040-byte v2.00 ISO. The separately supplied v1.01 ISO is 3,670,540,288 bytes. Both European discs have the same boot ELF and a 57-file directory listing. `SYSTEM.CNF`, the `DVD.BIN` index and the length of the `DVD.DAT` archive differ. Each launch keeps using the selected disc for assets. Four synthetic tests cover cache reuse across revisions, separate slots for different code of the same size, incomplete builds and reuse of previously prepared runners by exact ELF comparison.
@@ -28,4 +28,14 @@ The newer backend snapshot reported an unfinished VIF1 interrupt handler on both
 
 The local backend patch exposes Path 3 ownership for an estimated duration when an unmasked transfer submits data. After the patch, v2.00 drew 249,495 GS primitives in a 2,000-frame software run and reached language selection. The v1.01 Direct3D 12 run reached the same screen and handled scripted controller input through the profile name screen in 3,050 frames. A v2.00 software run with a formatted scratch card and scripted input also reached the profile name screen. Runtime logs and captures are local under `local/qa/snapshot-005/`.
 
-Both revisions logged a failed IOP allocation after loading the sound modules and continued into the user interface. The v2.00 software capture showed vertical streaking in the intro video. In a 3,930-frame follow-up, the profile keyboard responded to direction buttons and character selection, but profile confirmation and entry into a stage were not verified. Video playback, audio, special stages and save reload remain open.
+Both revisions initially logged failed IOP allocations after loading the sound modules and continued into the user interface. The v2.00 software capture showed vertical streaking in the intro video. In a 3,930-frame follow-up, the profile keyboard responded to direction buttons and character selection, while labels such as the Enter key were hidden.
+
+## Intro, IOP memory and profile reload
+
+The intro expands video fields by drawing from a texture into the same GS surface. The software renderer now snapshots the source texels for the consecutive expansion sprites and invalidates the snapshot on a texture flush, transfer, state load or the end of the sprite group. Changing IPU DMA completion timing produced identical frames. The software fix removed the widespread vertical streaking on both PAL discs. Captures are under `local/qa/media-v1-sw-feedback/` and `local/qa/media-v2-sw-feedback/`.
+
+The IOP runtime now frees the stack of a temporary module start thread when it returns. A synthetic module test checks both removal of the thread and recovery of the stack memory. The `0x2FE00` allocation from `IOP_SNDM` subsequently succeeded on both discs. Requests for `0xBA200` and `0x86300` still fell back to a smaller `0x8000` buffer. Both revisions supplied nonzero PCM at startup and during the test runs. The logs and chip output are under `local/qa/audio-alloc-v1/` and `local/qa/audio-alloc-v2/`. Full audio parity remains open.
+
+The English console setting restored the menu labels. Each disc wrote a new profile to its own formatted test memory card. A fresh process read each card and reached the main menu without entering a name again. Finland SS1 Parkkola ran on both discs, with a running stage timer, controller response and active SPU2 voices. The v2.00 build also started Monte Carlo SS1 Prunières. The original retail discs and primary player data were untouched. These checks cover saving and reloading the profile. A classified stage finish and cold reload of that stage result remain open.
+
+Both discs showed stretched polygons on stages. The VU1 interpreter reproduced the defect, and a delayed XGKICK trial did not produce a verified fix. In some runs the backend repeatedly translated a code window at `0x00257220`, causing long pauses. A diagnostic run that interpreted that small range progressed beyond the repeated pauses. Follow-up should verify the graphics and timing before stage and save acceptance.

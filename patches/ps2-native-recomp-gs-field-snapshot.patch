@@ -1,0 +1,109 @@
+diff --git a/runtime/src/gs/gs.cpp b/runtime/src/gs/gs.cpp
+--- a/runtime/src/gs/gs.cpp
++++ b/runtime/src/gs/gs.cpp
+@@ -909,6 +909,7 @@
+     case 0x3B: s.texa = value; break;
+     case 0x3D: s.fogcol = value; break;
+     case 0x3F:
++        if (cpu_raster()) raster::texflush();
+ #ifdef PS2_GPU
+         if (gpu_on()) gpu::texflush();
+ #endif
+@@ -931,6 +932,7 @@
+     case 0x51: s.trxpos = value; break;
+     case 0x52: s.trxreg = value; break;
+     case 0x53:
++        if (cpu_raster() && ((value & 3u) == 0u || (value & 3u) == 2u)) raster::texflush();
+         if (trace_display()) {
+             std::fprintf(stderr, "[gs] trx dir %llu buf 0x%016llX pos 0x%016llX reg 0x%016llX\n", static_cast<unsigned long long>(value & 3u),
+                          static_cast<unsigned long long>(s.bitbltbuf), static_cast<unsigned long long>(s.trxpos), static_cast<unsigned long long>(s.trxreg));
+@@ -2113,6 +2115,7 @@
+ void render_state(ps2::state::Stream &s) {
+     flush_and_wait();
+     if (s.loading()) {
++        raster::texflush();
+         // What was read back from the picture memory of the program that has run on is not the picture memory that is loaded now: the
+         // copies kept to answer the next read (and the ranges that are read a frame late) start again, as in a program that was
+         // started to load the state.
+diff --git a/runtime/src/gs/raster.cpp b/runtime/src/gs/raster.cpp
+--- a/runtime/src/gs/raster.cpp
++++ b/runtime/src/gs/raster.cpp
+@@ -5,6 +5,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <vector>
+ 
+ namespace ps2::gs::raster {
+ 
+@@ -38,7 +39,14 @@
+     std::uint32_t fogcol;
+     int scanmsk;
+     const std::uint32_t *clut;
++    const std::uint32_t *feedback{};
+ };
++
++struct Feedback {
++    std::vector<std::uint32_t> texels;
++    std::uint32_t base{}, stride{}, width{}, height{};
++    bool valid = false;
++} g_feedback;
+ 
+ struct Attr {
+     float r, g, b, a, s, t, q, f;
+@@ -66,7 +74,8 @@
+     };
+     x = wrap(x, 1 << s.tw, s.wms, s.minu, s.maxu);
+     y = wrap(y, 1 << s.th, s.wmt, s.minv, s.maxv);
+-    const std::uint32_t raw = read_pixel(s.tpsm, s.tbp, s.tbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
++    const std::uint32_t raw = s.feedback ? s.feedback[static_cast<std::size_t>(y) * (1u << s.tw) + x] :
++                                       read_pixel(s.tpsm, s.tbp, s.tbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
+     switch (s.tpsm) {
+     case PSMCT32: case PSMZ32: return raw;
+     case PSMCT24: case PSMZ24: return (raw & 0xFFFFFFu) | (((s.aem && !(raw & 0xFFFFFFu)) ? 0u : s.ta0) << 24);
+@@ -563,10 +572,32 @@
+ 
+ Probe g_probe;
+ 
+-void reset() {}
++void reset() { texflush(); }
++
++void texflush() { g_feedback.valid = false; }
+ 
+ void draw(const State &st, const Vertex *v, int count) {
+-    const Setup s = make_setup(st);
++    Setup s = make_setup(st);
++    // Field expansion sprites sample a texture in the same surface they write.
++    // Keep the source texels for the group of sprites until the GS texture cache is flushed.
++    if ((st.prim & 7u) == 6u && s.tme && s.fst && !s.mip && !s.abe && s.tpsm == PSMCT32 &&
++        s.fpsm == PSMCT32 && s.tbp == s.fbp && s.tbw == s.fbw && s.wms <= 1 && s.wmt <= 1 &&
++        v[1].y > v[0].y && v[1].v > v[0].v && v[1].y - v[0].y > v[1].v - v[0].v) {
++        const std::uint32_t width = 1u << s.tw, height = 1u << s.th;
++        Feedback &source = g_feedback;
++        if (!source.valid || source.base != s.tbp || source.stride != s.tbw || source.width != width || source.height != height) {
++            source.texels.resize(static_cast<std::size_t>(width) * height);
++            for (std::uint32_t y = 0; y < height; ++y)
++                for (std::uint32_t x = 0; x < width; ++x)
++                    source.texels[static_cast<std::size_t>(y) * width + x] = read_pixel(PSMCT32, s.tbp, s.tbw, x, y);
++            source.base = s.tbp;
++            source.stride = s.tbw;
++            source.width = width;
++            source.height = height;
++            source.valid = true;
++        }
++        s.feedback = source.texels.data();
++    } else g_feedback.valid = false;
+     switch (st.prim & 7u) {
+     case 0: {
+         const Attr a = attr_of(s, v[0]);
+diff --git a/runtime/src/gs/raster.hpp b/runtime/src/gs/raster.hpp
+--- a/runtime/src/gs/raster.hpp
++++ b/runtime/src/gs/raster.hpp
+@@ -5,6 +5,7 @@
+ namespace ps2::gs::raster {
+ 
+ void reset();
++void texflush();
+ // Pixel history for the draw trace (gs.cpp): with PS2_TRACE_PIXEL=<x>,<y>, every primitive of a traced frame that reaches
+ // that pixel of whatever buffer it draws to prints what happened there (software renderer only: PS2_GS=cpu).
+ struct Probe {

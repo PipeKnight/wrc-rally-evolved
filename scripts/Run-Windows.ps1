@@ -16,7 +16,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = Join-Path $local 'setup'
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gif-path3-1'
+$runnerRevision = 'gif-path3-field-snapshot-iop-1'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = Join-Path $setup "ps2-native-recomp-$backendRevision.zip"
@@ -70,9 +70,10 @@ try {
 
     $env:MSYSTEM = 'MINGW64'
     $env:PS2_JOBS = [string]$Jobs
-    & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG'
+    & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_LANGUAGE'
     $env:GIT_CEILING_DIRECTORIES = $setup
-    foreach ($patchName in 'ps2-native-recomp-v0.0.5-windows-setup.patch', 'ps2-native-recomp-gif-path3.patch') {
+    foreach ($patchName in 'ps2-native-recomp-v0.0.5-windows-setup.patch', 'ps2-native-recomp-gif-path3.patch',
+        'ps2-native-recomp-gs-field-snapshot.patch', 'ps2-native-recomp-iop-loader-stack.patch') {
         $patch = Join-Path $root "patches/$patchName"
         git -C $backend apply --check --reverse --no-index $patch 2>$null
         if ($LASTEXITCODE) {
@@ -113,6 +114,7 @@ try {
     $env:PS2_EE_LIVE = Join-Path $runtime 'ee'
     $env:PS2_VU_LIVE = Join-Path $runtime 'vu'
     $env:PS2_VU_CXX = Join-Path $toolchain 'llvm-mingw/bin/clang++.exe'
+    if (!$env:PS2_LANGUAGE) { $env:PS2_LANGUAGE = '1' }
     $runnerArgs = @('--disc', $discUnix, '--game-dir', $player, '--no-record')
     if (!$Headless) { $runnerArgs += '--window' }
     $runnerArgs += if ($identity.video -eq 'PAL') { '--pal' } else { '--ntsc' }

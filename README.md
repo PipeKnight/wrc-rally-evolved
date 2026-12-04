@@ -2,7 +2,7 @@
 
 This project builds a native runner for the PlayStation 2 game WRC: Rally Evolved from the user's own DVD image. It uses a pinned [ps2-native-recomp snapshot](https://github.com/exoteric33/ps2-native-recomp/tree/157e1781de61c1b338986a8f6350024838c048f1) to translate the boot ELF into C++ and provide the PS2 runtime.
 
-Both tested European revisions reach the language selection screen on Windows 11. Stage completion, audio and save reload are still under investigation.
+Both tested European revisions start Finland SS1 on Windows 11 and reload a previously created profile from a PS2 memory card image. Stage completion and result reload are still under investigation.
 
 ## Windows bring-up
 
@@ -14,6 +14,8 @@ Use Windows x64, PowerShell and Git. The script downloads the pinned backend and
 ```
 
 Use `-Mode Prepare` to build without opening the game. The disc stays in its original location. By default, saves and settings go under `local/player/`. Set `-DataDirectory` to use another directory.
+
+The runner starts with English as the emulated console language so the initial menus show their labels. Choose the game language on the game's language screen.
 
 ## Disc compatibility
 
