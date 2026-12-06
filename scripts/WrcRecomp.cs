@@ -7,9 +7,17 @@ using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
 
+[assembly: AssemblyTitle("WRC: Rally Evolved Recomp")]
+[assembly: AssemblyDescription("Portable launcher for WRC: Rally Evolved Recomp")]
+[assembly: AssemblyCompany("PipeKnight")]
+[assembly: AssemblyProduct("WRC: Rally Evolved Recomp")]
+[assembly: AssemblyVersion(WrcRecomp.Version + ".0")]
+[assembly: AssemblyFileVersion(WrcRecomp.Version + ".0")]
+[assembly: AssemblyInformationalVersion(WrcRecomp.Version)]
+
 internal static class WrcRecomp
 {
-    private const string Version = "0.1.0-preview.1";
+    internal const string Version = "0.2.0";
     private const string Backend = "ps2-native-recomp-157e1781de61c1b338986a8f6350024838c048f1.zip";
     private const string Help =
         "WRC: Rally Evolved Recomp\n\n" +
@@ -96,6 +104,19 @@ internal static class WrcRecomp
         if (direct && mode != "Play") throw new ArgumentException("--direct is a play option.");
 
         string support = InstallSupport(data);
+        if (direct)
+        {
+            string python = Path.Combine(setup, "portable", "python", "python.exe");
+            if (!File.Exists(python)) throw new IOException("Run --prepare with this disc before using --direct.");
+            var prepared = new List<string> {
+                "-B", "-I", Path.Combine(support, "scripts", "Run-PreparedWindows.py"),
+                "-Disc", Path.GetFullPath(disc), "-DataDirectory", data, "-SetupDirectory", setup
+            };
+            prepared.AddRange(options);
+            if (fullscreen) prepared.Add("-Fullscreen");
+            return RunProcess(python, prepared, data);
+        }
+
         var command = new List<string> {
             "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(support, "scripts", "Run-Windows.ps1"),
             "-Disc", Path.GetFullPath(disc), "-Mode", mode, "-DataDirectory", data, "-SetupDirectory", setup,
@@ -103,9 +124,14 @@ internal static class WrcRecomp
         };
         command.AddRange(options);
         if (fullscreen) command.Add("-Fullscreen");
-        if (direct) command.Add("-Direct");
         if (mode != "Inspect") File.WriteAllText(lastDisc, Path.GetFullPath(disc), Encoding.UTF8);
-        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) {
+        string powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        return RunProcess(powershell, command, data);
+    }
+
+    private static int RunProcess(string program, List<string> command, string data)
+    {
+        var start = new ProcessStartInfo(program) {
             UseShellExecute = false,
             Arguments = String.Join(" ", command.ConvertAll(Quote)),
             WorkingDirectory = data
@@ -115,7 +141,7 @@ internal static class WrcRecomp
         using (var process = Process.Start(start))
         {
             process.WaitForExit();
-            return process.ExitCode == 0 ? 0 : 3;
+            return process.ExitCode;
         }
     }
 

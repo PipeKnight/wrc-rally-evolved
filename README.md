@@ -4,11 +4,13 @@ This project builds a native runner for the PlayStation 2 game WRC: Rally Evolve
 
 Both tested European revisions finished Monte Carlo SS1 on Windows 11. After a full restart, both profiles retained the distance and points awarded for the finish. See the [verification record](docs/windows-probe.md) for the stage times, high-score coverage and remaining audio work.
 
-## Windows preview
+## Windows release
 
 Download `WrcRecomp-Windows-x64.exe` from [GitHub Releases](https://github.com/PipeKnight/wrc-rally-evolved/releases) and run it from a writable directory. Pick your retail PS2 DVD ISO when prompted. On first setup, the launcher downloads a portable compiler toolchain and builds a runner on your machine. Allow roughly 2 GB of free space for the toolchain and caches in addition to the ISO. Initial translation can pause during the first boot or when entering a stage. Subsequent runs reuse cached translations when possible.
 
 `WrcRecompData` next to the executable stores the memory card, logs and cache. Keep that folder when updating the launcher. Use `--data-dir` to select a different location. The Easy Setup ZIP contains the same executable and its `recomplauncher.json` profile.
+
+Release packages are built on GitHub Actions without an executable packer. Use the accompanying `SHA256SUMS` to verify the downloads. Direct launch of an already prepared disc starts the native runner without PowerShell. First-time setup still uses PowerShell to provision the pinned toolchain and build the runner locally. RecompLauncher handles package updates when it manages the installation.
 
 ```powershell
 .\WrcRecomp-Windows-x64.exe --disc 'C:\Discs\WRC Rally Evolved.iso' --window-size 3840x2160 --render-scale 4 --widescreen

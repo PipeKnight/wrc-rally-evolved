@@ -1,0 +1,65 @@
+name: Release packages
+
+on: [pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Test disc cache selection and validate the Easy Setup profile
+        shell: pwsh
+        run: |
+          python -B scripts/test_runner_slot.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force build/ci | Out-Null
+          Invoke-WebRequest 'https://recomplauncher.com/schema/recomplauncher.json' -OutFile build/ci/schema.json
+          python -m pip install jsonschema==4.23.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -c "import json, jsonschema; from pathlib import Path; jsonschema.validate(json.loads(Path('recomplauncher.json').read_text(encoding='utf-8')), json.loads(Path('build/ci/schema.json').read_text(encoding='utf-8')))"
+          exit $LASTEXITCODE
+      - name: Build and verify the portable EXE and Easy Setup ZIP
+        shell: pwsh
+        run: |
+          $archive = 'build/ci/backend.zip'
+          Invoke-WebRequest 'https://codeload.github.com/exoteric33/ps2-native-recomp/zip/157e1781de61c1b338986a8f6350024838c048f1' -OutFile $archive
+          ./scripts/New-WindowsPreview.ps1 -BackendArchive $archive -Destination build/ci/release
+          $exe = Get-Item -LiteralPath 'build/ci/release/WrcRecomp-Windows-x64.exe'
+          $version = & $exe.FullName --version
+          if ($version -notmatch 'Recomp ([0-9]+\.[0-9]+\.[0-9]+)$' -or
+              $exe.VersionInfo.ProductVersion -ne $Matches[1] -or
+              $exe.VersionInfo.OriginalFilename -ne $exe.Name) {
+            throw 'The packaged EXE has inconsistent version metadata.'
+          }
+          $zip = Get-Item -LiteralPath "build/ci/release/WrcRecomp-v$($Matches[1])-Windows-x64.zip"
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath build/ci/unpacked
+          $members = @($exe.Name, 'recomplauncher.json')
+          if (@(Compare-Object $members (Get-ChildItem build/ci/unpacked -Name)).Count) {
+            throw 'The ZIP must contain only the portable EXE and profile at the root.'
+          }
+          foreach ($member in $members) {
+            if ((Get-FileHash "build/ci/unpacked/$member").Hash -ne (Get-FileHash "build/ci/release/$member").Hash) {
+              throw "The ZIP contains a different $member."
+            }
+          }
+          foreach ($asset in $exe, $zip) {
+            $sha = (Get-FileHash -LiteralPath $asset.FullName).Hash.ToLowerInvariant()
+            if ("$sha  $($asset.Name)" -notin (Get-Content 'build/ci/release/SHA256SUMS')) {
+              throw "Checksum mismatch for $($asset.Name)."
+            }
+          }
+      - name: Upload Windows release files
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: windows-release
+          path: |
+            build/ci/release/WrcRecomp-Windows-x64.exe
+            build/ci/release/WrcRecomp-v*-Windows-x64.zip
+            build/ci/release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
