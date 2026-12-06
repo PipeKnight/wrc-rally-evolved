@@ -63,3 +63,36 @@ jobs:
             build/ci/release/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Fetch and verify packaging tools
+        shell: bash
+        run: |
+          mkdir -p build/ci
+          cd build/ci
+          curl --fail --location --retry 3 -o backend.zip https://codeload.github.com/exoteric33/ps2-native-recomp/zip/157e1781de61c1b338986a8f6350024838c048f1
+          curl --fail --location --retry 3 -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          curl --fail --location --retry 3 -o runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+          cat <<'SUMS' | sha256sum --check
+          e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  appimagetool
+          617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  runtime-x86_64
+          SUMS
+          chmod +x appimagetool
+      - name: Build and verify the AppImage and tarball
+        shell: bash
+        run: bash scripts/Package-Linux.sh build/ci/backend.zip build/ci/release build/ci/appimagetool build/ci/runtime-x86_64
+      - name: Upload Linux release files
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: linux-release
+          path: |
+            build/ci/release/WrcRecomp-v*-Linux-x64.AppImage
+            build/ci/release/WrcRecomp-v*-Linux-x64.tar.gz
+            build/ci/release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

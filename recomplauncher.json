@@ -11,11 +11,11 @@
     }
   ],
   "start": {
-    "program": ["WrcRecomp-Windows-x64.exe"],
+    "program": ["WrcRecomp-Windows-x64.exe", "WrcRecomp-Linux-x64.AppImage"],
     "args": ["--disc", "{input:game}", "--data-dir", "{data}", "--setup-dir", "{data}/cache/setup", "--direct"]
   },
   "prepare": {
-    "program": ["WrcRecomp-Windows-x64.exe"],
+    "program": ["WrcRecomp-Windows-x64.exe", "WrcRecomp-Linux-x64.AppImage"],
     "args": ["--prepare", "--disc", "{input:game}", "--data-dir", "{data}", "--setup-dir", "{data}/cache/setup"],
     "label": "Build the native runner from your disc"
   },

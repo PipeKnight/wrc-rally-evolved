@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+support="$install/support"
+version=$(<"$support/version.txt")
+revision=157e1781de61c1b338986a8f6350024838c048f1
+runner_revision=vu-transfer-live-fallback-window-1
+
+fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
+progress() { printf 'progress %s %s\n' "$1" "$2"; }
+usage() {
+    cat <<'HELP'
+WRC: Rally Evolved Recomp
+
+AppRun --disc PATH [--data-dir PATH] [--setup-dir PATH]
+       [--prepare | --inspect-disc | --direct]
+       [--fullscreen | --windowed] [--widescreen]
+       [--window-size WIDTHxHEIGHT] [--render-scale 1..4]
+
+Supply a retail PlayStation 2 DVD ISO. The launcher builds the runner locally.
+HELP
+}
+
+disc= data=${RECOMPLAUNCHER_DATA:-} setup= mode=play direct=0
+fullscreen=0 widescreen=0 headless=0 save=1 frames=0 size= scale=
+while (($#)); do
+    case "$1" in
+        --version) echo "WRC: Rally Evolved Recomp $version"; exit ;;
+        --help) usage; exit ;;
+        --disc|--data-dir|--setup-dir|--window-size|--render-scale|--frame-limit)
+            [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail 2 "Missing value for $1."
+            case "$1" in
+                --disc) disc=$2 ;; --data-dir) data=$2 ;; --setup-dir) setup=$2 ;;
+                --window-size) size=$2 ;; --render-scale) scale=$2 ;; --frame-limit) frames=$2 ;;
+            esac
+            shift ;;
+        --prepare) mode=prepare ;; --inspect-disc) mode=inspect ;; --direct) direct=1 ;;
+        --fullscreen) fullscreen=1 ;; --windowed) fullscreen=0 ;; --widescreen) widescreen=1 ;;
+        --headless) headless=1 ;; --no-save) save=0 ;;
+        -*) fail 2 "Unknown option $1." ;;
+        *) [[ -z "$disc" ]] || fail 2 "Unexpected argument $1."; disc=$1 ;;
+    esac
+    shift
+done
+
+[[ $direct == 0 || $mode == play ]] || fail 2 '--direct is a play option.'
+[[ -z "$size" || "$size" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || fail 2 'Use a window size such as 1920x1080.'
+[[ -z "$scale" || "$scale" =~ ^[1-4]$ ]] || fail 2 'Render scale must be between 1 and 4.'
+[[ "$frames" =~ ^(0|[1-9][0-9]{0,5})$ && "$frames" -le 100000 ]] || fail 2 'Frame limit must be between 0 and 100000.'
+if [[ -z "$data" ]]; then
+    base=$install
+    if [[ -n "${APPIMAGE:-}" ]]; then base=$(dirname -- "$(realpath -- "$APPIMAGE")"); fi
+    data="$base/WrcRecompData"
+fi
+if [[ -z "$disc" && $mode == play && $direct == 0 ]]; then
+    if [[ -r "$data/disc.txt" ]]; then disc=$(<"$data/disc.txt"); fi
+    if [[ ! -r "$disc" ]] && command -v zenity >/dev/null; then
+        disc=$(zenity --file-selection --title='Select your WRC: Rally Evolved PS2 disc' --file-filter='PS2 DVD ISO | *.[Ii][Ss][Oo]') || exit 0
+    fi
+fi
+[[ -f "$disc" && -r "$disc" && "${disc,,}" == *.iso ]] || fail 2 'Choose a readable retail PS2 DVD ISO.'
+disc=$(realpath -- "$disc")
+mkdir -p -- "$data"
+data=$(realpath -- "$data")
+setup=${setup:-"$data/cache/setup"}
+mkdir -p -- "$setup"
+setup=$(realpath -- "$setup")
+backend="$setup/linux-ps2-native-recomp-$revision"
+
+exec 9>"$setup/.wrc-linux.lock"
+flock 9
+if [[ $mode != inspect ]]; then
+    prepare=1
+    if (( direct )); then prepare=0; fi
+    mkdir -p -- "$data/logs"
+    source "$support/LinuxPortableTools.sh"
+    select_linux_tools
+fi
+if [[ ! -x "$backend/scripts/port.sh" ]]; then
+    [[ $direct == 0 ]] || fail 3 'Run --prepare with this disc before using --direct.'
+    if [[ $mode == prepare ]]; then echo 'progress 0.05 Preparing the local tools'; fi
+    staging=$(mktemp -d -- "$setup/.wrc-stage.XXXXXXXX")
+    unzip -q "$support/backend.zip" -d "$staging"
+    mv -T -- "$staging/ps2-native-recomp-$revision" "$backend"
+    rmdir -- "$staging"
+fi
+identity=$(python3 -B -I "$support/Inspect-Disc.py" "$backend" "$disc")
+if [[ $mode == inspect ]]; then printf '%s\n' "$identity"; exit; fi
+read -r serial disc_version video slot < <(python3 -c 'import json,sys; v=json.load(sys.stdin); print(*(v[k] for k in ("serial","version","video","runner_slot")))' <<<"$identity")
+runner_dir="$backend/build/native-$slot"
+runner="$runner_dir/ps2run"
+ready="$runner_dir/.wrc-ready"
+if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; then
+    [[ $direct == 0 ]] || fail 3 'Run --prepare with this disc before using --direct.'
+    if [[ $mode == prepare ]]; then echo 'progress 0.15 Building the native runner'; fi
+    for patch in "$support"/patches/*.patch; do
+        if ! git -C "$backend" apply --reverse --check --no-index "$patch" >/dev/null 2>&1; then
+            git -C "$backend" apply --no-index "$patch"
+        fi
+    done
+    export PS2_JOBS=${PS2_JOBS:-8}
+    "$backend/scripts/port.sh" "$slot" "$disc" --native-only --no-explore </dev/null
+    [[ -x "$runner" ]] || fail 3 'Native runner build failed.'
+    printf '%s' "$runner_revision" >"$ready"
+fi
+printf '%s\n' "$disc" >"$data/disc.txt"
+exec 9>&-
+if [[ $mode == prepare ]]; then echo 'progress 1.0 Ready to play'; exit; fi
+
+cache="$data/cache/linux-runtime/$revision/$slot"
+mkdir -p -- "$data/logs"
+export PS2_EE_LIVE="$cache/ee" PS2_VU_LIVE="$cache/vu"
+export PS2_VU_DEFER_XGKICK=1 PS2_EE_LIVE_REPEATED_INTERPRET=1 PS2_LANGUAGE=${PS2_LANGUAGE:-1}
+export PS2_EE_CXX="${PS2_EE_CXX:-$CXX}" PS2_VU_CXX="${PS2_VU_CXX:-$CXX}"
+if [[ -n "$size" ]]; then export PS2_WINDOW_SIZE="$size"; fi
+if [[ -n "$scale" ]]; then export PS2_SCALE="$scale"; fi
+args=(--disc "$disc" --game-dir "$data" --no-record)
+if [[ "$video" == PAL ]]; then args+=(--pal); else args+=(--ntsc); fi
+if (( ! headless )); then args+=(--window); fi
+if (( fullscreen )); then args+=(--fullscreen); fi
+if (( widescreen )); then args+=(--widescreen); fi
+if (( save )); then args+=(--memcard "$data/wrc-${serial,,}.ps2"); fi
+if (( frames )); then args+=(--frames "$frames"); fi
+log=$(mktemp -- "$data/logs/runner-XXXXXXXX")
+printf 'WRC: Rally Evolved %s %s (%s)\nRunner log: %s\n' "$serial" "$disc_version" "$video" "$log"
+cd -- "$data"
+exec "$runner" "${args[@]}" >>"$log" 2>&1

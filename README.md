@@ -19,6 +19,18 @@ Release packages are built on GitHub Actions without an executable packer. Use t
 
 `--window-size` changes the output window. `--render-scale` controls the internal render scale from 1 to 4. The window preserves the 4:3 presentation by default or requests 16:9 with `--widescreen`. An ultrawide window adds side bars and retains that picture aspect. Use `--fullscreen` for desktop fullscreen or `--help` to list options.
 
+## Linux x64
+
+The AppImage and tarball contain the same launcher and profile. Run the AppImage from a writable directory or extract the tarball and run `AppRun`. Both accept the same disc, display and portable data arguments as on Windows.
+
+```bash
+chmod +x WrcRecomp-v0.2.0-Linux-x64.AppImage
+./WrcRecomp-v0.2.0-Linux-x64.AppImage --disc '/path/to/WRC Rally Evolved.iso'
+./AppRun --disc '/path/to/WRC Rally Evolved.iso' --data-dir '/path/to/WrcRecompData'
+```
+
+Linux setup uses a network connection to download pinned tools into the data folder. It needs a regular x86-64 environment with Bash, Python 3, curl, unzip and flock. When a compatible host compiler and SDL2 development libraries are configured, Linux can build with those instead. The launcher remembers the last disc after successful setup. `zenity` is optional for the standalone file picker. In a FUSE-free environment, extract the tarball or run the AppImage with `APPIMAGE_EXTRACT_AND_RUN=1`.
+
 ## Windows bring-up
 
 Use Windows x64, PowerShell and Git. The script downloads the pinned backend and a portable toolchain into the project's ignored local directory. Extract the ISO from its archive first. The same script inspects the image, builds the native runner and starts it.

@@ -126,7 +126,7 @@ internal static class WrcRecomp
         if (fullscreen) command.Add("-Fullscreen");
         if (mode != "Inspect") File.WriteAllText(lastDisc, Path.GetFullPath(disc), Encoding.UTF8);
         string powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
-        return RunProcess(powershell, command, data);
+        return RunProcess(powershell, command, data) == 0 ? 0 : 3;
     }
 
     private static int RunProcess(string program, List<string> command, string data)
