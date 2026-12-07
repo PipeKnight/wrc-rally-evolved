@@ -1,0 +1,144 @@
+--- a/runtime/src/iop/libs.cpp
++++ b/runtime/src/iop/libs.cpp
+@@ -57,6 +57,7 @@
+ namespace {
+ 
+ constexpr int kErrorUnknownThread = -407;
++constexpr int kErrorThreadNotDormant = -414;
+ constexpr int kErrorUnknownSema = -408;
+ constexpr int kErrorUnknownEvent = -409;
+ constexpr int kErrorUnknownMbx = -410;
+@@ -183,19 +184,27 @@
+ std::uint32_t g_strtok_next = 0;
+ std::uint32_t g_next_hard_timer = 1;
+ 
++void remove_thread_waiter(int thread_id) {
++    for (auto &[id, sema] : g_semas) std::erase(sema.waiters, thread_id);
++    for (auto &[id, event] : g_events) std::erase(event.waiters, thread_id);
++}
++
+ void signal_sema(Cpu &c, int id, bool from_interrupt) {
+     auto it = g_semas.find(id);
+     if (it == g_semas.end()) { c.r[2] = static_cast<std::uint32_t>(kErrorUnknownSema); return; }
+     Sema &s = it->second;
+     c.r[2] = 0;
+-    if (!s.waiters.empty()) {
+-        const int t = s.waiters.front();
++    while (!s.waiters.empty()) {
++        Thread *t = thread(s.waiters.front());
+         s.waiters.pop_front();
+-        if (Thread *th = thread(t)) wake(*th, 0);
++        // A state written by an older runner can still contain a terminated or restarted waiter.
++        if (!t || (t->status != kWait && t->status != kWaitSuspend) || t->wait != kWaitSema || t->wait_id != id)
++            continue;
++        wake(*t, 0);
+         if (!from_interrupt) reschedule();
+-    } else if (s.count < s.max || s.max <= 0) {
+-        ++s.count;
++        return;
+     }
++    if (s.count < s.max || s.max <= 0) ++s.count;
+ }
+ 
+ bool event_matches(const EventFlag &e, std::uint32_t bits, std::uint32_t mode) {
+@@ -435,25 +444,27 @@
+         if (!t) { c.r[2] = static_cast<std::uint32_t>(kErrorUnknownThread); return; }
+         c.r[2] = delete_thread(t->id) ? 0u : static_cast<std::uint32_t>(-414);
+     });
+-    def("thbase", 6, "StartThread", [](Cpu &c) {
+-        Thread *t = thread(static_cast<int>(arg(c, 0)));
++    const auto start = [](Cpu &c, std::uint32_t a1) {
++        const int id = static_cast<int>(arg(c, 0));
++        if (id == 0) { c.r[2] = static_cast<std::uint32_t>(-406); return; }
++        Thread *t = thread(id);
+         if (!t) { c.r[2] = static_cast<std::uint32_t>(kErrorUnknownThread); return; }
+-        start_thread(t->id, arg(c, 1));
+-        c.r[2] = 0;
+-    });
+-    def("thbase", 7, "StartThreadArgs", [](Cpu &c) {
+-        Thread *t = thread(static_cast<int>(arg(c, 0)));
+-        if (!t) { c.r[2] = static_cast<std::uint32_t>(kErrorUnknownThread); return; }
+-        start_thread(t->id, arg(c, 1), arg(c, 2));
+-        c.r[2] = 0;
+-    });
++        // Restarting an active thread discards its context and leaves its wait queue entry behind.
++        if (t->status != kDormant) { c.r[2] = static_cast<std::uint32_t>(kErrorThreadNotDormant); return; }
++        start_thread(id, arg(c, 1), a1);
++        c.r[2] = 0;
++    };
++    def("thbase", 6, "StartThread", [start](Cpu &c) { start(c, 0); });
++    def("thbase", 7, "StartThreadArgs", [start](Cpu &c) { start(c, arg(c, 2)); });
+     def("thbase", 8, "ExitThread", [](Cpu &c) { exit_current_thread(c, false); });
+     def("thbase", 9, "ExitDeleteThread", [](Cpu &c) { exit_current_thread(c, true); });
+     auto terminate = [](Cpu &c) {
+         Thread *t = thread(static_cast<int>(arg(c, 0)));
+         if (t && t != current()) {
++            remove_thread_waiter(t->id);
+             t->status = kDormant;
+             t->wait = kWaitNone;
++            t->wait_id = 0;
+         }
+         c.r[2] = t ? 0u : static_cast<std::uint32_t>(kErrorUnknownThread);
+     };
+@@ -485,8 +496,7 @@
+     auto release_wait = [](Cpu &c) {
+         Thread *t = thread(static_cast<int>(arg(c, 0)));
+         if (t) {
+-            for (auto &[id, s] : g_semas) s.waiters.erase(std::remove(s.waiters.begin(), s.waiters.end(), t->id), s.waiters.end());
+-            for (auto &[id, e] : g_events) e.waiters.erase(std::remove(e.waiters.begin(), e.waiters.end(), t->id), e.waiters.end());
++            remove_thread_waiter(t->id);
+             wake(*t, static_cast<std::uint32_t>(-418));
+             reschedule();
+         }
+--- a/tests/iop_thbase.cpp
++++ b/tests/iop_thbase.cpp
+@@ -26,8 +26,8 @@
+ }
+ 
+ // Import tables inside the loaded image: thbase at 0x000, thsemap at 0x100. Code: 0x1C0 spins (b .), 0x1E0 is the module start (jr ra).
+-const std::vector<unsigned> kThbase{22, 24, 25, 29, 30, 31, 32, 42, 44, 45, 46, 47};
+-const std::vector<unsigned> kThsemap{4, 8};
++const std::vector<unsigned> kThbase{6, 7, 10, 22, 24, 25, 29, 30, 31, 32, 42, 44, 45, 46, 47};
++const std::vector<unsigned> kThsemap{4, 6, 8};
+ 
+ std::vector<std::uint8_t> module() {
+     std::vector<std::uint8_t> elf(0x300);
+@@ -122,7 +122,7 @@
+     const std::uint32_t spin = g_base + 0x1C0;
+     const int A = kernel::create_thread(spin, 0x1000, 20, 0, 0, 0);
+     const int B = kernel::create_thread(spin, 0x1000, 30, 0, 0, 0);
+-    kernel::start_thread(A, 0);
++    check_eq(th(6, A), 0, "StartThread starts a dormant thread");
+     run();
+     check_eq(status(A), kernel::kRun, "thread A runs");
+     check_eq(th(42), 20, "GetThreadCurrentPriority inside thread A");
+@@ -173,6 +173,14 @@
+     check(has(id_list(9), B) && !has(id_list(9), S), "GetThreadmanIdList(dormant threads)");
+     check_eq(th(22, S, g_scratch), 0, "ReferThreadStatus");
+     check_eq(iop::ram32(g_scratch + 36), 1, "ReferThreadStatus: wait type SLEEP");
++    const auto sleep_context = kernel::thread(S)->context;
++    check_eq(th(6, 0), -406, "StartThread refuses TH_SELF");
++    check_eq(th(6, S), -414, "StartThread refuses a sleeping thread");
++    check_eq(th(7, S, 16, g_scratch), -414, "StartThreadArgs refuses a sleeping thread");
++    check_eq(status(S), kernel::kWait, "a rejected start preserves the wait");
++    check(std::memcmp(&sleep_context, &kernel::thread(S)->context, sizeof sleep_context) == 0,
++          "a rejected start preserves the thread context");
++
+     check_eq(th(46, S), 0x1000 - 0x10, "GetThreadStackFreeSize of a sleeping thread");
+     check_eq(th(29, S), 0, "SuspendThread of a sleeping thread");
+     check_eq(status(S), kernel::kWaitSuspend, "S is WAIT-SUSPEND");
+@@ -225,6 +233,14 @@
+     check_eq(th(47, 2, g_scratch + 0x100, 3, 0), 3, "GetThreadmanIdList accepts a NULL count");
+     check_eq(th(47, 12345, g_scratch + 0x100, 4, 0), -431, "GetThreadmanIdList: an id that is no object");
+ 
++    // WRC terminates its sound worker while it waits, then restarts and signals it before it runs.
++    check_eq(th(10, W), 0, "TerminateThread succeeds on the semaphore waiter");
++    check_eq(status(W), kernel::kDormant, "the terminated waiter is dormant");
++    check_eq(th(6, W, static_cast<std::uint32_t>(sema)), 0, "StartThread restarts the terminated worker");
++    check_eq(call(g_thsemap, 6, sema), 0, "SignalSema before the restarted worker runs succeeds");
++    run();
++    check_eq(status(W), kernel::kDormant, "the restarted worker consumes the signal and exits");
++
+     std::printf("thbase: %d checks, %d failed\n", checks, failed);
+     return failed ? 1 : 0;
+ }

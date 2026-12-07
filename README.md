@@ -13,23 +13,27 @@ Download `WrcRecomp-Windows-x64.exe` from [GitHub Releases](https://github.com/P
 Release packages are built on GitHub Actions without an executable packer. Use the accompanying `SHA256SUMS` to verify the downloads. Direct launch of an already prepared disc starts the native runner without PowerShell. First-time setup still uses PowerShell to provision the pinned toolchain and build the runner locally. RecompLauncher handles package updates when it manages the installation.
 
 ```powershell
-.\WrcRecomp-Windows-x64.exe --disc 'C:\Discs\WRC Rally Evolved.iso' --window-size 3840x2160 --render-scale 4 --widescreen
+.\WrcRecomp-Windows-x64.exe --disc 'C:\Discs\WRC Rally Evolved.iso' --window-size 3840x2160 --render-scale 1 --widescreen
 .\WrcRecomp-Windows-x64.exe --window-size 3440x1440 --render-scale 4
 ```
 
 `--window-size` changes the output window. `--render-scale` controls the internal render scale from 1 to 4. The window preserves the 4:3 presentation by default or requests 16:9 with `--widescreen`. An ultrawide window adds side bars and retains that picture aspect. Use `--fullscreen` for desktop fullscreen or `--help` to list options.
+
+For 4K output with a lighter graphics load, set **Display mode** to **4K window** and **Internal resolution** to **Native PS2 (1x)** in RecompLauncher. The equivalent standalone arguments are `--window-size 3840x2160 --render-scale 1`. Increasing the internal scale to 4x processes up to 16 times as many pixels in scaled draw targets.
 
 ## Linux x64
 
 The AppImage and tarball contain the same launcher and profile. Run the AppImage from a writable directory or extract the tarball and run `AppRun`. Both accept the same disc, display and portable data arguments as on Windows.
 
 ```bash
-chmod +x WrcRecomp-v0.2.1-Linux-x64.AppImage
-./WrcRecomp-v0.2.1-Linux-x64.AppImage --disc '/path/to/WRC Rally Evolved.iso'
+chmod +x WrcRecomp-v0.2.2-Linux-x64.AppImage
+./WrcRecomp-v0.2.2-Linux-x64.AppImage --disc '/path/to/WRC Rally Evolved.iso'
 ./AppRun --disc '/path/to/WRC Rally Evolved.iso' --data-dir '/path/to/WrcRecompData'
 ```
 
 Linux setup uses a network connection to download pinned tools into the data folder. It needs a regular x86-64 environment with Bash, Python 3, curl, unzip and flock. When a compatible host compiler and SDL2 development libraries are configured, Linux can build with those instead. The launcher remembers the last disc after successful setup. `zenity` is optional for the standalone file picker. In a FUSE-free environment, extract the tarball or run the AppImage with `APPIMAGE_EXTRACT_AND_RUN=1`.
+
+On a Linux laptop configured for NVIDIA PRIME Render Offload, set `__NV_PRIME_RENDER_OFFLOAD=1` and `__VK_LAYER_NV_optimus=NVIDIA_only` in the launch environment to select the NVIDIA Vulkan adapter. The runner log in the data folder's `logs` directory prints the adapter actually selected on its `[gpu]` line. The `[audio]` line identifies the active audio backend and device.
 
 ## Windows bring-up
 

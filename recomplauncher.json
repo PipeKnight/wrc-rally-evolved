@@ -46,6 +46,7 @@
       "in": "args",
       "choices": [
         { "label": "Automatic", "args": [] },
+        { "label": "Native PS2 (1x)", "args": ["--render-scale", "1"] },
         { "label": "2x", "args": ["--render-scale", "2"] },
         { "label": "3x", "args": ["--render-scale", "3"] },
         { "label": "4x", "args": ["--render-scale", "4"] }

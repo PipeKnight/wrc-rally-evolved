@@ -86,3 +86,13 @@ At stage times 00:08.72 and 00:17.32, Direct3D 12 drew a harder outline on the c
 The GS draw trace showed a small render target filtered in place and then projected onto the road with subtractive alpha blending. The v0.2.1 shader filters those mask texels on the original grid. At 4×, the mean absolute channel error against the software reference in the two shadow crops fell from 6.09 to 5.07 and from 2.12 to 1.84 on an 8-bit scale. The full scene stays upscaled. The 1× comparison remains the closest reference, and the GIF warnings are still present.
 
 The local captures, allocator logs, and audio traces are under `local/qa/report-184977/`.
+
+## v0.2.1 Linux co-driver and 4K report
+
+A 16-second Monte Carlo SS1 run from the same diagnostic state produced byte-identical SPU2 WAVs on Windows and Ubuntu 24.04 in WSL with SDL X11 and PulseAudio. The co-driver bank and lookup table were present. The worker waited on a semaphore with playback still marked active. During a fresh stage load in Finland, WRC terminated that worker while it was waiting, then restarted and signaled it for the first phrase. The runtime left a stale waiter behind, so the signal was spent on a thread that had no pending wait. The runtime now removes the old waiter on termination, skips stale semaphore entries from older states, and rejects duplicate starts of active threads. The synthetic thread-manager test covers both start APIs and the terminate, restart, and signal sequence. [PS2SDK thread manager](https://github.com/ps2dev/ps2sdk/blob/master/iop/system/threadman/src/thbase.c)
+
+In the matched Monte Carlo test, temporarily waking the affected worker allowed the old runner to start one channel-23 buffer, then it stalled again. With the start check in place, the worker started seven buffers across both SPU2 addresses and reached key-off. The temporary diagnostic wakeup applies only to the test state.
+
+On the v2.00 DVD, a Finland SS1 course load from the stage-selection menu reproduced the missing voice. With the launch and terminate fixes together, the same route started 13 voice buffers by the end of the run. This test entered the stage with a newly initialized co-driver bank.
+
+On Windows 11 with Vulkan and an RTX 4070, a 4K window averaged 20.00 ms per frame at native internal resolution and 22.53 ms at 4x over matched frames 5500–6010. At native resolution the test maintained the game's 50 Hz cadence. The experimental hardware rasterizer did not improve the native run. RecompLauncher now exposes native resolution as an explicit setting. The WSL installation exposes software Vulkan, so these measurements leave the reported RTX 3050/Xorg setup unverified.
