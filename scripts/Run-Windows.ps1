@@ -23,7 +23,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'vu-transfer-live-fallback-window-1'
+$runnerRevision = 'iop-module-names-shadow-mask-1'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -82,11 +82,12 @@ try {
 
     $env:MSYSTEM = 'MINGW64'
     $env:PS2_JOBS = [string]$Jobs
-    & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_LANGUAGE', 'PS2_SCALE'
+    & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_LANGUAGE', 'PS2_SCALE', 'PS2_INTERP_RANGE'
     $env:GIT_CEILING_DIRECTORIES = $setup
     $git = Join-Path $toolchain 'mingit/cmd/git.exe'
     foreach ($patchName in 'ps2-native-recomp-v0.0.5-windows-setup.patch', 'ps2-native-recomp-gif-path3.patch',
         'ps2-native-recomp-gs-field-snapshot.patch', 'ps2-native-recomp-iop-loader-stack.patch',
+        'ps2-native-recomp-iop-module-names.patch', 'ps2-native-recomp-shadow-mask-filter.patch',
         'ps2-native-recomp-track-runtime.patch') {
         if ($Direct) { break }
         $patch = Join-Path $root "patches/$patchName"
@@ -141,6 +142,9 @@ try {
     $env:PS2_VU_CXX = Join-Path $toolchain 'llvm-mingw/bin/clang++.exe'
     $env:PS2_VU_DEFER_XGKICK = '1'
     $env:PS2_EE_LIVE_REPEATED_INTERPRET = '1'
+    if ($identity.serial -eq 'SCES-53247' -and !$env:PS2_INTERP_RANGE) {
+        $env:PS2_INTERP_RANGE = '00257220,00257600'
+    }
     if (!$env:PS2_LANGUAGE) { $env:PS2_LANGUAGE = '1' }
     if ($RenderScale) { $env:PS2_SCALE = $RenderScale.ToString() }
     if ($WindowSize) { $env:PS2_WINDOW_SIZE = $WindowSize }

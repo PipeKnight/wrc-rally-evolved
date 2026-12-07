@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=vu-transfer-live-fallback-window-1
+runner_revision=iop-module-names-shadow-mask-1
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -112,6 +112,9 @@ cache="$data/cache/linux-runtime/$revision/$slot"
 mkdir -p -- "$data/logs"
 export PS2_EE_LIVE="$cache/ee" PS2_VU_LIVE="$cache/vu"
 export PS2_VU_DEFER_XGKICK=1 PS2_EE_LIVE_REPEATED_INTERPRET=1 PS2_LANGUAGE=${PS2_LANGUAGE:-1}
+if [[ $serial == SCES-53247 && -z ${PS2_INTERP_RANGE:-} ]]; then
+    export PS2_INTERP_RANGE=00257220,00257600
+fi
 export PS2_EE_CXX="${PS2_EE_CXX:-$CXX}" PS2_VU_CXX="${PS2_VU_CXX:-$CXX}"
 if [[ -n "$size" ]]; then export PS2_WINDOW_SIZE="$size"; fi
 if [[ -n "$scale" ]]; then export PS2_SCALE="$scale"; fi

@@ -55,3 +55,34 @@ The v1.01 run finished in 12:50.86 and the v2.00 run finished in 12:44.72. Each 
 The Easy Setup profile passed validation against the RecompLauncher JSON schema.
 
 The preview contains a portable Windows x64 launcher and an Easy Setup ZIP. The ZIP was extracted into a separate directory and its setup arguments were used to download the toolchain and build the runner from a retail ISO. The launcher inspected both tested ISOs from a path with spaces. On an RTX 4070, the Direct3D 12 launcher created windows at 3840×2160 and 3440×1440 with 4× internal scaling and a 16:9 picture. The output also supports 4:3. Ultrawide windows preserve the configured picture aspect.
+
+## v0.2.0 audio and shadow report
+
+The December 7 check used the PAL v2.00 DVD, Windows 11, and an RTX 4070 with Direct3D 12. The matched runs resumed Monte Carlo SS1 (Prunières) at guest frame 5410, held Cross through frame 5949, and ended at frame 6810. Both kept a 1600×900 window and the same widescreen setting. Nine frames were captured in a separate pass at each scale. The player's exact stage and camera were unavailable.
+
+### Audio delivery
+
+The 2× and 4× runs produced identical 28-second SPU2 WAVs. The Windows audio queue still ran dry at both scales. The longest gaps in the serial runs began during synchronous live translation at EE entry `0x00257220`.
+
+| Internal scale | Serial run, estimated queue silence | Control with the existing interpreter range |
+| --- | ---: | ---: |
+| 2× | 34.14 s (1 underrun) | 0.06 s (1 underrun) |
+| 4× | 46.65 s (2 underruns) | 0.00 s (0 underruns) |
+
+The control used `PS2_INTERP_RANGE=00257220,00257600` and produced the same SPU2 samples as the serial runs. This isolates a cause of audible gaps for this route. The recording is a stereo mix, so it leaves individual pace-note playback unverified. Starting in v0.2.1, the launchers default to interpreting this small guest range on `SCES-53247`. An explicit `PS2_INTERP_RANGE` still takes precedence.
+
+### IOP sound allocations
+
+The allocator probe attributed both failures to the same `IOP_SOUND` call site. The v0.2.0 runner had `0x84D00` bytes free across the IOP heap and a largest contiguous region of `0x71900` bytes. Those limits were below both requests.
+
+The game looked up `USB_driver`, the name declared in the IRX header. File-based module loads registered `USBD` from the filename. The lookup therefore missed and the game loaded a second copy. The module-name patch uses the declared name for both disc and buffer loads and keeps the filename as the fallback for an absent or empty name.
+
+With the patch, both PAL revisions initialized using one USB-driver load. Free IOP memory at the first large request rose to `0xA5400`, with a largest contiguous region of `0x92000`. The `0xBA200` request still fell back to `0x8000`. The later `0x86300` request succeeded on both disc revisions. The v0.2.1 launcher rebuilds existing runners to apply the updated patches.
+
+### Shadows
+
+At stage times 00:08.72 and 00:17.32, Direct3D 12 drew a harder outline on the car shadow at both 2× and 4×. The outline at Direct3D 12 1× resembled the softer shadow in the native-scale software renderer. Disabling `PS2_SCALE_EDGES` at 4× left the hard outline visible in the same captures. The matched 2× and 4× runs also recorded the same 10,199 invalid GIF Path 2 register writes. The checks do not establish that the GIF warning explains the shadow edge or that this is the player's specific artifact.
+
+The GS draw trace showed a small render target filtered in place and then projected onto the road with subtractive alpha blending. The v0.2.1 shader filters those mask texels on the original grid. At 4×, the mean absolute channel error against the software reference in the two shadow crops fell from 6.09 to 5.07 and from 2.12 to 1.84 on an 8-bit scale. The full scene stays upscaled. The 1× comparison remains the closest reference, and the GIF warnings are still present.
+
+The local captures, allocator logs, and audio traces are under `local/qa/report-184977/`.

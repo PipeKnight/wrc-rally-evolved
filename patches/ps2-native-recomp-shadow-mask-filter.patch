@@ -1,0 +1,27 @@
+--- a/runtime/src/gs/gpu/gs.wgsl
++++ b/runtime/src/gs/gpu/gs.wgsl
+@@ -922,7 +922,14 @@
+     return blend4(tap_upscaled(s, x0, y0), tap_upscaled(s, x0 + 1, y0), tap_upscaled(s, x0, y0 + 1), tap_upscaled(s, x0 + 1, y0 + 1), u - f32(x0), v - f32(y0));
+ }
+ 
+-fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
++fn sample(s: Setup, uin: f32, vin: f32, subsample: u32) -> u32 {
++    // Preserve native bilinear filtering on low-resolution masks. WRC filters
++    // the render target in place, then uses its alpha to darken the road.
++    let subtract_shadow = has(s, F_ABE) && mode(s, 12u, 8u) == 0x46u;
++    let filter_mask = has(s, F_FST) && !has(s, F_ABE) && s.tbp == s.fbp && mode(s, 12u, 8u) == 0x48u;
++    let shadow_mask = SCALE > 1u && upscaled_source && s.tpsm == 0u && s.tw == s.th &&
++        (s.tw == 7u || s.tw == 8u) && (subtract_shadow || filter_mask);
++    let k = select(subsample, 0u, shadow_mask);
+     if (rt_copy) {
+         return sample_scaled(s, uin, vin);
+     }
+@@ -949,7 +956,7 @@
+     if (!has(s, F_BILINEAR)) {
+         return fetch(s, i32(floor(uin)), i32(floor(vin)), k);
+     }
+-    if (SCALE > 1u && upscaled_source) {
++    if (SCALE > 1u && upscaled_source && !shadow_mask) {
+         return sample_upscaled(s, uin, vin);
+     }
+     let u = uin - 0.5;

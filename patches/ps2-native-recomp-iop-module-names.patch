@@ -1,0 +1,39 @@
+--- a/runtime/src/iop/kernel.cpp
++++ b/runtime/src/iop/kernel.cpp
+@@ -812,11 +812,14 @@
+     const std::uint16_t type = elf.u16(16);
+     const std::uint32_t phoff = elf.u32(28);
+     const std::uint16_t phnum = elf.u16(44), phentsize = elf.u16(42);
+-    std::uint32_t iopmod = 0, load_off = 0, load_size = 0, mem_size = 0;
++    std::uint32_t iopmod = 0, iopmod_size = 0, load_off = 0, load_size = 0, mem_size = 0;
+     for (std::uint32_t i = 0; i < phnum; ++i) {
+         const std::uint64_t ph = phoff + std::uint64_t{i} * phentsize;
+         const std::uint32_t ptype = elf.u32(ph);
+-        if (ptype == 0x70000080u) iopmod = elf.u32(ph + 4);
++        if (ptype == 0x70000080u) {
++            iopmod = elf.u32(ph + 4);
++            iopmod_size = elf.u32(ph + 16);
++        }
+         if (ptype == 1 && !load_size) {
+             load_off = elf.u32(ph + 4);
+             load_size = elf.u32(ph + 16);
+@@ -849,12 +852,14 @@
+     }
+     link_imports(base, total);
+ 
+-    // A module the EE sent as a buffer has no file name: it is known by the name in its own header (the iopmod record, version first,
+-    // then the name), which is what SearchModuleByName looks for (Tekken 5 asks the IOP for "mcserv" before it starts the memory card).
++    // SearchModuleByName uses the name declared by the IRX, including for disc loads.
+     std::string module_name = name;
+-    if (path == "buffer" && iopmod + 26 < data.size()) {
+-        const char *text = reinterpret_cast<const char *>(data.data() + iopmod + 26);
+-        module_name.assign(text, strnlen(text, std::min<std::size_t>(data.size() - iopmod - 26, 56)));
++    constexpr std::uint32_t name_offset = 26;
++    if (iopmod_size > name_offset && elf.has(iopmod, iopmod_size)) {
++        const char *text = reinterpret_cast<const char *>(data.data() + iopmod + name_offset);
++        const auto limit = std::min<std::uint32_t>(iopmod_size - name_offset, 56);
++        const auto length = strnlen(text, limit);
++        if (length && length < limit) module_name.assign(text, length);
+     }
+     const int id = g_next_module++;
+     g_modules[id] = Module{id, module_name, base, total, base + entry, base + gp};
