@@ -6,3 +6,4 @@
 4. Save the result. Exit the process, restart and verify that the same profile and result load.
 5. Check native Linux and document supported setups before packaging a playable build.
 6. Reach a stable 40 FPS at native rendering scale on the Intel UHD 770. Measure successful presents in one-second intervals from stage start to finish, excluding loading and diagnostic capture. Check the lowest intervals and the 95th-percentile frame time, along with stage timing, audio continuity and car shadows.
+   - Passed on Monte Carlo SS1 at 640×480 output, 1× rendering and Vulkan on Windows 11. The slowest of 1,023 complete intervals was 40.99 FPS. [Measurements](docs/windows-probe.md#native-scale-16-bit-sprites)

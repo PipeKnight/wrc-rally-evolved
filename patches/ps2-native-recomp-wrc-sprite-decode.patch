@@ -1,0 +1,31 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -2602,7 +2602,15 @@
+     }
+     if (!g_decode) return;
+     const bool big = prims > kDecodePrims, cache = g_dec_on && !hw::enabled();
+-    if (!big && !(cache && g_dec_small)) return;  // a small batch decodes nothing, but may read what is kept
++    static const bool decode_sprite = os::env("PS2_GS_DECODE_SPRITE") != "0";
++    constexpr std::uint32_t textured_bilinear = 2u | 16384u;
++    const auto width = static_cast<std::uint32_t>(b.maxx - b.minx + 1);
++    const auto height = static_cast<std::uint32_t>(b.maxy - b.miny + 1);
++    const bool large_sprite = decode_sprite && g_intel_vulkan && g_scale == 1 && !g_live && !hw::enabled() &&
++        prims == 1 && setups == 1 && !b.any_mip && width * height >= 65536u &&
++        (b.prims.data()[1] & kKindMask) == 1 && b.setups[14] == PSMCT16 &&
++        (b.setups[0] & textured_bilinear) == textured_bilinear;
++    if (!big && !large_sprite && !(cache && g_dec_small)) return;
+     ++g_dec_batch;
+     static const int kKey[] = {12, 13, 14, 15, 16, 17, 20, 22};
+     for (std::uint32_t i = 0; i < setups; ++i) {
+@@ -2687,8 +2695,9 @@
+                 ++g_dec_count.refused;
+             }
+         }
+-        if (!big) continue;
+-        // a picture (or no room): decoded for this submit only, after the kept part
++        if (!big && !large_sprite) continue;
++        // A large bilinear sprite can read each texel several times despite having one primitive.
++        // The temporary decode is used for this submit and does not occupy the persistent cache.
+         if (!worth()) {
+             ++g_dec_count.in_place;
+             continue;

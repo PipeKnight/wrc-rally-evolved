@@ -333,3 +333,22 @@ A full stage replay at 640×480 output and 1× internal resolution used the same
 Of the 341 complete intervals bracketed by total host CPU samples at or below 40%, three fell below 40 FPS. This subset averaged 47.74 FPS, with a minimum of 39.40. The packaged Windows launcher accepted `--window-size 640x480 --render-scale 1`, selected the UHD 770 on Vulkan and completed its 180-field startup check. The new choice is appended to the display setting so existing choice indices keep their values.
 
 An isolated GPU replay around stage frame 38744 spent 21.478 of 24.133 ms on raster work. Two of its largest mixed batches contained 10,662 triangles and 6 lines, and 7,473 triangles and 42 lines. An alternate shader used the native triangle routine for such batches and kept the existing path for other shapes. With the same external shader validation settings on both runs, the original and alternate shaders took 24.302 and 24.228 ms for the GPU replay. They agreed on the resulting VRAM fingerprint. The small timing difference leaves this variant in local QA.
+
+## Native-scale 16-bit sprites
+
+Compared two changes in the embedded renderer on Intel Vulkan. One specializes native bilinear sampling of packed PSMCT16 texels and skips redundant taps. The other lets a single large bilinear PSMCT16 sprite use the existing transient texture decoder. In an isolated replay of Monte Carlo SS1 frame 38744, those changes reduced GPU time from 23.824 ms to 23.176 ms and 22.314 ms respectively. Enabling both took 22.544 ms. A repeated control took 23.823 ms. All five replays agreed on the complete GS memory fingerprint.
+
+Separate paced runs used 640×480 output at 1× and the same input over fields 37880–38999. The figures come from successful surface presents and exclude either GPU profiling or picture capture.
+
+| Variant | Mean FPS | Lowest complete interval | Intervals below 40 FPS | Field time p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Control | 43.87 | 39.70 | 1 of 24 | 25.04 ms |
+| Transient decode | 46.70 | 42.60 | 0 of 22 | 23.55 ms |
+| Packed sampler | 45.11 | 40.95 | 0 of 23 | 24.43 ms |
+| Repeated control | 43.80 | 39.70 | 2 of 24 | 25.12 ms |
+
+All four paced runs completed the same number of guest cycles with zero failed presents, audio underruns, or dropped samples. Separate native captures with each change matched the control pixel for pixel in all 19 fields around the reported car-shadow flicker.
+
+With transient sprite decode enabled, the full Monte Carlo SS1 replay on the UHD 770 at 640×480 and 1× averaged 49.10 successful presents per second. All 1,023 complete one-second intervals cleared 40 FPS. The lowest reached 40.99 FPS and field time p95 was 22.69 ms. The replay matched 3,392 game-state checkpoints and the final cycle count. Audio played 1,017.62 seconds of game sound in 1,036.33 seconds of wall time with time stretching, zero underruns and zero dropped samples. The previous full replay used the same route and display settings and averaged 47.68 FPS, with 31 intervals below 40. Host load differed between the full runs. The paced A/B runs bound the renderer's gain on the repeated section.
+
+The portable runner enables transient decode for single large bilinear PSMCT16 sprites at 1× on Windows Intel integrated Vulkan adapters. It retains the existing decode coverage and texture bounds checks. `PS2_GS_DECODE_SPRITE=0` disables the new path for comparison. The packed sampler remains in local QA. The packaged launcher prepared a PAL 2.00 disc, rebuilt the runner cache, and completed a 180-field direct launch on the UHD 770. The pinned Windows and AppRun patch sequences accepted both the upgrade and a repeated installation check.
