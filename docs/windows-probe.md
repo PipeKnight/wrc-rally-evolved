@@ -221,3 +221,11 @@ On the UHD 770 at 1× and 720p, the prototype averaged 23.28–24.11 ms over Mon
 The paced Monte Carlo run averaged 22.72 ms versus 22.88 ms for its control. Finland averaged 21.18 ms versus 21.05 ms. Both tests still had audio underruns and time stretching. Frames 5600 and 5800 in Monte Carlo and 9650 and 9800 in Finland matched the controls byte for byte, including the shadow under the car. The paired SPU2 captures matched on both stages. The prototype stays local while the paced tests show little change.
 
 A separate prototype stored the bounding boxes for large batches in a contiguous array so the shader could test coverage before reading a full primitive record. The same GPU replay averaged 21.528 ms with the array versus 21.411 ms without it, with matching final VRAM fingerprints. The live replay averaged 24.52–24.76 ms versus 24.12–24.15 ms. The prototype stays local.
+
+## Presentation and large sprite dispatch
+
+On the UHD 770 at 1× and 720p with Crisp output, the median across ten instrumented Monte Carlo frames was 19.728 ms for GS raster dispatches and 0.543 ms for presentation. Reusing the address calculations in the presentation shader gave 0.544 ms and matched every window pixel in those ten frames. Omitting zero-weight reads in the presentation pass took 0.656 ms and changed up to four pixels per frame by a single channel level. Both variants stay local.
+
+A separate compute entry point rendered large standalone sprites directly to their native rectangles without building or walking tile lists. The replay produced the same final VRAM fingerprint and the two native Monte Carlo frames and paired SPU2 audio were byte-identical to their controls. Total GPU replay time was 21.413 ms versus 21.377 ms. The windowed probe averaged 24.00 ms versus 24.12 ms. These timings leave the normal tile renderer in use for sprites.
+
+A shader specialization for batches with one indexed texture format covered about 6.4 million shapes in the short Monte Carlo run. It averaged 24.17 ms versus 24.19 ms in the same runner with the specialization disabled. The two native control frames and SPU2 PCM matched. The specialization stays local.
