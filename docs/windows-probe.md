@@ -281,3 +281,5 @@ A local diagnostic counted successful surface presents in both the ordinary path
 | Both helpers and triangle-only batches | 22.20 ms | 44.14 | 22.98 ms | 42.16 |
 
 No surface present failed in the sampled intervals. The three modes produced identical SPU2 captures within each replay. All modes still stretched host playback on these sections.
+
+The triangle and helper prototype subsequently replayed the full recovery segment and matched all 2,084 checks. At 1× on the UHD 770, the same 31,186-field interval improved from 39.96 to 44.51 fields per second, with p95 changing from 29.71 to 26.28 ms. The prototype also averaged 44.51 successful surface presents per second and recorded no failed presents. The audio device logged one startup underrun of about 320 ms and stretched playback during slow sections. A live review reported car-shadow flicker around stage time 16:32.20 in this run. The screenshot comparison at frame 5800 covers a separate rendering case. The prototype remains local while the temporal shadow report is investigated.
