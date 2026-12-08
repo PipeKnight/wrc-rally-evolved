@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=iop-thread-start-1
+runner_revision=gs-clut-history-1
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -95,7 +95,12 @@ if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; 
     [[ $direct == 0 ]] || fail 3 'Run --prepare with this disc before using --direct.'
     if [[ $mode == prepare ]]; then echo 'progress 0.15 Building the native runner'; fi
     for patch in "$support"/patches/*.patch; do
-        if ! git -C "$backend" apply --reverse --check --no-index "$patch" >/dev/null 2>&1; then
+        reverse_options=(--reverse --check --no-index)
+        if [[ ${patch##*/} == ps2-native-recomp-iop-loader-stack.patch ]]; then
+            # The later thread-start patch changes the context around the loader's exit handlers.
+            reverse_options+=(-C0)
+        fi
+        if ! git -C "$backend" apply "${reverse_options[@]}" "$patch" >/dev/null 2>&1; then
             git -C "$backend" apply --no-index "$patch"
         fi
     done

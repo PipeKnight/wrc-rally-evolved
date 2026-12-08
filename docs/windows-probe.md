@@ -96,3 +96,60 @@ In the matched Monte Carlo test, temporarily waking the affected worker allowed 
 On the v2.00 DVD, a Finland SS1 course load from the stage-selection menu reproduced the missing voice. With the launch and terminate fixes together, the same route started 13 voice buffers by the end of the run. This test entered the stage with a newly initialized co-driver bank.
 
 On Windows 11 with Vulkan and an RTX 4070, a 4K window averaged 20.00 ms per frame at native internal resolution and 22.53 ms at 4x over matched frames 5500–6010. At native resolution the test maintained the game's 50 Hz cadence. The experimental hardware rasterizer did not improve the native run. RecompLauncher now exposes native resolution as an explicit setting. The WSL installation exposes software Vulkan, so these measurements leave the reported RTX 3050/Xorg setup unverified.
+
+## v0.2.2 release retest
+
+The v0.2.2 Windows runner cold-booted both retail DVDs (v1.01 and v2.00) using copies of their existing memory cards. Both runs reached the Unlocks screen and displayed the previously earned 3 miles and 20 points. These runs verified loading existing progress. They did not write new race results.
+
+Over the same 4K benchmark interval, v0.2.2 averaged 20.34 ms per frame at 2× internal resolution on the RTX 4070 under Windows. The published v0.2.2 AppImage upgraded the cached Linux runner and started the v1.01 retail DVD for 120 guest frames on Ubuntu 24.04 under WSL. Native Linux graphics performance on the player's hardware remains unverified.
+
+A separate WSL run with the v0.2.2 runner, the v2.00 DVD, X11, software rendering and PulseAudio resumed a Finland SS1 checkpoint before the start. The co-driver voice started twice on the expected SPU2 channel and PulseAudio received the stereo mix. The SPU2 WAV was byte-identical to the Windows Direct3D 12 run from the same checkpoint and input. The device queue ran dry repeatedly during the WSL diagnostic run, so uninterrupted playback on an accelerated Linux desktop still needs verification.
+
+## Rendering throughput and engine audio
+
+On an i7-12700 and RTX 4070 under Windows 11, identical Monte Carlo SS1 input was replayed from the same checkpoint with Vulkan. Timing covers guest frames 5500–6010 with the runtime's speed limit disabled. The PAL game's normal budget is 20 ms per frame.
+
+| Output | Internal scale | Rendering helpers | Mean frame time | p95 frame time | Mean wait for window thread |
+| --- | ---: | --- | ---: | ---: | ---: |
+| 3840×2160 | 1× | Off | 14.65 ms | 20.21 ms | 0.13 ms |
+| 3840×2160 | 2× | Off | 18.60 ms | 23.91 ms | 3.64 ms |
+| 3840×2160 | 3× | Off | 19.36 ms | 23.23 ms | 6.17 ms |
+| 3840×2160 | 4× | Off, initial and repeat | 21.19–25.41 ms | 25.44–31.36 ms | 9.26–11.13 ms |
+| 1920×1080 | 4× | Off | 23.01 ms | 34.20 ms | 9.89 ms |
+| 3840×2160 | 4× | Tile lists and GPU submission | 13.23 ms | 15.13 ms | 0.23 ms |
+
+The renderer already has separate threads for emulation, vector processing and drawing. The pinned backend also has optional helpers for building tile lists and sending command buffers to WebGPU. The two helpers together reduced the measured window wait at 4×. The smaller output window still had substantial wait at the same internal scale. These measurements cover the whole rendering pipeline, including CPU preparation and submission.
+
+A separate ten-frame Vulkan timestamp capture at 3840×2160 measured a median of 1.74 ms in rasterization at 1× and 8.46 ms at 4×. The final presentation pass took about 1 ms at both scales. Two matching 4× framebuffer captures, at guest frames 5600 and 5800, were byte-identical with and without the helpers in the threaded capture runner.
+
+Separate runs kept the normal speed limit and recorded the SPU2 mix before host playback, plus the samples sent to the audio device. The Monte Carlo 1× and 4× runs produced byte-identical SPU2 WAVs with and without the helpers. At 4× on Vulkan, the baseline turned 11.97 seconds of game sound into 16.77 seconds at the device and stretched 14.72 seconds of that output. With both helpers, the output was 12.16 seconds, of which 0.75 seconds was stretched, with zero underruns. Direct3D 12 at 4× went from 12.93 seconds of stretched output and one underrun to 1.92 seconds and zero underruns. On Finland SS1 both Vulkan 4× runs already averaged about 20 ms per frame and produced matching SPU2 WAVs. The optimized run used more aggregate CPU time in that lighter scene. The result isolates host playback timing as a cause of distorted audio during slow frames and leaves the player's exact audio report open.
+
+The local Windows candidate passed two normal launches against the same prepared runtime and a direct launch at 4×. A normal launch at 3× respected an explicit `PS2_GPU_SUBMIT_THREAD=0`. The patch check recognizes the loader-stack patch after the later thread-start patch has changed its context, so a normal launch can reuse the prepared source tree. Under WSL, the Linux patch loop applied all eight patches to a fresh copy of the backend and skipped all eight on the second pass.
+
+## Native-scale performance on integrated graphics
+
+The same Monte Carlo SS1 interval was measured at 1× on Windows 11 with the i7-12700. `PS2_GPU_LOW_POWER=1` selected the physical Intel UHD 770, as confirmed by the runner log. The 1080p RTX 4070 control used the same disc, checkpoint, input and translation cache.
+
+| GPU and backend | Output | Mean frame time | p95 frame time |
+| --- | ---: | ---: | ---: |
+| RTX 4070, Vulkan | 1920×1080 | 12.21 ms | 14.49 ms |
+| UHD 770, Vulkan | 1920×1080 | 38.74 ms | 43.79 ms |
+| UHD 770, Vulkan with both rendering helpers | 1920×1080 | 38.82 ms | 44.02 ms |
+| UHD 770, Vulkan | 1280×720 | 33.87 ms | 39.21 ms |
+| UHD 770, Direct3D 12 | 1920×1080 | 34.70 ms | 46.51 ms |
+
+The speed-limited 1080p RTX run held 20.05 ms per frame on average with zero audio underruns. On the UHD 770, the 1080p and 720p Vulkan runs averaged 38.75 and 33.70 ms respectively. The 720p run stretched 11.97 seconds of source audio to 20.60 seconds and still recorded one underrun. Lowering output resolution helped the integrated GPU, while enabling the two preparation helpers at native scale provided no measurable benefit in this case. These are desktop Windows runs. The reported Zorin/Xorg laptop, its selected graphics adapter, laptop power limits and native Vulkan driver remain unverified.
+
+A short native-scale UHD 770 timestamp trace at 1080p put the median raster dispatch total at 19.7 ms and the presentation pass at 7.0 ms. Texture decoding and palette loading each took about 5.4 ms. Multiply this backend's raw Vulkan timestamp deltas by the adapter period from `vulkaninfo` before converting to milliseconds. The UHD 770 reported 52.0833 ns per tick, compared with 1 ns on the RTX 4070. The pass totals identify GPU work to investigate. The uninstrumented frame times above measure gameplay throughput.
+
+At 1080p on the UHD 770, the existing strip-list layout and disabling split tiles both averaged about 39 ms. The experimental fixed-function rasterizer averaged 58 ms. These variants leave the renderer defaults in place. The SPU2 WAVs from the paced RTX and UHD runs were byte-identical across output resolutions and backends.
+
+## Palette loading on the UHD 770
+
+The GS palette shader now shares the search for the last writer among all 16 entries in a palette bank. Both supported palette widths start on bank boundaries, including when a load wraps across the end of the palette. The first chunk has no preceding loads and skips the shared lookup. Subsequent chunks reconstruct their initial values directly from the preceding source record, as before.
+
+On the UHD 770 at 720p and 1×, the same Monte Carlo frames 5500–5780 improved from 35.94 to 34.20 ms on average, with p95 falling from 39.01 to 36.99 ms. The rebuilt Windows runner used the embedded shader. Two matching guest framebuffer captures were byte-identical before and after the patch on Intel. The same two frames matched in separate Vulkan runs on the RTX 4070 using the candidate as a shader override. The Windows package rebuilt an existing runner from the new patch set and launched both retail ISO revisions on Intel Vulkan. The WSL patch check applied all nine patches to an original backend and skipped all nine on its second pass.
+
+With the lighter Crisp presentation filter and normal game timing, the UHD 770 averaged 30.31 ms on Monte Carlo SS1 and 27.20 ms on Finland SS1 at 720p and 1×. Both runs still had audio underruns. The PAL performance target remains 20 ms per frame on the integrated GPU, with continuous audio on a completed stage and confirmation on the reported Linux laptop.
+
+A separate opaque-triangle depth experiment first picked the visible triangle for each pixel, then shaded it once. It was limited to batches with disjoint colour, depth and texture ranges and opaque depth-writing triangles. The off/on comparison measured 32.25 and 32.49 ms on the same interval. A separate shader experiment switched nonmipmapped triangles to point filtering and averaged 29.60 ms, compared with 31.59 ms for the same Crisp output and normal texture filtering. The renderer keeps normal filtering and the existing depth path.

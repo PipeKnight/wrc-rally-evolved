@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
-RUNNER_REVISION = "iop-thread-start-1"
+RUNNER_REVISION = "gs-clut-history-1"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
 INSPECTOR = Path(__file__).with_name("Inspect-Disc.py")
 
@@ -54,6 +54,9 @@ def launch(args, disc, backend, identity, slot):
         env["PS2_LANGUAGE"] = "1"
     if args.RenderScale:
         env["PS2_SCALE"] = str(args.RenderScale)
+    if not args.Headless and args.RenderScale in (3, 4):
+        env.setdefault("PS2_TILE_THREAD", "1")
+        env.setdefault("PS2_GPU_SUBMIT_THREAD", "1")
     if args.WindowSize:
         env["PS2_WINDOW_SIZE"] = args.WindowSize
 

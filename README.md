@@ -21,6 +21,8 @@ Release packages are built on GitHub Actions without an executable packer. Use t
 
 For 4K output with a lighter graphics load, set **Display mode** to **4K window** and **Internal resolution** to **Native PS2 (1x)** in RecompLauncher. The equivalent standalone arguments are `--window-size 3840x2160 --render-scale 1`. Increasing the internal scale to 4x processes up to 16 times as many pixels in scaled draw targets.
 
+When you explicitly select 3x or 4x on Windows, the launcher uses rendering helpers to build tile lists and submit GPU work on separate threads. For troubleshooting, set `PS2_TILE_THREAD=0` or `PS2_GPU_SUBMIT_THREAD=0` to disable the corresponding helper. The Linux backend already enables both by default. If engine audio breaks up during slow sections, compare 1x and 2x at the same output resolution. The log records how much audio was stretched and whether the output queue ran dry.
+
 ## Linux x64
 
 The AppImage and tarball contain the same launcher and profile. Run the AppImage from a writable directory or extract the tarball and run `AppRun`. Both accept the same disc, display and portable data arguments as on Windows.
@@ -33,7 +35,7 @@ chmod +x WrcRecomp-v0.2.2-Linux-x64.AppImage
 
 Linux setup uses a network connection to download pinned tools into the data folder. It needs a regular x86-64 environment with Bash, Python 3, curl, unzip and flock. When a compatible host compiler and SDL2 development libraries are configured, Linux can build with those instead. The launcher remembers the last disc after successful setup. `zenity` is optional for the standalone file picker. In a FUSE-free environment, extract the tarball or run the AppImage with `APPIMAGE_EXTRACT_AND_RUN=1`.
 
-On a Linux laptop configured for NVIDIA PRIME Render Offload, set `__NV_PRIME_RENDER_OFFLOAD=1` and `__VK_LAYER_NV_optimus=NVIDIA_only` in the launch environment to select the NVIDIA Vulkan adapter. The runner log in the data folder's `logs` directory prints the adapter actually selected on its `[gpu]` line. The `[audio]` line identifies the active audio backend and device.
+For a first performance check on a laptop, start at 1080p output and native PS2 internal resolution (`--window-size 1920x1080 --render-scale 1`). On a Linux laptop configured for NVIDIA PRIME Render Offload, set `__NV_PRIME_RENDER_OFFLOAD=1` and `__VK_LAYER_NV_optimus=NVIDIA_only` in the launch environment to select the NVIDIA Vulkan adapter. The runner log in the data folder's `logs` directory prints the adapter actually selected on its `[gpu]` line. The `[audio]` lines identify the audio backend and report stretching and underruns. To compare the two adapters, run the same stage with and without PRIME offload and check these lines.
 
 ## Windows bring-up
 
