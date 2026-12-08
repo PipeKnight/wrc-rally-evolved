@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=gs-clut-prefix-1
+runner_revision=gs-native32-1
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }

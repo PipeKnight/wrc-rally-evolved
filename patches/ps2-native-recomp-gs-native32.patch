@@ -1,0 +1,239 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -137,6 +137,7 @@
+ // The draw program for batches whose tile lists are kept per strip (PS2_GPU_STRIPS, STRIPS in gs.wgsl), plain and with mipmap levels (built with
+ // g_raster_mip); nullptr without strips.
+ WGPUComputePipeline g_raster_strips = nullptr, g_raster_strips_mip = nullptr;
++WGPUComputePipeline g_raster_native32[2] = {};
+ std::thread *g_raster_mip_thread = nullptr;  // never destroyed: a running thread's destructor at exit would end the program
+ std::atomic<bool> g_raster_mip_ready{false};
+ std::mutex g_raster_mip_lock;
+@@ -147,11 +148,13 @@
+     std::uint32_t param;
+     bool mip = false;  // kRaster only: the batch carries a mipmap table, so it needs the draw program built with HAS_MIP (g_raster_mip)
+     bool strips = false;  // kRaster only: the batch's tile lists are kept per strip (g_raster_strips)
++    bool native32 = false;  // native scale, 32-bit color and depth, no scan mask
+ };
+ 
+ // The program a draw command runs. A batch with a mipmap table runs the HAS_MIP program, and waits here, once, until it is built.
+ WGPUComputePipeline pipeline_of(const Command &c) {
+     if (c.pipeline != kRaster) return g_pipelines[c.pipeline];
++    if (c.native32) return g_raster_native32[c.strips];
+     if (!c.mip) return c.strips ? g_raster_strips : g_pipelines[kRaster];
+     if (!g_raster_mip_ready.load(std::memory_order_acquire)) {
+         std::lock_guard<std::mutex> lock(g_raster_mip_lock);
+@@ -2977,7 +2980,19 @@
+     }
+     if (g_bench.capturing && hw::enabled()) hw::capture_batch(static_cast<std::uint32_t>(g_bench.subs.size()), static_cast<std::uint32_t>(g_commands.size()), b.prims.data(), prims, b.setups.data(), static_cast<std::uint32_t>(b.setups.size() / kSetupWords));
+     const std::uint32_t groups = raster_groups(lists);
+-    g_commands.push_back({kRaster, std::min(groups, 1024u), (groups + 1023) / 1024, param, mip_offset != 0xFFFFFFFFu, lists.strips || g_split});
++    // draw() already clips the primitive bounds to its scissor. With no scan mask,
++    // the native pipeline can use that box test along with fixed 32-bit target formats.
++    bool native32 = g_raster_native32[0] && g_scale == 1 && b.fpsm == PSMCT32 && b.zpsm == PSMZ32 &&
++                    !g_live && !hw::enabled() && mip_offset == 0xFFFFFFFFu;
++    if (native32) {
++        for (std::size_t i = 0; i < b.setups.size(); i += kSetupWords) {
++            if (b.setups[i + 7] & (2u << 28)) {
++                native32 = false;
++                break;
++            }
++        }
++    }
++    g_commands.push_back({kRaster, std::min(groups, 1024u), (groups + 1023) / 1024, param, mip_offset != 0xFFFFFFFFu, lists.strips || g_split, native32});
+     g_shape_params.push_back(param);
+     if (job) {  // the helper has the records; the slots wait for its numbers
+         job->param = param;
+@@ -3715,6 +3730,7 @@
+         pass = wgpuCommandEncoderBeginComputePass(enc, &cd);
+     }
+     Pipeline current = kPipelines;
++    bool current_native32 = false;
+     bool current_mip = false, current_strips = false;  // a batch kept per strip runs another program (g_raster_strips)
+     ++g_submits;
+     ++g_total_passes;
+@@ -3735,12 +3751,13 @@
+         ++command_index;
+         ++g_dispatches[c.pipeline];
+         if (skip & (1u << c.pipeline)) continue;
+-        if (c.pipeline != current || c.mip != current_mip || c.strips != current_strips) {
++        if (c.pipeline != current || c.mip != current_mip || c.strips != current_strips || c.native32 != current_native32) {
+             wt::Scope s(wt::kSetPipeline);
+             wgpuComputePassEncoderSetPipeline(pass, pipeline_of(c));
+             current = c.pipeline;
+             current_mip = c.mip;
+             current_strips = c.strips;
++            current_native32 = c.native32;
+         }
+         const std::uint32_t offset = c.param * kParamStride;
+         {
+@@ -3931,17 +3948,19 @@
+         for (std::size_t i = 0; i < g_bench.subs.size(); ++i) {
+             WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(enc, nullptr);
+             Pipeline current = kPipelines;
++            bool current_native32 = false;
+             bool current_mip = false, current_strips = false;
+             for (std::size_t n = 0; n < g_bench.subs[i].commands.size(); ++n) {
+                 const Command &c = g_bench.subs[i].commands[n];
+                 if (skip & (1u << c.pipeline)) continue;
+                 if (size_filter && size_filter <= 2 && c.pipeline == kRaster && ((c.x * c.y <= 8u) == (size_filter == 1))) continue;  // 1: leave out the small runs (8 tiles or fewer), 2: leave out the big ones
+                 if (size_filter >= 3 && c.pipeline == kRaster && (g_bench_glow[i][n] != 0) == (size_filter == 3)) continue;  // 3: leave out the full-screen sprite passes (lane glow), 4: leave out all the others
+-                if (c.pipeline != current || c.mip != current_mip || c.strips != current_strips) {
++                if (c.pipeline != current || c.mip != current_mip || c.strips != current_strips || c.native32 != current_native32) {
+                     wgpuComputePassEncoderSetPipeline(pass, pipeline_of(c));
+                     current = c.pipeline;
+                     current_mip = c.mip;
+                     current_strips = c.strips;
++                    current_native32 = c.native32;
+                 }
+                 const std::uint32_t offset = c.param * kParamStride;
+                 wgpuComputePassEncoderSetBindGroup(pass, 0, bufs[i].group, 1, &offset);
+@@ -5066,7 +5085,7 @@
+     const bool edges = g_scale_edges;
+     // `mip`: the draw program that reads mipmap levels (HAS_MIP in gs.wgsl); without it the program is the plain one. `strips`: the draw program for
+     // lists per strip (STRIPS in gs.wgsl, PS2_GPU_STRIPS)
+-    auto make_pipeline = [=](int entry, bool mip, bool strips = false) {
++    auto make_pipeline = [=](int entry, bool mip, bool strips = false, bool native32 = false) {
+         WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+         cd.layout = g_pipeline_layout;
+         cd.compute.module = module;
+@@ -5081,6 +5100,7 @@
+             constants[count].value = value;
+             ++count;
+         };
++        set(native32, "NATIVE32", 1.0);
+         set(true, "SCALE", static_cast<double>(scale));
+         set(has_tile, "TILE", static_cast<double>(tile));
+         set(has_fma, "EXPLICIT_FMA", explicit_fma ? 1.0 : 0.0);
+@@ -5103,6 +5123,10 @@
+         delete g_raster_mip_thread;
+         g_raster_mip_thread = nullptr;
+     }
++    for (auto &pipeline : g_raster_native32) {
++        if (pipeline) wgpuComputePipelineRelease(pipeline);
++        pipeline = nullptr;
++    }
+     if (g_raster_mip) wgpuComputePipelineRelease(g_raster_mip);
+     if (g_raster_strips) wgpuComputePipelineRelease(g_raster_strips);
+     if (g_raster_strips_mip) wgpuComputePipelineRelease(g_raster_strips_mip);
+@@ -5137,6 +5161,19 @@
+         if (!g_pipelines[i]) return false;
+     }
+     if (strips && !(g_raster_strips = make_pipeline(kRaster, false, true))) return false;
++    if (g_intel_vulkan && scale == 1 && os::env("PS2_GS_NATIVE32") != "0" &&
++        (shader_text.empty() || shader_text.find("override NATIVE32") != std::string::npos)) {
++        g_raster_native32[0] = make_pipeline(kRaster, false, false, true);
++        if (strips) g_raster_native32[1] = make_pipeline(kRaster, false, true, true);
++        if (g_raster_native32[0] && (!strips || g_raster_native32[1])) {
++            std::fprintf(stderr, "[gpu] native-scale 32-bit color and depth specialization\n");
++        } else {
++            for (auto &pipeline : g_raster_native32) {
++                if (pipeline) wgpuComputePipelineRelease(pipeline);
++                pipeline = nullptr;
++            }
++        }
++    }
+     std::fprintf(stderr, "[gpu] %d shaders compiled in %.0f ms\n", kPipelines, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count());
+ #ifdef __EMSCRIPTEN__
+     if (has_mip) build_mip();  // the browser build has no threads
+--- a/runtime/src/gs/gpu/gs.wgsl
++++ b/runtime/src/gs/gpu/gs.wgsl
+@@ -1063,8 +1063,13 @@
+     return o.x | (o.y << 8u) | (o.z << 16u) | (o.w << 24u);
+ }
+ 
++override NATIVE32: bool = false;
++
+ fn read_frame(s: Setup, l: Loc, k: u32) -> u32 {
+     let raw = load_at(l, k);
++    if (NATIVE32) {
++        return raw;
++    }
+     switch s.fpsm {
+         case 0x01u {
+             return raw | 0x80000000u;
+@@ -1091,6 +1096,14 @@
+ }
+ 
+ fn write_frame(s: Setup, l: Loc, k: u32, c: u32, mask: u32) {
++    if (NATIVE32) {
++        var v = c;
++        if (mask != 0u) {
++            v = (c & ~mask) | (load_at(l, k) & mask);
++        }
++        store(l, k, v);
++        return;
++    }
+     switch s.fpsm {
+         case 0x02u, 0x0Au {
+             let old = load_at(l, k);
+@@ -1144,15 +1157,18 @@
+ // War fights every covered pixel of a third of the (shape, 8 x 2 group) pairs fails the depth test, and such a group now leaves before the
+ // attribute sums.
+ fn early(s: Setup, x: i32, y: i32, k: u32, zin: u32) -> bool {
+-    if (x < s.scax0 || x > s.scax1 || y < s.scay0 || y > s.scay1) {
+-        return false;
+-    }
+-    let scanmsk = mode(s, 28u, 2u);
+-    if (scanmsk == 2u && (y & 1) == 0) {
+-        return false;
+-    }
+-    if (scanmsk == 3u && (y & 1) != 0) {
+-        return false;
++    // With NATIVE32, the caller tested the scissor-clipped box and the batch has no scan mask.
++    if (!NATIVE32) {
++        if (x < s.scax0 || x > s.scax1 || y < s.scay0 || y > s.scay1) {
++            return false;
++        }
++        let scanmsk = mode(s, 28u, 2u);
++        if (scanmsk == 2u && (y & 1) == 0) {
++            return false;
++        }
++        if (scanmsk == 3u && (y & 1) != 0) {
++            return false;
++        }
+     }
+     if (has(s, F_ZTE)) {
+         let ztst = mode(s, 8u, 2u);
+@@ -1160,8 +1176,8 @@
+             return false;
+         }
+         if (ztst != 1u) {
+-            let z = min(zin, s.zmax);
+-            let old = load_at(pix_zl, k) & s.zmax;
++            let z = select(min(zin, s.zmax), zin, NATIVE32);
++            let old = load_at(pix_zl, k) & select(s.zmax, 0xFFFFFFFFu, NATIVE32);
+             if ((ztst == 2u && z < old) || (ztst == 3u && z <= old)) {
+                 return false;
+             }
+@@ -1173,7 +1189,7 @@
+ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
+     let ux = u32(x);
+     let uy = u32(y);
+-    let z = min(at.z, s.zmax);
++    let z = select(min(at.z, s.zmax), at.z, NATIVE32);
+     let fl = pix_fl;
+     var zl = Loc(0u, 0u, 0u);
+ 
+@@ -1766,8 +1782,20 @@
+     // Every set-up of a batch has the same frame and depth buffer: the batch key (gpu.cpp, cache.key) is FRAME's base, width and format and
+     // ZBUF's base and format, the only inputs of a set-up's frame and depth format words (30 to 39, fmt_words). So the pixel's frame and depth
+     // places are worked out once here, from the batch's first set-up, instead of on every change of set-up.
+-    pix_fl = addr(fmt_at(setups + 30u), u32(x), u32(y));
+-    pix_zl = addr(fmt_at(setups + 35u), u32(x), u32(y));
++    if (NATIVE32) {
++        let ux = u32(x);
++        let uy = u32(y);
++        let page = ((ux >> 6u) + (uy >> 5u) * data[setups + 31u]) * 2048u;
++        let off = spread_x(ux) | spread_y(uy);
++        let color = ((data[setups + 30u] >> 2u) + page + off) & 0xFFFFFu;
++        // Z32 permutes the 256-byte blocks of the same swizzled color page by XOR 24.
++        let depth = ((data[setups + 35u] >> 2u) + page + (off ^ (24u * 64u))) & 0xFFFFFu;
++        pix_fl = Loc(color, 0u, 0xFFFFFFFFu);
++        pix_zl = Loc(depth, 0u, 0xFFFFFFFFu);
++    } else {
++        pix_fl = addr(fmt_at(setups + 30u), u32(x), u32(y));
++        pix_zl = addr(fmt_at(setups + 35u), u32(x), u32(y));
++    }
+     // The pixel's place packed as a shape box is (x | y << 16): a box word minus it, or it minus a box word, has its bit 15 or 31 set exactly
+     // when that side of the box excludes the pixel (all values are below 2048, a box is never empty, and a borrow out of the low half only
+     // happens when the low half already says "outside").
