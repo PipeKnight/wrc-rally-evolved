@@ -1,0 +1,95 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -3109,8 +3109,34 @@
+             for (std::size_t k = i; k < j; ++k) clut ? hw::live_reader(g_pre[k].range.lo, g_pre[k].range.hi) : hw::live_writer(g_pre[k].range.lo, g_pre[k].range.hi);
+         }
+         const std::size_t before = g_commands.size();
+-        if (clut) g_commands.push_back({kLoadClut, (count + 15) / 16, 1, push_params({offset, count})});  // one workgroup per 16 palette loads (CLUT_CHUNK in gs.wgsl)
+-        else dispatch_linear(kUpload, total, push_params({offset, count, total}));
++        if (clut) {
++            // Mirror CLUT_CHUNK in gs.wgsl. One scan over these immutable records supplies the last writer
++            // for each 16-entry bank at the start of each workgroup's chunk.
++            constexpr std::uint32_t loads_per_group = 16, banks = kClutEntries / 16;
++            const std::uint32_t groups = (count + loads_per_group - 1) / loads_per_group;
++            std::uint32_t prefix_offset = 0;
++            if (groups > 1) {
++                std::uint32_t *prefix = g_arena.grow((groups - 1) * banks);
++                prefix_offset = static_cast<std::uint32_t>(prefix - g_arena.data());
++                std::array<std::uint32_t, banks> last;
++                last.fill(~0u);
++                const std::uint32_t prefix_end = (groups - 1) * loads_per_group;
++                for (std::uint32_t n = 0; n < prefix_end; ++n) {
++                    const std::uint32_t entries = g_pre[i + n].rec[10];
++                    const std::uint32_t start = (entries & 0xFFFFu) / 16;
++                    const std::uint32_t written = (entries >> 16) / 16;
++                    for (std::uint32_t bank = 0; bank < written; ++bank)
++                        last[(start + bank) % banks] = n;
++                    if ((n + 1) % loads_per_group == 0) {
++                        std::copy(last.begin(), last.end(), prefix);
++                        prefix += banks;
++                    }
++                }
++            }
++            g_commands.push_back({kLoadClut, groups, 1, push_params({offset, count, prefix_offset})});
++        } else {
++            dispatch_linear(kUpload, total, push_params({offset, count, total}));
++        }
+         if (g_bench.capturing && hw::enabled() && g_commands.size() > before) {
+             Range both;
+             for (std::size_t k = i; k < j; ++k) both.add(g_pre[k].range.lo, g_pre[k].range.hi);
+--- a/runtime/src/gs/gpu/gs.wgsl
++++ b/runtime/src/gs/gpu/gs.wgsl
+@@ -455,14 +455,14 @@
+ 
+ const CLUT_CHUNK: u32 = 16u;
+ const CLUT_NONE: u32 = 0xFFFFFFFFu;
+-var<workgroup> clut_history: array<u32, 32>;
+ 
+ // The palette loads of one command, records prm(0) on, prm(1) of them. Load n fills slot data[r + 1] with the slot before it (data[r]) and
+ // then its own 16 or 256 entries; the loads of a command use consecutive slots, each the one before's destination (gpu.cpp, load_clut), and
+ // no slot twice. One after another in one workgroup with a barrier between them, a command of a few hundred loads kept one part of the chip
+ // busy for most of a millisecond. Now every thread keeps two of the 512 entries in hand and writes them into each load's slot itself, so no
+ // load waits for the slot before it to land in memory, and the loads are cut into chunks of CLUT_CHUNK, one chunk per workgroup: a chunk's
+-// entries come from the last earlier load that wrote each 16-entry bank, or from the slot before the first load. Graphics memory does not change during the command, so every read gives what it gave then.
++// entries come from the last earlier load that wrote each 16-entry bank, or from the slot before the first load. The CPU records these
++// indices in a prefix table at prm(2). Graphics memory does not change during the command, so every read gives what it gave then.
+ @compute @workgroup_size(256)
+ fn load_clut(@builtin(local_invocation_index) k: u32, @builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
+     let first = prm(0u);
+@@ -474,23 +474,9 @@
+         var m0 = CLUT_NONE;
+         var m1 = CLUT_NONE;
+         if (c != 0u) {
+-            // Each load writes whole, aligned banks of 16 entries. Only one invocation per bank
+-            // needs to find its last writer before the chunk. The other invocations reuse that index.
+-            if (k < 32u) {
+-                let entry = k * 16u;
+-                var writer = CLUT_NONE;
+-                for (var m = c; m > 0u; m = m - 1u) {
+-                    let d = data[first + (m - 1u) * 12u + 10u];
+-                    if (clut_entry(d, entry) < (d >> 16u)) {
+-                        writer = m - 1u;
+-                        break;
+-                    }
+-                }
+-                clut_history[k] = writer;
+-            }
+-            workgroupBarrier();
+-            m0 = clut_history[j0 / 16u];
+-            m1 = clut_history[j1 / 16u];
++            let prefix = prm(2u) + (c / CLUT_CHUNK - 1u) * 32u;
++            m0 = data[prefix + j0 / 16u];
++            m1 = data[prefix + j1 / 16u];
+         }
+         var v0 = 0u;
+         var v1 = 0u;
+@@ -521,9 +507,6 @@
+             let dst = data[r + 1u] * CLUT_ENTRIES;
+             clut[dst + j0] = v0;
+             clut[dst + j1] = v1;
+-        }
+-        if (c + groups.x * CLUT_CHUNK < count) {
+-            workgroupBarrier();
+         }
+     }
+ }
