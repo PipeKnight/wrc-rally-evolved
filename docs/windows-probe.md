@@ -211,3 +211,13 @@ The Intel captures at Monte Carlo frames 5600 and 5800 and Finland frames 9650 a
 The same build prepared and directly launched both PAL DVD revisions through the portable Windows executable. Windows and AppRun recognize the earlier palette patch after its history scan has been replaced, so repeated setup reuses the prepared source tree. AppRun's patch loop applied all eleven patches to pinned files and left those files byte-identical on a second pass.
 
 In separate Monte Carlo probes, retaining only effective taps when a bilinear weight is zero saved about 0.7 ms and kept both test captures byte-identical. Testing destination alpha before interpolation and rejecting triangles that cover no native samples also kept the captures identical. Their run times fell within the current variation, so these changes remain local.
+
+## Native bilinear sampling experiments
+
+Compared the 4-bit and 8-bit texture address calculations against the GS layout tables. All 663,552 test cases matched, including complete pages, different row widths, page crossings and the VRAM wrap. The shader prototype shares the address calculation across the four taps of a bilinear sample and omits taps with zero weight.
+
+On the UHD 770 at 1× and 720p, the prototype averaged 23.28–24.11 ms over Monte Carlo frames 5500–5780 without a frame-rate cap. Controls averaged 24.80–25.13 ms. Replaying the same GPU work at frame 5752 reduced raster time from 19.342 to 18.772 ms and total replay time from 21.355 to 20.772 ms. Both replays produced the same final GS VRAM fingerprint.
+
+The paced Monte Carlo run averaged 22.72 ms versus 22.88 ms for its control. Finland averaged 21.18 ms versus 21.05 ms. Both tests still had audio underruns and time stretching. Frames 5600 and 5800 in Monte Carlo and 9650 and 9800 in Finland matched the controls byte for byte, including the shadow under the car. The paired SPU2 captures matched on both stages. The prototype stays local while the paced tests show little change.
+
+A separate prototype stored the bounding boxes for large batches in a contiguous array so the shader could test coverage before reading a full primitive record. The same GPU replay averaged 21.528 ms with the array versus 21.411 ms without it, with matching final VRAM fingerprints. The live replay averaged 24.52–24.76 ms versus 24.12–24.15 ms. The prototype stays local.
