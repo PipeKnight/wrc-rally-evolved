@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=gs-native32-2
+runner_revision=gs-native32-3
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -104,10 +104,19 @@ if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; 
             # The shadow receiver patch changes the context after the specialized depth reads.
             reverse_options+=(-C0)
         fi
+        if [[ ${patch##*/} == ps2-native-recomp-shadow-receiver-depth.patch ]]; then
+            # The triangle specialization changes the context before the shadow depth test.
+            reverse_options+=(-C0)
+        fi
         if ! git -C "$backend" apply "${reverse_options[@]}" "$patch" >/dev/null 2>&1; then
             # The prefix patch replaces the workgroup history scan in the earlier palette patch.
             if [[ ${patch##*/} == ps2-native-recomp-gs-clut-history.patch ]] &&
                 git -C "$backend" apply "${reverse_options[@]}" "$support/patches/ps2-native-recomp-gs-clut-prefix.patch" >/dev/null 2>&1; then
+                continue
+            fi
+            # The triangle specialization extends the earlier native-scale pipeline.
+            if [[ ${patch##*/} == ps2-native-recomp-gs-native32.patch ]] &&
+                git -C "$backend" apply --reverse --check --no-index "$support/patches/ps2-native-recomp-wrc-native-raster.patch" >/dev/null 2>&1; then
                 continue
             fi
             git -C "$backend" apply --no-index "$patch"

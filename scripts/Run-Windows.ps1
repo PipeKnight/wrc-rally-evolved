@@ -23,7 +23,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-2'
+$runnerRevision = 'gs-native32-3'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -83,7 +83,8 @@ try {
     $env:MSYSTEM = 'MINGW64'
     $env:PS2_JOBS = [string]$Jobs
     & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_LANGUAGE',
-        'PS2_SCALE', 'PS2_INTERP_RANGE', 'PS2_TILE_THREAD', 'PS2_GPU_SUBMIT_THREAD'
+        'PS2_SCALE', 'PS2_INTERP_RANGE', 'PS2_TILE_THREAD', 'PS2_GPU_SUBMIT_THREAD', 'PS2_GPU_LOW_POWER',
+        'PS2_GS_NATIVE32', 'PS2_GS_NATIVE_TRIANGLES'
     $env:GIT_CEILING_DIRECTORIES = $setup
     $git = Join-Path $toolchain 'mingit/cmd/git.exe'
     foreach ($patchName in 'ps2-native-recomp-v0.0.5-windows-setup.patch', 'ps2-native-recomp-gif-path3.patch',
@@ -91,7 +92,8 @@ try {
         'ps2-native-recomp-gs-field-snapshot.patch', 'ps2-native-recomp-gs-native32.patch',
         'ps2-native-recomp-iop-loader-stack.patch',
         'ps2-native-recomp-iop-module-names.patch', 'ps2-native-recomp-iop-thread-start.patch', 'ps2-native-recomp-shadow-mask-filter.patch',
-        'ps2-native-recomp-shadow-receiver-depth.patch', 'ps2-native-recomp-track-runtime.patch') {
+        'ps2-native-recomp-shadow-receiver-depth.patch', 'ps2-native-recomp-track-runtime.patch',
+        'ps2-native-recomp-wrc-native-raster.patch') {
         if ($Direct) { break }
         $patch = Join-Path $root "patches/$patchName"
         $reverseOptions = @('--check', '--reverse', '--no-index')
@@ -101,6 +103,10 @@ try {
         }
         if ($patchName -eq 'ps2-native-recomp-gs-native32.patch') {
             # The shadow receiver patch changes the context after the specialized depth reads.
+            $reverseOptions += '-C0'
+        }
+        if ($patchName -eq 'ps2-native-recomp-shadow-receiver-depth.patch') {
+            # The triangle specialization changes the context before the shadow depth test.
             $reverseOptions += '-C0'
         }
         # A reverse-check miss is expected on a clean install. Windows PowerShell
@@ -113,6 +119,12 @@ try {
                 # The prefix patch replaces the workgroup history scan in this patch.
                 $prefixPatch = Join-Path $root 'patches/ps2-native-recomp-gs-clut-prefix.patch'
                 & $git -C $backend apply @reverseOptions $prefixPatch 2>$null
+                $applied = $LASTEXITCODE -eq 0
+            }
+            if (!$applied -and $patchName -eq 'ps2-native-recomp-gs-native32.patch') {
+                # The triangle specialization extends the earlier native-scale pipeline.
+                $rasterPatch = Join-Path $root 'patches/ps2-native-recomp-wrc-native-raster.patch'
+                & $git -C $backend apply --check --reverse --no-index $rasterPatch 2>$null
                 $applied = $LASTEXITCODE -eq 0
             }
         } finally {

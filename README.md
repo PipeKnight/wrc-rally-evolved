@@ -23,6 +23,16 @@ For 4K output with a lighter graphics load, set **Display mode** to **4K window*
 
 When you explicitly select 3x or 4x on Windows, the launcher uses rendering helpers to build tile lists and submit GPU work on separate threads. For troubleshooting, set `PS2_TILE_THREAD=0` or `PS2_GPU_SUBMIT_THREAD=0` to disable the corresponding helper. The Linux backend already enables both by default. If engine audio breaks up during slow sections, compare 1x and 2x at the same output resolution. The log records how much audio was stretched and whether the output queue ran dry.
 
+For the Intel integrated graphics path tested on Windows, use Vulkan and native PS2 rendering at 720p. On hybrid systems `PS2_GPU_LOW_POWER=1` requests the integrated adapter. Check the `[gpu]` line in the runner log to see which adapter was selected. The native-scale triangle optimization uses the same depth and blending rules as the general renderer.
+
+```powershell
+$env:PS2_GPU_BACKEND = 'vulkan'
+$env:PS2_GPU_LOW_POWER = '1'
+$env:PS2_TILE_THREAD = '1'
+$env:PS2_GPU_SUBMIT_THREAD = '1'
+.\WrcRecomp-Windows-x64.exe --render-scale 1 --window-size 1280x720
+```
+
 ## Linux x64
 
 The AppImage and tarball contain the same launcher and profile. Run the AppImage from a writable directory or extract the tarball and run `AppRun`. Both accept the same disc, display and portable data arguments as on Windows.
