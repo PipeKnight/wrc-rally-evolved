@@ -1,0 +1,127 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -830,6 +830,7 @@
+ // PS2_GPU_STRIPS=1: the tile lists are kept per two pixel rows of a tile (tiles.hpp, configure), so each group of 16 threads of the raster program walks only
+ // the shapes whose box reaches its rows (STRIPS in gs.wgsl). Off by default; =0 turns it off.
+ bool g_strips = false;
++bool g_native_tile_bounds = false;
+ // PS2_GPU_STRIPS=2: split tiles (SPLIT in gs.wgsl): the lists stay per tile, but every strip of two rows is drawn by a workgroup of its own that walks
+ // its tile's whole list. The processor's work is that of strips off; the batches run the strip programs (g_raster_strips, built with SPLIT), so
+ // Command::strips is set for every batch. Off by default; tiles of 4 or 8 pixels, not with the card path.
+@@ -4955,11 +4956,12 @@
+     g_scale_edges = os::env("PS2_SCALE_EDGES") != "0";
+     g_copy_words = (1u << 20) * g_scale * g_scale;
+     if (const int tile = std::atoi(os::env("PS2_TILE").c_str()); tile == 4 || tile == 8 || tile == 16) g_tile = tile;
++    g_native_tile_bounds = g_intel_vulkan && !hw::enabled() && os::env("PS2_GS_TILE_BOUNDS") != "0";
+     g_strips = os::env("PS2_GPU_STRIPS") == "1";
+     // PS2_GPU_STRIPS_RATIO: a batch gets lists per strip when they hold at most this many times the entries of its lists per tile (4 or more: always)
+     const std::string strip_ratio = os::env("PS2_GPU_STRIPS_RATIO");
+     g_strip_ratio = strip_ratio.empty() ? g_strip_ratio : std::atof(strip_ratio.c_str());
+-    tiles::configure(static_cast<int>(g_scale), g_tile, g_strips, g_strip_ratio);
++    tiles::configure(static_cast<int>(g_scale), g_tile, g_strips, g_strip_ratio, g_native_tile_bounds);
+     g_strips = tiles::strips() != 0;  // not with 16-pixel tiles
+     if (g_strips) std::fprintf(stderr, "[gpu] tile lists per strip of two rows (PS2_GPU_STRIPS=1)\n");
+     // Split tiles: forced by PS2_GPU_STRIPS=2, off with 0 or 1, and on by default on Intel graphics (measured faster there, not slower elsewhere in the tests)
+@@ -6245,7 +6247,7 @@
+     ps2::set_video_scale(g_scale);
+     g_copy_words = (1u << 20) * g_scale * g_scale;
+     g_field_words = (1u << 19) * g_scale * g_scale;
+-    tiles::configure(static_cast<int>(g_scale), g_tile, g_strips, g_strip_ratio);
++    tiles::configure(static_cast<int>(g_scale), g_tile, g_strips, g_strip_ratio, g_native_tile_bounds);
+     g_strips = tiles::strips() != 0;
+ 
+     if (g_vram) wgpuBufferRelease(g_vram);
+--- a/runtime/src/gs/gpu/tiles.cpp
++++ b/runtime/src/gs/gpu/tiles.cpp
+@@ -4,6 +4,7 @@
+ #include "ps2/crash.hpp"
+ #include "ps2/os.hpp"
+ 
++#include <algorithm>
+ #include <chrono>
+ #include <cmath>
+ #include <cstdio>
+@@ -40,6 +41,7 @@
+ 
+ struct Geometry {
+     int scale = 1, tile = 8, per_row = 128;  // resolution scale, tile size in pixels, tiles along one row of the screen
++    bool native_bounds = false;
+     int strips = 0;                           // strips per tile (tile / 2) when the lists are kept per strip, else 0
+     double strip_ratio = 4.0;                 // a batch gets lists per strip when they hold at most this many times the entries of its lists per tile
+ };
+@@ -138,7 +140,7 @@
+     const auto whole = [&] {
+         for (int ty = ty0; ty <= ty1; ++ty) spans.push_back({row_with_strips(ty, by0, by1), static_cast<std::int16_t>(tx0), static_cast<std::int16_t>(tx1), prim});
+     };
+-    if ((rec[1] & kKindMask) != 0 || tx1 - tx0 < 2) {
++    if ((rec[1] & kKindMask) != 0 || tx1 - tx0 < (g_geo.native_bounds ? 1 : 2)) {
+         whole();
+         return;
+     }
+@@ -148,6 +150,15 @@
+     typedef long long M4 __attribute__((vector_size(32)));
+     const double px0 = u2f(rec[4]), px1 = u2f(rec[6]), px2 = u2f(rec[8]), py0 = u2f(rec[5]), py1 = u2f(rec[7]), py2 = u2f(rec[9]);
+     const double inv = u2f(rec[10]);
++    const auto min_x = static_cast<double>(lo & 0xFFFFu), max_x = static_cast<double>(hi & 0xFFFFu);
++    // At 1x, vertices and samples lie on the 1/16-pixel grid. Bounding both axes to 255 pixels
++    // keeps every edge product below 2^24 in fixed-point units, so the GPU and CPU agree on each edge's sign.
++    // Use the ordinary padded bounds for wider triangles or scaled sampling.
++    const bool native = g_geo.native_bounds &&
++        std::max({px0, px1, px2, max_x}) - std::min({px0, px1, px2, min_x}) <= 255.0 &&
++        std::max({py0, py1, py2, static_cast<double>(by1)}) -
++            std::min({py0, py1, py2, static_cast<double>(by0)}) <= 255.0;
++    constexpr double native_slop = 1.0 / 256.0;  // conservative rounding at an integer sample boundary
+     const V4 xa = {px1, px2, px0, px0}, xb = {px2, px0, px1, px0}, ya = {py1, py2, py0, py0}, yb = {py2, py0, py1, py0};  // edge e runs from point a to point b: {1, 2}, {2, 0}, {0, 1}
+     const V4 ca = (ya - yb) * inv, cb = (xb - xa) * inv, cc = (xa * yb - xb * ya) * inv;
+     const V4 limit = {1.7976931348623157e308, 1.7976931348623157e308, 1.7976931348623157e308, 1.7976931348623157e308};  // DBL_MAX: a value is finite when |v| <= it
+@@ -167,7 +178,8 @@
+     const bool span_pow2 = tile % sc == 0 && ((tile / sc) & (tile / sc - 1)) == 0;
+     const double span_inverse = 1.0 / span;
+     for (int ty = ty0; ty <= ty1; ++ty) {
+-        const double y0 = ty * span - 1.0, y1 = (ty + 1) * span + 1.0;
++        const double y0 = ty * span - (native ? native_slop : 1.0);
++        const double y1 = (ty + 1) * span + (native ? native_slop - 1.0 : 1.0);
+         const V4 a0 = vm * y0, a1 = vm * y1;
+         // std::min(a0, a1) is (a1 < a0 ? a1 : a0), std::max(a0, a1) is (a0 < a1 ? a1 : a0)
+         const M4 smaller = a1 < a0, larger = a0 < a1;
+@@ -175,12 +187,12 @@
+         double left = -1e30, right = 1e30;
+         bool empty = false;
+         for (int e = 0; e < 3; ++e) {
+-            if (kind[e] == 0) empty = empty || high[e] < 0.0;
++            if (kind[e] == 0) empty = empty || (!native && high[e] < 0.0);
+             else if (kind[e] > 0) left = std::max(left, low[e]);
+             else right = std::min(right, high[e]);
+         }
+-        left -= 1.0;
+-        right += 1.0;
++        left -= native ? native_slop : 1.0;
++        right += native ? native_slop : 1.0;
+         if (empty || left > right) continue;
+         const double lo_x = std::max(left, -1.0), hi_x = std::min(right, 4096.0);
+         const int rx0 = std::max(tx0, static_cast<int>(std::floor(span_pow2 ? lo_x * span_inverse : lo_x / span)));
+@@ -622,12 +634,13 @@
+ 
+ }  // namespace
+ 
+-void configure(int scale, int tile, bool strips, double strip_ratio) {
++void configure(int scale, int tile, bool strips, double strip_ratio, bool native_bounds) {
+     g_geo.scale = scale;
+     g_geo.tile = tile;
+     g_geo.per_row = (2048 * scale + tile - 1) / tile;
+     g_geo.strips = strips && (tile == 4 || tile == 8) ? tile / 2 : 0;
+     g_geo.strip_ratio = strip_ratio;
++    g_geo.native_bounds = scale == 1 && native_bounds;
+     g_own = Builder();
+     g_configured = true;
+ }
+--- a/runtime/src/gs/gpu/tiles.hpp
++++ b/runtime/src/gs/gpu/tiles.hpp
+@@ -90,6 +90,6 @@
+ // strip's list would have been thrown out by the box test for every pixel of the strip, so the pictures are the same. Each batch gets lists per strip
+ // only when they hold at most `strip_ratio` times the entries of its lists per tile (small shapes); else it keeps lists per tile (Lists::strips says
+ // which), since a batch of big shapes would walk nearly the same lists in tile / 2 times as many workgroups.
+-void configure(int scale, int tile, bool strips = false, double strip_ratio = 4.0);
++void configure(int scale, int tile, bool strips = false, double strip_ratio = 4.0, bool native_bounds = false);
+ // The number of strips per tile when the lists are kept per strip (tile / 2), 0 when they are not.
+ int strips();

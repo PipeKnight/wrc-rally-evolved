@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
-RUNNER_REVISION = "gs-native32-4"
+RUNNER_REVISION = "gs-native32-5"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
 INSPECTOR = Path(__file__).with_name("Inspect-Disc.py")
 

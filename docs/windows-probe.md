@@ -352,3 +352,19 @@ All four paced runs completed the same number of guest cycles with zero failed p
 With transient sprite decode enabled, the full Monte Carlo SS1 replay on the UHD 770 at 640×480 and 1× averaged 49.10 successful presents per second. All 1,023 complete one-second intervals cleared 40 FPS. The lowest reached 40.99 FPS and field time p95 was 22.69 ms. The replay matched 3,392 game-state checkpoints and the final cycle count. Audio played 1,017.62 seconds of game sound in 1,036.33 seconds of wall time with time stretching, zero underruns and zero dropped samples. The previous full replay used the same route and display settings and averaged 47.68 FPS, with 31 intervals below 40. Host load differed between the full runs. The paced A/B runs bound the renderer's gain on the repeated section.
 
 The portable runner enables transient decode for single large bilinear PSMCT16 sprites at 1× on Windows Intel integrated Vulkan adapters. It retains the existing decode coverage and texture bounds checks. `PS2_GS_DECODE_SPRITE=0` disables the new path for comparison. The packed sampler remains in local QA. The packaged launcher prepared a PAL 2.00 disc, rebuilt the runner cache, and completed a 180-field direct launch on the UHD 770. The pinned Windows and AppRun patch sequences accepted both the upgrade and a repeated installation check.
+
+## Native triangle tile bounds
+
+Profiling after the sprite change identified the largest remaining dispatch at Monte Carlo frame 38744. It spent about 3 ms on a batch of 10,662 bilinear triangles and six lines. The tile builder now narrows triangle bounds to the native pixel grid when the vertex-to-sample range keeps the shader's edge products exact. It also checks the bounds of triangles spanning two tile columns. The path is enabled at 1× on Intel integrated Vulkan adapters on Windows and uses the existing raster shader. `PS2_GS_TILE_BOUNDS=0` restores the previous bounds.
+
+| Isolated GPU replay at frame 38744 | Total GPU time | Largest batch entries |
+| --- | ---: | ---: |
+| Default tiles, control and repeat | 22.260–22.345 ms | 93,296 |
+| Tighter tile bounds | 21.933 ms | 84,423 |
+| Tighter bounds including two-column triangles | 21.834 ms | 80,026 |
+| Two-row lists, control and repeat | 22.476 ms | 315,995 |
+| Tighter bounds per two-row list | 21.747 ms | 233,953 |
+
+All replays produced the same final GS memory fingerprint. At 1× and 640×480 in the paced comparison, the two-column variant reached 47.45 FPS with a 43.23 FPS minimum and 23.11 ms field time p95. The controls averaged 46.88–47.11 FPS, with minima of 42.67–42.75 FPS and p95 of 23.40–23.49 ms. The two-row variant reached 47.81 FPS and a 43.43 FPS minimum. The early Monte Carlo and Finland measurements stayed near their 50 Hz pacing limit with both variants. Each variant matched all 19 Monte Carlo shadow fields and both Finland captures. A synthetic bounds check preserved all 675,605 covered native samples across 18,000 triangles for both layouts. The runner keeps its current list layout and applies the two-column bounds improvement. The separate two-row lists remain in local QA. Sustained 50 FPS still needs more throughput on the slowest sections.
+
+The portable Windows launcher prepared and directly launched the PAL 2.00 disc. Its generated runner used the tightened bounds by default, repeated the 80,026-entry batch, and matched the reference GS memory fingerprint. Both launcher patch sequences passed the upgrade and repeated installation checks.
