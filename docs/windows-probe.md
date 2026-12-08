@@ -380,3 +380,23 @@ Four paced runs with embedded shaders used the UHD 770, Vulkan, 1× and 640×480
 With the same sampler, using 8×4 groups inside 8-pixel tiles took 21.028 ms in the isolated replay against 21.053 ms for 8×2 groups. Four-pixel tiles took 29.050 ms and sixteen-pixel tiles took at least 31.844 ms across the tested group heights. The portable runner keeps its 8-pixel tiles and two-row groups. Both pinned launcher patch sequences passed the upgrade and repeated installation checks. The Windows EXE prepared and directly launched the PAL 2.00 disc on Intel Vulkan.
 
 The complete Monte Carlo SS1 replay with the decoded filter and the tighter tile bounds averaged 49.54 FPS, with a 42.06 FPS minimum and a 21.90 ms field time p95. All 1,014 complete one-second intervals cleared 40 FPS. All 3,392 checkpoints and the final cycle count matched. The audio device received 1,017.62 seconds of game sound in 1,027.15 seconds of wall time, with zero underruns and zero dropped samples. The previous full run, before the tile and filter changes, averaged 49.10 FPS with a 40.99 FPS minimum and a 22.69 ms p95. Both full runs used the UHD 770 at 1× and 640×480. Host load varied between runs. The slowest interval of the new run covered fields 51647–51690 in the late village section.
+
+## GPU submission on the slowest Monte Carlo intervals
+
+The full native-filter run identified two different timing profiles. Around frames 36069–36111, a field took 23.48 ms with 10.70 ms of emulation-thread window wait. Around frames 51647–51689 in the village it took 23.73 ms with 8.99 ms of window wait. The short village replay from a checkpoint averaged 49.96 FPS over all 16 complete one-second intervals. In the corresponding 43-field slice its window wait averaged 0.01 ms. Windows recorded five concurrent compiler or race-test processes in two samples near the village interval in the full run. The counters establish that the isolated village replay has headroom, without assigning the full-run slowdown to a single process or cause.
+
+| Relative texture decoding coverage | GPU replay at field 36092 | GPU replay around field 51663 |
+| --- | ---: | ---: |
+| 2, control and repeat | 21.591–21.630 ms | 16.312–16.383 ms |
+| 1 | 22.367 ms | 16.457 ms |
+| 3 | | 16.929 ms |
+| 4 | 21.746 ms | 17.455 ms |
+| 8 | | 16.918 ms |
+
+All coverage variants matched their respective control's final GS memory fingerprint. The isolated replay measures GPU work with VRAM restored before each iteration. The standard coverage remains 2.
+
+The slower middle section reproduced with diagnostics. The window thread was busy throughout the slow interval, with three submissions per field. In the submit worker, `wgpuQueueSubmit` and command-buffer release took 15.99–16.59 ms per field in the three slow reporting blocks. Buffer writes took 2.38–2.71 ms. Acquiring and presenting the window took under 0.04 ms per field each. Moving the CPU tile preparation ahead of the submit wait and turning off the runtime timestamp queries left the paced mean at 21.22 ms and 21.14 ms, respectively, versus 21.18 ms for the control. These diagnostic options remain local.
+
+A diagnostic that merged adjacent vertical blank and present work found no eligible pair carrying pending graphics work in this replay. The paced control, merge candidate, and swapchain latency of three averaged 21.21, 21.16, and 21.16 ms per field, respectively. Their final 4 MiB GS memory dumps matched byte for byte. The latency-three run logged one 20 ms audio underrun. The release settings are unchanged.
+
+The detailed GPU replay of field 36092 measured 21.559 ms for all GPU work, 19.075 ms for rasterization alone, and 0.871 ms for decoding alone. The five longest raster runs totaled 10.48 ms. Each was dominated by bilinear-filtered indexed triangles with depth tests, using PSMT8 or PSMT4 textures. The final GS memory fingerprint matched the other runs at `29bfd5c34f325c49`.
