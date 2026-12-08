@@ -153,3 +153,23 @@ On the UHD 770 at 720p and 1×, the same Monte Carlo frames 5500–5780 improved
 With the lighter Crisp presentation filter and normal game timing, the UHD 770 averaged 30.31 ms on Monte Carlo SS1 and 27.20 ms on Finland SS1 at 720p and 1×. Both runs still had audio underruns. The PAL performance target remains 20 ms per frame on the integrated GPU, with continuous audio on a completed stage and confirmation on the reported Linux laptop.
 
 A separate opaque-triangle depth experiment first picked the visible triangle for each pixel, then shaded it once. It was limited to batches with disjoint colour, depth and texture ranges and opaque depth-writing triangles. The off/on comparison measured 32.25 and 32.49 ms on the same interval. A separate shader experiment switched nonmipmapped triangles to point filtering and averaged 29.60 ms, compared with 31.59 ms for the same Crisp output and normal texture filtering. The renderer keeps normal filtering and the existing depth path.
+
+## Lower-cost raster and texture experiments
+
+Measured the same Monte Carlo segment on the UHD 770 using Vulkan, native GS scale and 720p Crisp output. Two raster prototypes shade selected depth-tested triangle batches once per 2×2 block and expand the sample into the original GS buffers. Sprites and HUD draws still run at full resolution. The second version also launches workgroups with one invocation per 2×2 block. The matching capture at frame 5800 retains the car, HUD and scenery, with visibly coarser terrain and foliage. At normal game speed it averaged 29.45 ms over the longer frames 5500–6010 interval, with one audio underrun and 18.19 seconds of stretched output from about 12 seconds of game sound.
+
+| Experiment on frames 5500–5780 | Control | Enabled |
+| --- | ---: | ---: |
+| Coarse shading with idle lanes | 32.19 ms | 31.09 ms |
+| Coarse shading with compact workgroups | 32.58 ms | 30.33 ms |
+| Batched texture decode dispatches | 31.64 ms | 32.43 ms |
+| Skip proven identical cached VRAM uploads | 32.11 ms | 32.02 ms |
+| Keep colour and depth in shader registers between shapes | 32.21 ms | 31.72 ms |
+
+Batching texture decodes reduced dispatches from 32,247 to 2,944. Tracking exact cache identities skipped 12,308 of 130,053 checked uploads (64.2 MB of cached source data) during the short run. Captured frames 5600 and 5800 matched the control byte for byte in the decode, upload and register-cache experiments. The timing differences did not establish a repeatable frame-rate gain.
+
+Combining compact coarse shading with point filtering on the affected triangles averaged 28.93 ms. A separate variant that allowed large render-target sprites to use the same path averaged 29.75 ms and selected the same 3,200 batches in this sample. The sprite restrictions kept those effects on the original path in this scene.
+
+A threaded offscreen control removed presentation while keeping the same Vulkan adapter and emulation interval. It averaged 29.94 ms per frame with the current runner, 28.56 ms with compact coarse shading, and 30.47 ms with batched decoding. Diagnostic runs that deliberately discarded the corresponding compute work took 16.09 ms without rasterization and 29.11 ms without texture decoding. The diagnostic frames are incomplete and serve only to locate the cost. The performance target remains 20 ms with the full frame and uninterrupted audio.
+
+The UHD 770 Vulkan driver reports descriptor indexing, timeline semaphores, 8- and 16-bit storage buffer access, `shaderInt16`, scalar block layout, and complete compute subgroups with selectable 16- and 32-thread sizes. [paraLLEl-GS](https://github.com/Arntzen-Software/parallel-gs#required-driver-features) lists these among its requirements. A same-scene replay comparison would measure the practical headroom of a separate Vulkan rasterizer on this adapter. The current backend stays active and retains its renderer defaults.
