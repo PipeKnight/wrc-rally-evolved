@@ -1,0 +1,20 @@
+--- a/runtime/src/gs/gpu/gs.wgsl
++++ b/runtime/src/gs/gpu/gs.wgsl
+@@ -963,5 +963,17 @@
+         let nyb = spread_y(yb);
+         return blend4(tap32(s, pxa + pya, nxa | nya, k), tap32(s, pxb + pya, nxb | nya, k), tap32(s, pxa + pyb, nxa | nyb, k), tap32(s, pxb + pyb, nxb | nyb, k), fx, fy);
+     }
++    // A native decoded texture has no HD shift in its offset. Reuse its two row addresses
++    // across the four taps while keeping the same buffer bounds and interpolation.
++    if (NATIVE32 != 0u && s.dec < 0x10000000u) {
++        let last = arrayLength(&decoded) - 1u;
++        let row_a = s.dec + (ya << s.tw);
++        let row_b = s.dec + (yb << s.tw);
++        let a = decoded[min(row_a + xa, last)];
++        let b = decoded[min(row_a + xb, last)];
++        let c = decoded[min(row_b + xa, last)];
++        let d = decoded[min(row_b + xb, last)];
++        return blend4(a, b, c, d, fx, fy);
++    }
+     return blend4(fetch_at(s, xa, ya, k), fetch_at(s, xb, ya, k), fetch_at(s, xa, yb, k), fetch_at(s, xb, yb, k), fx, fy);
+ }
