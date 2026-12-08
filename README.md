@@ -21,6 +21,8 @@ Release packages are built on GitHub Actions without an executable packer. Use t
 
 For 4K output with a lighter graphics load, set **Display mode** to **4K window** and **Internal resolution** to **Native PS2 (1x)** in RecompLauncher. The equivalent standalone arguments are `--window-size 3840x2160 --render-scale 1`. Increasing the internal scale to 4x processes up to 16 times as many pixels in scaled draw targets.
 
+For a smaller output on integrated graphics, choose **640x480 window** and **Native PS2 (1x)**, or launch with `--window-size 640x480 --render-scale 1`. This keeps the native PS2 render scale and reduces the number of pixels presented to the desktop.
+
 When you explicitly select 3x or 4x on Windows, the launcher uses rendering helpers to build tile lists and submit GPU work on separate threads. For troubleshooting, set `PS2_TILE_THREAD=0` or `PS2_GPU_SUBMIT_THREAD=0` to disable the corresponding helper. The Linux backend already enables both by default. If engine audio breaks up during slow sections, compare 1x and 2x at the same output resolution. The log records how much audio was stretched and whether the output queue ran dry.
 
 For the Intel integrated graphics path tested on Windows, use Vulkan and native PS2 rendering at 720p. On hybrid systems `PS2_GPU_LOW_POWER=1` requests the integrated adapter. Check the `[gpu]` line in the runner log to see which adapter was selected. The native-scale triangle optimization uses the same depth and blending rules as the general renderer.

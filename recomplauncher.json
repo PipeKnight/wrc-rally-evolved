@@ -28,7 +28,8 @@
         { "label": "Windowed", "args": [] },
         { "label": "Fullscreen", "args": ["--fullscreen"] },
         { "label": "4K window", "args": ["--window-size", "3840x2160"] },
-        { "label": "Ultrawide window", "args": ["--window-size", "3440x1440"] }
+        { "label": "Ultrawide window", "args": ["--window-size", "3440x1440"] },
+        { "label": "640x480 window", "args": ["--window-size", "640x480"] }
       ]
     },
     {
