@@ -1,0 +1,17 @@
+--- a/runtime/src/gs/gpu/gs.wgsl
++++ b/runtime/src/gs/gpu/gs.wgsl
+@@ -1777,8 +1777,12 @@
+     let tile = prm(0u) + index * select(2u, TILE / 2u + 2u, STRIPS);
+     let origin = data[tile];
+     let at = tile + 1u + select(0u, strip, STRIPS);  // SPLIT: every strip walks its tile's one list
+-    let sx = (origin & 0xFFFFu) * TILE + lid.x;
+-    let sy = (origin >> 16u) * TILE + strip * 2u + lid.y;
++    // Map adjacent lanes to consecutive GS words within an 8 by 2 strip.
++    let word_order = NATIVE32 != 0u && TILE == 8u && ROWS == 2u;
++    let lx = select(lid.x, (lid.x & 1u) | ((lid.x & 4u) >> 1u) | (lid.y << 2u), word_order);
++    let ly = select(lid.y, (lid.x >> 1u) & 1u, word_order);
++    let sx = (origin & 0xFFFFu) * TILE + lx;
++    let sy = (origin >> 16u) * TILE + strip * 2u + ly;
+     let x = i32(sx / SCALE);
+     let y = i32(sy / SCALE);
+     let k = (sy % SCALE) * SCALE + sx % SCALE;
