@@ -64,6 +64,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  attest:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: '*-release'
+          path: release
+      - name: Attest the verified release packages
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            release/windows-release/WrcRecomp-Windows-x64.exe
+            release/windows-release/WrcRecomp-v*-Windows-x64.zip
+            release/linux-release/WrcRecomp-v*-Linux-x64.AppImage
+            release/linux-release/WrcRecomp-v*-Linux-x64.tar.gz
+
   linux:
     runs-on: ubuntu-22.04
     steps:
