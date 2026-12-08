@@ -1,0 +1,102 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -125,6 +125,7 @@
+ std::uint32_t g_decoded_used = 0;
+ bool g_rendered[512] = {};
+ bool g_decode = true;
++bool g_intel_vulkan = false;
+ std::uint64_t g_params_size = 0, g_data_size = 0;
+ WGPUBindGroupLayout g_layout = nullptr;
+ WGPUPipelineLayout g_pipeline_layout = nullptr;
+@@ -2621,11 +2622,13 @@
+         // Decoding costs the chip about one read per texel of the whole texture, reading in place about one per tap of the pixels that use it.
+         // A texture whose shapes cover few pixels is read in place, as a small batch's are (the same texels either way): Silent Hill 2 draws
+         // its 512 x 512 palette pages with a few pixels per set-up and many palettes, and decoded 6 to 8 million texels a frame for that.
+-        // The pixels are the shapes' boxes (more than they cover), four taps each when filtered, and decoding wins from an eighth of the texels on.
++        // Estimate coverage from the shapes' boxes, using four taps per pixel for bilinear filtering.
+         const auto worth = [&] {
+             ensure_setup_taps();
+             const double taps = g_setup_taps[i] * ((w[0] & 16384u) ? 4.0 : 1.0) * g_scale * g_scale;
+-            return taps * 8.0 >= static_cast<double>(words);
++            // Native-scale Intel iGPUs benefit from decoding fewer lightly sampled textures.
++            const double coverage_factor = g_intel_vulkan && g_scale == 1 ? 2.0 : 8.0;
++            return taps * coverage_factor >= static_cast<double>(words);
+         };
+         if (cache && tw <= 10 && th <= 10) {
+             std::uint64_t ident;
+@@ -4735,10 +4738,15 @@
+     }
+     bool selected_dx12 = false;
+     g_vendor_id = 0;
++    g_intel_vulkan = false;
+     WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
+     if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
+         selected_dx12 = info.backendType == WGPUBackendType_D3D12;
+         g_vendor_id = info.vendorID;
++#ifdef _WIN32
++        g_intel_vulkan = g_vendor_id == 0x8086 && info.backendType == WGPUBackendType_Vulkan &&
++                         info.adapterType == WGPUAdapterType_IntegratedGPU;
++#endif
+         const char *api = info.backendType == WGPUBackendType_Vulkan ? "Vulkan" : info.backendType == WGPUBackendType_D3D12 ? "Direct3D 12" : info.backendType == WGPUBackendType_Metal ? "Metal" : "other";
+         const bool software = info.adapterType == WGPUAdapterType_CPU;
+         if (software && !software_ok)
+@@ -5012,6 +5020,9 @@
+     const bool has_edges = shader_text.empty() || shader_text.find("override EDGE_CLAMP") != std::string::npos;
+     const bool has_strips = shader_text.empty() || shader_text.find("override STRIPS") != std::string::npos;
+     const bool has_split = shader_text.empty() || shader_text.find("override SPLIT") != std::string::npos;
++    const bool has_decode_tiles = shader_text.empty() || shader_text.find("override DECODE_TILES") != std::string::npos;
++    const bool decode_tiles = g_intel_vulkan && g_scale == 1 && has_decode_tiles;
++    if (decode_tiles) std::fprintf(stderr, "[gpu] texture decode in 8 x 8 tiles\n");
+     if (g_split && !has_split) {  // a shader from a file without SPLIT: whole tiles
+         std::fprintf(stderr, "[gpu] the shader has no SPLIT, so every tile is drawn by one workgroup\n");
+         g_split = false;
+@@ -5035,7 +5046,7 @@
+         cd.compute.module = module;
+         cd.compute.entryPoint = view(kEntryPoints[entry]);
+         // a shader loaded with PS2_GS_SHADER may lack the later constants; each is listed only when the shader declares it
+-        WGPUConstantEntry constants[9];
++        WGPUConstantEntry constants[10];
+         std::size_t count = 0;
+         const auto set = [&](bool declared, const char *key, double value) {
+             if (!declared) return;
+@@ -5053,6 +5064,7 @@
+         set(has_strips, "STRIPS", strips && !g_split ? 1.0 : 0.0);  // (the plain programs get false and TILE rows)
+         set(has_split, "SPLIT", strips && g_split ? 1.0 : 0.0);       // the strip programs of split tiles (PS2_GPU_STRIPS=2)
+         set(has_strips, "ROWS", strips ? 2.0 : static_cast<double>(tile));
++        set(entry == kDecode && has_decode_tiles, "DECODE_TILES", decode_tiles ? 1.0 : 0.0);
+         cd.compute.constantCount = count;
+         cd.compute.constants = constants;
+         return wgpuDeviceCreateComputePipeline(g_device, &cd);
+--- a/runtime/src/gs/gpu/gs.wgsl
++++ b/runtime/src/gs/gpu/gs.wgsl
+@@ -12,6 +12,7 @@
+ @group(0) @binding(7) var<storage, read_write> decoded: array<u32>;
+ 
+ override SCALE: u32 = 1u;
++override DECODE_TILES: bool = false;
+ override TILE: u32 = 16u;
+ // The tile lists are kept per strip of two pixel rows (gpu.cpp PS2_GPU_STRIPS, tiles.hpp): a tile's table entry holds one list per strip, and each
+ // strip is drawn by a workgroup of its own (TILE x 2 threads: ROWS = 2), which walks only the strip's list. One workgroup per strip, not four strips in
+@@ -1712,9 +1713,19 @@
+         return;
+     }
+     let s = load_setup(prm(0u));
+-    let x = i & ((1u << s.tw) - 1u);
+-    let y = i >> s.tw;
+-    decoded[prm(1u) + i] = convert(s, load_at(addr(s.tf, x, y), 0u));
++    var x = i & ((1u << s.tw) - 1u);
++    var y = i >> s.tw;
++    var out = i;
++    // Keep lanes near one another in swizzled VRAM. The cached texture still has row-major order.
++    // Smaller textures keep the linear traversal from the original kernel.
++    if (DECODE_TILES && s.tw >= 3u && s.th >= 3u) {
++        let tile = i >> 6u;
++        let tile_cols_shift = s.tw - 3u;
++        x = ((tile & ((1u << tile_cols_shift) - 1u)) << 3u) + (i & 7u);
++        y = ((tile >> tile_cols_shift) << 3u) + ((i >> 3u) & 7u);
++        out = (y << s.tw) + x;
++    }
++    decoded[prm(1u) + out] = convert(s, load_at(addr(s.tf, x, y), 0u));
+ }
+ 
+ @compute @workgroup_size(64)
