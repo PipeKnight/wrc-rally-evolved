@@ -1,0 +1,19 @@
+--- a/runtime/src/gs/gpu/gs.wgsl
++++ b/runtime/src/gs/gpu/gs.wgsl
+@@ -1179,7 +1179,15 @@
+             let z = select(min(zin, s.zmax), zin, NATIVE32);
+             let old = load_at(pix_zl, k) & select(s.zmax, 0xFFFFFFFFu, NATIVE32);
+             if ((ztst == 2u && z < old) || (ztst == 3u && z <= old)) {
+-                return false;
++                // The native car-shadow projection can land one depth unit behind its receiver.
++                // Give that projection one unit of tolerance for testing and keep the original depth for writes.
++                let shadow_tie = SCALE == 1u && ztst == 2u && old - z == 1u &&
++                    s.fpsm == 0u && s.zpsm == 0x30u && s.fbmsk == 0x7F000000u &&
++                    has(s, F_TME) && has(s, F_ABE) && mode(s, 12u, 8u) == 0x46u &&
++                    s.tpsm == 0u && s.tbp != s.fbp && s.tw == s.th && (s.tw == 7u || s.tw == 8u);
++                if (!shadow_tie) {
++                    return false;
++                }
+             }
+         }
+     }

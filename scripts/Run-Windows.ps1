@@ -23,7 +23,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-1'
+$runnerRevision = 'gs-native32-2'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -91,12 +91,16 @@ try {
         'ps2-native-recomp-gs-field-snapshot.patch', 'ps2-native-recomp-gs-native32.patch',
         'ps2-native-recomp-iop-loader-stack.patch',
         'ps2-native-recomp-iop-module-names.patch', 'ps2-native-recomp-iop-thread-start.patch', 'ps2-native-recomp-shadow-mask-filter.patch',
-        'ps2-native-recomp-track-runtime.patch') {
+        'ps2-native-recomp-shadow-receiver-depth.patch', 'ps2-native-recomp-track-runtime.patch') {
         if ($Direct) { break }
         $patch = Join-Path $root "patches/$patchName"
         $reverseOptions = @('--check', '--reverse', '--no-index')
         if ($patchName -eq 'ps2-native-recomp-iop-loader-stack.patch') {
             # The later thread-start patch changes the context around the loader's exit handlers.
+            $reverseOptions += '-C0'
+        }
+        if ($patchName -eq 'ps2-native-recomp-gs-native32.patch') {
+            # The shadow receiver patch changes the context after the specialized depth reads.
             $reverseOptions += '-C0'
         }
         # A reverse-check miss is expected on a clean install. Windows PowerShell
