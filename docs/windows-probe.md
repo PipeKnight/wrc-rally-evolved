@@ -311,3 +311,19 @@ A paced control, portable build and repeated control averaged 23.81, 23.61 and 2
 The follow-up full replay used the v0.2.3 renderer with a diagnostic counter for successful surface presents. It ran Monte Carlo SS1 at 1× and 720p on the UHD 770 with Vulkan and both rendering helpers. All 3,392 game-state checkpoints matched. The runner averaged 45.85 FPS over 1,094 complete one-second intervals. Of those intervals, 90 fell below 40, the lowest measured 30.95 FPS, and field time p95 was 25.75 ms. No surface presents failed.
 
 Windows sampled total host CPU utilization every twelve seconds. In the 223 intervals bracketed by readings at or below 40% total CPU, the mean was 46.62 FPS. Six intervals fell below 40 FPS and the minimum was 38.93. Other activity continued on the host, and the sampling cannot resolve short bursts between readings. The audio queue recorded zero underruns and zero dropped samples. It played 1,017.62 seconds of game sound over 1,109.72 seconds of wall time with time stretching. The test verifies a completed stage with continuous audio and leaves strict 40 FPS pacing open.
+
+## Repeat of the slow Monte Carlo sections
+
+Replayed two sections of the full recording where the release build fell below 40 FPS. Both sections used 1× internal resolution on the UHD 770. The table shows the measured wall time per field after warmup and the lowest complete one-second interval. Two passes bracket the alternatives at 720p.
+
+| Graphics setup | Frames 14080–15249 mean / p95 | Lowest FPS | Frames 37880–38999 mean / p95 | Lowest FPS |
+| --- | ---: | ---: | ---: | ---: |
+| Vulkan, 1280×720 | 22.23 / 23.00 ms | 44.03 | 24.25 / 26.98 ms | 35.83 |
+| Vulkan, writes on the rendering thread | 23.82 / 30.19 ms | 32.73 | 31.96 / 51.27 ms | 13.51 |
+| Direct3D 12, 1280×720 | 27.81 / 32.97 ms | 34.30 | 28.65 / 39.59 ms | 32.08 |
+| Vulkan, 640×480 | 21.35 / 22.27 ms | 45.75 | 22.77 / 24.90 ms | 40.09 |
+| Vulkan, 1280×720 repeat | 22.17 / 23.00 ms | 44.10 | 23.37 / 25.65 ms | 38.88 |
+
+The 640×480 window cleared 40 FPS in all 48 complete intervals across the two sections. The later section had zero audio underruns with that window size. The smaller output retains the native GS raster resolution. All variants replayed the same input and executed the same number of guest cycles within each section.
+
+Also compared a backport of upstream [tile binning](https://github.com/exoteric33/ps2-native-recomp/commit/99c285a62bd88a5b88bc6c30c1735f5f96a0c99c), [primitive records](https://github.com/exoteric33/ps2-native-recomp/commit/30b9aaf4a9fcde15572e2457a3666b8fba54c171), [GIF register triplets](https://github.com/exoteric33/ps2-native-recomp/commit/89ac149dd286d3e5f8925843a7faaa50d002547d) and [presentation shader](https://github.com/exoteric33/ps2-native-recomp/commit/df87b0537a25232190c810b3f6ae56fdb6b7b868) changes. At 720p the control runs averaged 22.09–22.37 ms in the first section and 23.44–24.22 ms in the second. The backport averaged 22.29–22.37 and 23.94–24.12 ms. It matched every pixel in 19 shadow guard frames at native scale. The timings leave the release renderer in place.
