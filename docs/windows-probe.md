@@ -265,3 +265,19 @@ Windowed captures and timed runs use separate replays of the same input. The win
 The separate Intel capture replay matched all 2,084 checks from the recovery checkpoint through frame 56291. Its finish screen at frame 56290 showed the same 16:50.00 and five splits as the RTX 4070 recording. Together with the 1,308 checks before recovery, this covers stage start to finish on both adapters with the recorded input.
 
 The threaded replay also matched all 2,084 checks. After the other test processes exited, the last 19,486 gameplay fields averaged 25.64 ms (39.0 fields per second), with a p95 of 29.91 ms. This sample covers frames 36800–56285. Earlier fields in that run overlapped the capture and layout probes and were excluded from the timing. The audio device recorded zero underruns over the threaded replay. Stretching was still active during slow scenes. During three one-second samples late in the stage, Windows attributed 75–77% of the Intel 3D engine to the runner.
+
+A separate threaded replay of frames 25020–36800 ran alone and matched all 785 checks. After the first 80 fields, it averaged 23.99 ms with a p95 of 29.17 ms. Combining the isolated intervals from the two runs gives 39.96 fields per second and 29.71 ms p95 over 31,186 fields after recovery. The recovery replay logged one startup audio underrun of about 300 ms.
+
+A checkpoint from the recovery segment matched the original recording through frame 33995 on the RTX 4070. A matched UHD 770 replay of frames 34000–34499 averaged 24.81 ms on Vulkan with 28.07 ms p95, and 24.49 ms on Direct3D 12 with 37.27 ms p95. Deferring the material load until after the native depth test in the triangle shader averaged 23.58 ms versus 23.74 ms for its shader-override control, with p95 of 26.21 and 26.08 ms. All four runs captured identical SPU2 audio before host playback.
+
+On frames 14000–14499, switching from the default split 8-pixel tile layout to lists per 8-pixel strip moved the mean from 22.18 to 22.53 ms with the triangle prototype and both helpers enabled. The 4-pixel split and strip layouts took 28.07 and 29.37 ms, and the 16-pixel layout took 32.29 ms. The repeated default layout took 22.44 ms. The SPU2 captures matched across the layout runs. The paced renderer retains the default tile layout.
+
+A local diagnostic counted successful surface presents in both the ordinary path and the submit helper. The table uses complete reporting intervals from each 620-field replay. The measured fields exclude the startup and shutdown portions.
+
+| UHD 770 mode | Frames 14000–14499 | Presents/s | Frames 34000–34499 | Presents/s |
+| --- | ---: | ---: | ---: | ---: |
+| Both helpers disabled | 24.58 ms | 40.08 | 24.38 ms | 39.97 |
+| Both helpers enabled | 22.87 ms | 42.96 | 23.65 ms | 41.15 |
+| Both helpers and triangle-only batches | 22.20 ms | 44.14 | 22.98 ms | 42.16 |
+
+No surface present failed in the sampled intervals. The three modes produced identical SPU2 captures within each replay. All modes still stretched host playback on these sections.
