@@ -5,3 +5,4 @@
 3. Finish a special stage and check physical controls, timing, co-driver calls, commentary, engine audio, steering and damage against the original. Include a stage with hazards.
 4. Save the result. Exit the process, restart and verify that the same profile and result load.
 5. Check native Linux and document supported setups before packaging a playable build.
+6. Reach a stable 40 FPS at native rendering scale on the Intel UHD 770. Measure successful presents in one-second intervals from stage start to finish, excluding loading and diagnostic capture. Check the lowest intervals and the 95th-percentile frame time, along with stage timing, audio continuity and car shadows.
