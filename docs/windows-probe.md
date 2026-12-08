@@ -172,4 +172,16 @@ Combining compact coarse shading with point filtering on the affected triangles 
 
 A threaded offscreen control removed presentation while keeping the same Vulkan adapter and emulation interval. It averaged 29.94 ms per frame with the current runner, 28.56 ms with compact coarse shading, and 30.47 ms with batched decoding. Diagnostic runs that deliberately discarded the corresponding compute work took 16.09 ms without rasterization and 29.11 ms without texture decoding. The diagnostic frames are incomplete and serve only to locate the cost. The performance target remains 20 ms with the full frame and uninterrupted audio.
 
-The UHD 770 Vulkan driver reports descriptor indexing, timeline semaphores, 8- and 16-bit storage buffer access, `shaderInt16`, scalar block layout, and complete compute subgroups with selectable 16- and 32-thread sizes. [paraLLEl-GS](https://github.com/Arntzen-Software/parallel-gs#required-driver-features) lists these among its requirements. A same-scene replay comparison would measure the practical headroom of a separate Vulkan rasterizer on this adapter. The current backend stays active and retains its renderer defaults.
+## Comparing Vulkan rasterizers on the same scene
+
+Captured the ordered GIF transfers and GS memory for Monte Carlo fields 5601–5612 from the native runner. The v8 GS dump includes a PAL mode tag for scanout and contains game data, so it remains local. The runtime depth round-trip shortcut was disabled for the capture and matched native controls. Built [paraLLEl-GS at `cc6184a`](https://github.com/Arntzen-Software/parallel-gs/commit/cc6184a) in standalone mode and measured the native-resolution replay after shader warmup. Each pass produced all 12 scanouts and waited for the Vulkan device to finish. The final Intel scanout and native capture showed the same car, HUD and in-game timer, with differences in shading and scanout.
+
+| Renderer and adapter | Mean time per field across two passes |
+| --- | ---: |
+| Native runner, Intel UHD 770, emulation and offscreen rendering | 30.67–31.27 ms |
+| paraLLEl-GS, Intel UHD 770, offscreen GS replay | 76.04–77.38 ms |
+| paraLLEl-GS, NVIDIA RTX 4070, offscreen GS replay | 28.16–30.72 ms |
+
+This compares replay of one race segment with a native run over the same fields. It does not measure a fully integrated alternate renderer or test audio. The standalone replay numbers include reading and decoding the dump. Wider routing through the existing fixed-function rasterizer also ran slower on the UHD 770, at 54.64 ms per frame versus the 31.55 ms Vulkan control over frames 5500–5780 at 720p. The current Vulkan renderer remains the default. The 50 Hz target and the reported Zorin/Xorg laptop remain open for validation.
+
+A shader experiment skipped texture coordinate interpolation on untextured triangles and sprites. Frames 5600 and 5800 remained byte-identical to the control, but average frame times of 31.76 and 32.35 ms overlapped the 31.55 and 32.58 ms control runs. The shader change stays local.
