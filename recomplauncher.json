@@ -52,6 +52,15 @@
         { "label": "3x", "args": ["--render-scale", "3"] },
         { "label": "4x", "args": ["--render-scale", "4"] }
       ]
+    },
+    {
+      "id": "controller-layout",
+      "label": "Controller layout",
+      "in": "args",
+      "choices": [
+        { "label": "Classic", "args": ["--controller-layout", "classic"] },
+        { "label": "Racing triggers", "args": ["--controller-layout", "racing-triggers"] }
+      ]
     }
   ],
   "saves": ["{data}/*.ps2", "{data}/keys.ini"],

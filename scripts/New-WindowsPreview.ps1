@@ -24,6 +24,7 @@ $resources = [ordered]@{
     'support/scripts/Run-Windows.ps1' = (Join-Path $PSScriptRoot 'Run-Windows.ps1')
     'support/scripts/Inspect-Disc.py' = (Join-Path $PSScriptRoot 'Inspect-Disc.py')
     'support/scripts/Run-PreparedWindows.py' = (Join-Path $PSScriptRoot 'Run-PreparedWindows.py')
+    'support/scripts/Warm-Stage.py' = (Join-Path $PSScriptRoot 'Warm-Stage.py')
     'support/recomplauncher.json' = (Join-Path $root 'recomplauncher.json')
     'support/LICENSE' = (Join-Path $root 'LICENSE')
     "support/sources/$backend" = $archive

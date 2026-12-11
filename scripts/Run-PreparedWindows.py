@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
-RUNNER_REVISION = "gs-native32-7"
+RUNNER_REVISION = "gs-native32-9"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
 INSPECTOR = Path(__file__).with_name("Inspect-Disc.py")
 
@@ -54,6 +54,8 @@ def launch(args, disc, backend, identity, slot):
         env["PS2_LANGUAGE"] = "1"
     if args.RenderScale:
         env["PS2_SCALE"] = str(args.RenderScale)
+    if args.ControllerLayout:
+        env["PS2_PAD_PROFILE"] = args.ControllerLayout
     if not args.Headless and args.RenderScale in (3, 4):
         env.setdefault("PS2_TILE_THREAD", "1")
         env.setdefault("PS2_GPU_SUBMIT_THREAD", "1")
@@ -95,6 +97,7 @@ def main():
         parser.add_argument(f"-{flag}", action="store_true")
     parser.add_argument("-WindowSize")
     parser.add_argument("-RenderScale", type=int, choices=range(1, 5))
+    parser.add_argument("-ControllerLayout", choices=("classic", "racing-triggers"))
     parser.add_argument("-FrameLimit", type=int, default=0)
     args = parser.parse_args()
     if args.WindowSize and not re.fullmatch(r"[0-9]{3,4}x[0-9]{3,4}", args.WindowSize):

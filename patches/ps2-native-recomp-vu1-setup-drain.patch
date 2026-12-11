@@ -1,0 +1,98 @@
+--- a/runtime/include/ps2/vu_live.hpp
++++ b/runtime/include/ps2/vu_live.hpp
+@@ -23,6 +23,9 @@
+ 
+ bool active();
+ 
++// Finish the programs seen during a bounded setup run.
++bool drain();
++
+ // The vector unit met a program the build does not know (unit 1; called on the thread that runs the vector unit). code is its
+ // whole 16 KiB of micro memory. Cheap: a program is queued once.
+ void unknown(std::uint64_t key, std::uint32_t entry, const std::uint8_t *code);
+--- a/runtime/src/vu_live.cpp
++++ b/runtime/src/vu_live.cpp
+@@ -63,6 +63,7 @@
+ struct State {
+     std::mutex mutex;
+     std::condition_variable wake;
++    std::condition_variable idle;
+     std::vector<Pending> pending;
+     std::vector<Program> done;
+     std::unordered_set<std::uint64_t> seen;
+@@ -74,6 +75,8 @@
+     bool stopping = false;
+     bool worker = false;
+     bool busy = false;
++    bool building = false;
++    bool build_failed = false;
+     fs::path cache;
+     fs::path compiler;
+     std::uint64_t stamp = 0;
+@@ -225,6 +228,7 @@
+             });
+             const std::size_t take = std::min(g->pending.size(), g->first_taken ? g->chunk : std::min(g->chunk, g->first_chunk));
+             g->first_taken = true;
++            g->building = true;
+             batch.assign(std::make_move_iterator(g->pending.begin()), std::make_move_iterator(g->pending.begin() + static_cast<std::ptrdiff_t>(take)));
+             g->pending.erase(g->pending.begin(), g->pending.begin() + static_cast<std::ptrdiff_t>(take));
+             for (const Pending &p : batch) g->calls.erase(p.key);
+@@ -240,6 +244,9 @@
+         const bool ok = build(batch, id, timing, programs);
+         {
+             std::lock_guard lock(g->mutex);
++            g->building = false;
++            g->build_failed |= !ok;
++            g->idle.notify_all();
+             if (g->stopping) return;
+         }
+         if (ok) {
+@@ -250,6 +257,7 @@
+             std::lock_guard lock(g->mutex);
+             g->worker = false;
+             g->pending.clear();
++            g->idle.notify_all();
+             return;
+         }
+     }
+@@ -324,6 +332,7 @@
+             say("cannot write into %s: no vector programs are built", ps2::os::utf8(g->cache).c_str());
+             std::lock_guard lock(g->mutex);
+             g->worker = false;
++            g->idle.notify_all();
+             return;
+         }
+         worker();
+@@ -331,6 +340,15 @@
+ }
+ 
+ bool active() { return g && g->worker; }
++
++bool drain() {
++    if (!g) return false;
++    std::unique_lock lock(g->mutex);
++    const bool ready = g->idle.wait_for(lock, std::chrono::seconds(90), [] {
++        return !g->worker || (!g->building && g->pending.empty());
++    });
++    return ready && g->worker && !g->build_failed;
++}
+ 
+ void note_call(std::uint64_t key) {
+     std::lock_guard lock(g->mutex);
+--- a/host/main.cpp
++++ b/host/main.cpp
+@@ -1032,6 +1032,11 @@
+-    if (ps2::os::env("PS2_THREADS") == "1") {
++    const bool threaded = ps2::os::env("PS2_THREADS") == "1";
++    if (threaded) {
+         log_machine();
+-        return run_threads_headless(emulate);
+     }
+-    return emulate();
++    const int result = threaded ? run_threads_headless(emulate) : emulate();
++    if (result == 0 && ps2::os::env("PS2_VU_LIVE_DRAIN") == "1" && !ps2::vu::live::drain()) {
++        std::fprintf(stderr, "[vu-live] setup did not finish compiling the queued programs\n");
++        return 1;
++    }
++    return result;
+ }

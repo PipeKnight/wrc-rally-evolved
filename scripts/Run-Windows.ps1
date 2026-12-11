@@ -8,6 +8,7 @@ param(
     [ValidateRange(1, 16)][int]$Jobs = 8,
     [ValidateRange(0, 100000)][int]$FrameLimit = 0,
     [ValidateRange(1, 4)][int]$RenderScale,
+    [ValidateSet('classic', 'racing-triggers')][string]$ControllerLayout,
     [ValidatePattern('^[0-9]{3,4}x[0-9]{3,4}$')][string]$WindowSize,
     [int[]]$CaptureFrame,
     [string[]]$Press,
@@ -23,7 +24,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-7'
+$runnerRevision = 'gs-native32-9'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -83,7 +84,7 @@ try {
     $env:MSYSTEM = 'MINGW64'
     $env:PS2_JOBS = [string]$Jobs
     & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_LANGUAGE',
-        'PS2_SCALE', 'PS2_INTERP_RANGE', 'PS2_TILE_THREAD', 'PS2_GPU_SUBMIT_THREAD', 'PS2_GPU_LOW_POWER',
+        'PS2_SCALE', 'PS2_INTERP_RANGE', 'PS2_TILE_THREAD', 'PS2_GPU_SUBMIT_THREAD', 'PS2_GPU_LOW_POWER', 'PS2_PAD_PROFILE',
         'PS2_GS_NATIVE32', 'PS2_GS_NATIVE_TRIANGLES', 'PS2_GS_DECODE_SPRITE', 'PS2_GS_TILE_BOUNDS'
     $env:GIT_CEILING_DIRECTORIES = $setup
     $git = Join-Path $toolchain 'mingit/cmd/git.exe'
@@ -94,7 +95,9 @@ try {
         'ps2-native-recomp-iop-module-names.patch', 'ps2-native-recomp-iop-thread-start.patch', 'ps2-native-recomp-shadow-mask-filter.patch',
         'ps2-native-recomp-shadow-receiver-depth.patch', 'ps2-native-recomp-track-runtime.patch',
         'ps2-native-recomp-wrc-decoded-filter.patch', 'ps2-native-recomp-wrc-native-raster.patch', 'ps2-native-recomp-wrc-sprite-decode.patch',
-        'ps2-native-recomp-wrc-tile-bounds.patch', 'ps2-native-recomp-wrc-word-order.patch') {
+        'ps2-native-recomp-wrc-tile-bounds.patch', 'ps2-native-recomp-wrc-word-order.patch',
+        'ps2-native-recomp-vu1-setup-drain.patch', 'ps2-native-recomp-pad-pressure.patch',
+        'ps2-native-recomp-racing-triggers.patch') {
         if ($Direct) { break }
         $patch = Join-Path $root "patches/$patchName"
         $reverseOptions = @('--check', '--reverse', '--no-index')
@@ -156,6 +159,17 @@ try {
             Pop-Location
         }
     }
+    if (!$DataDirectory) { $DataDirectory = Join-Path $local 'player' }
+    $player = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($DataDirectory)).FullName
+    $runtime = Join-Path $player "cache/$backendRevision/$game"
+    $compiler = Join-Path $toolchain 'llvm-mingw/bin/clang++.exe'
+    if (!$Direct) {
+        $warmOptions = @('--disc', $discPath, '--runner', $runner, '--compiler', $compiler,
+            '--cache', $runtime, '--serial', $identity.serial, '--version', $identity.version)
+        if ($Mode -eq 'Prepare') { $warmOptions += '--progress' }
+        & $python -B -I (Join-Path $PSScriptRoot 'Warm-Stage.py') @warmOptions
+        if ($LASTEXITCODE) { Write-Warning 'WRC warm-up did not finish. Live compilation remains available.' }
+    }
     if ($Mode -eq 'Prepare') {
         Write-Output 'progress 1.0 Ready to play'
         Write-Output $runner
@@ -164,13 +178,10 @@ try {
 
     $lock.Dispose()
     $lock = $null
-    if (!$DataDirectory) { $DataDirectory = Join-Path $local 'player' }
-    $player = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($DataDirectory)).FullName
     $logs = [IO.Directory]::CreateDirectory((Join-Path $player 'logs')).FullName
-    $runtime = Join-Path $player "cache/$backendRevision/$game"
     $env:PS2_EE_LIVE = Join-Path $runtime 'ee'
     $env:PS2_VU_LIVE = Join-Path $runtime 'vu'
-    $env:PS2_VU_CXX = Join-Path $toolchain 'llvm-mingw/bin/clang++.exe'
+    $env:PS2_VU_CXX = $compiler
     $env:PS2_VU_DEFER_XGKICK = '1'
     $env:PS2_EE_LIVE_REPEATED_INTERPRET = '1'
     if ($identity.serial -eq 'SCES-53247' -and !$env:PS2_INTERP_RANGE) {
@@ -178,6 +189,7 @@ try {
     }
     if (!$env:PS2_LANGUAGE) { $env:PS2_LANGUAGE = '1' }
     if ($RenderScale) { $env:PS2_SCALE = $RenderScale.ToString() }
+    if ($ControllerLayout) { $env:PS2_PAD_PROFILE = $ControllerLayout }
     if (!$Headless -and $RenderScale -ge 3) {
         if ($null -eq $env:PS2_TILE_THREAD) { $env:PS2_TILE_THREAD = '1' }
         if ($null -eq $env:PS2_GPU_SUBMIT_THREAD) { $env:PS2_GPU_SUBMIT_THREAD = '1' }

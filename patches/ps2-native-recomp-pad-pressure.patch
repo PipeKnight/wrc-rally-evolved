@@ -1,0 +1,97 @@
+--- a/runtime/src/system.cpp
++++ b/runtime/src/system.cpp
+@@ -74,10 +74,11 @@
+ struct PadSample {
+     std::uint16_t buttons = 0;
+     std::uint8_t axes[4] = {0x80, 0x80, 0x80, 0x80};  // right x, right y, left x, left y (as set_pad_axis numbers them)
+-    std::uint8_t l2 = 0xFF, r2 = 0xFF;                // pressure of L2 and R2
++    std::uint8_t l2 = 0xFF, r2 = 0xFF, cross = 0xFF, square = 0xFF;
+     bool connected = false;
+     bool operator==(const PadSample &o) const {
+-        return buttons == o.buttons && std::memcmp(axes, o.axes, 4) == 0 && l2 == o.l2 && r2 == o.r2 && connected == o.connected;
++        return buttons == o.buttons && std::memcmp(axes, o.axes, 4) == 0 && l2 == o.l2 && r2 == o.r2 &&
++               cross == o.cross && square == o.square && connected == o.connected;
+     }
+ };
+ 
+@@ -221,6 +222,8 @@
+         for (int a = 0; a < 4; ++a) iop::sio2::set_axis(p, a, pads[p].axes[a]);
+         iop::sio2::set_pressure(p, 8, pads[p].l2);
+         iop::sio2::set_pressure(p, 9, pads[p].r2);
++        iop::sio2::set_pressure(p, 14, pads[p].cross);
++        iop::sio2::set_pressure(p, 15, pads[p].square);
+         iop::sio2::set_connected(p, pads[p].connected);
+     }
+ }
+@@ -1478,10 +1481,18 @@
+     g_pad_in[pad].axes[axis] = value;
+ }
+ void set_pad_pressure(int button, std::uint8_t value, int pad) {
+-    if (pad < 0 || pad > 1 || (button != 8 && button != 9)) return;
++    if (pad < 0 || pad > 1 || (button != 8 && button != 9 && button != 14 && button != 15)) return;
+     std::lock_guard<std::mutex> hold(g_pad_lock);
+     pad_init();
+-    std::uint8_t &slot = button == 8 ? g_pad_in[pad].l2 : g_pad_in[pad].r2;
++    PadSample &input = g_pad_in[pad];
++    std::uint8_t *pressure;
++    switch (button) {
++    case 8: pressure = &input.l2; break;
++    case 9: pressure = &input.r2; break;
++    case 14: pressure = &input.cross; break;
++    default: pressure = &input.square; break;
++    }
++    std::uint8_t &slot = *pressure;
+     if (slot != value) g_pad_dirty |= 1u << pad;
+     slot = value;
+ }
+--- a/runtime/src/quick_keys.inc
++++ b/runtime/src/quick_keys.inc
+@@ -412,9 +412,14 @@
+         if (!g_rec.first && pads[p] == g_rec.last[p]) continue;
+         g_rec.last[p] = pads[p];
+         const PadSample &s = pads[p];
+-        std::snprintf(line, sizeof line, "p%d %llu %04X %u %u %u %u %u %u %d\n", p + 1, static_cast<unsigned long long>(g_frames), s.buttons, s.axes[0], s.axes[1],
++        std::snprintf(line, sizeof line, "p%d %llu %04X %u %u %u %u %u %u %d", p + 1, static_cast<unsigned long long>(g_frames), s.buttons, s.axes[0], s.axes[1],
+                       s.axes[2], s.axes[3], s.l2, s.r2, s.connected ? 1 : 0);
+         g_rec.buffer += line;
++        if (s.cross != 0xFF || s.square != 0xFF) {
++            std::snprintf(line, sizeof line, " %u %u", s.cross, s.square);
++            g_rec.buffer += line;
++        }
++        g_rec.buffer += '\n';
+     }
+     g_rec.first = false;
+ }
+@@ -1010,7 +1015,8 @@
+ int replay_status() { return quick::g_rep.status; }
+ void record_begin_run() { quick::record_run_start(); }
+ 
+-// Reads the file named by --replay: lines "p1|p2 <frame> <buttons hex> <rx> <ry> <lx> <ly> <l2> <r2> <connected>", "h <frame> <hash>",
++// Pad lines may append Cross and Square pressure. Recordings without these fields use full pressure for pressed face buttons.
++// Other replay lines include "h <frame> <hash>",
+ // "start state <name> frame <n>" / "start power-on frame 0", "e <frame>"; other lines are the header or comments.
+ bool replay_begin() {
+     std::FILE *f = os::open(g_options.replay_path, "rb");
+@@ -1026,11 +1032,11 @@
+     pace::Sign pace_sign = pace::Sign::flip;  // 'pace 2' with no word after it: the hold followed the shown buffer's changes
+     while (std::fgets(line, sizeof line, f)) {
+         unsigned long long frame = 0, begin = 0;
+-        unsigned buttons, a0, a1, a2, a3, l2, r2, conn;
++        unsigned buttons, a0, a1, a2, a3, l2, r2, conn, cross = 0xFF, square = 0xFF;
+         char name[200];
+         int port = 0;
+         if (std::strncmp(line, "ps2-inputs 1", 12) == 0) magic = true;
+-        else if (std::sscanf(line, "p%d %llu %x %u %u %u %u %u %u %u", &port, &frame, &buttons, &a0, &a1, &a2, &a3, &l2, &r2, &conn) == 10 && (port == 1 || port == 2)) {
++        else if (std::sscanf(line, "p%d %llu %x %u %u %u %u %u %u %u %u %u", &port, &frame, &buttons, &a0, &a1, &a2, &a3, &l2, &r2, &conn, &cross, &square) >= 10 && (port == 1 || port == 2)) {
+             PadSample s;
+             s.buttons = static_cast<std::uint16_t>(buttons);
+             s.axes[0] = static_cast<std::uint8_t>(a0);
+@@ -1039,6 +1045,8 @@
+             s.axes[3] = static_cast<std::uint8_t>(a3);
+             s.l2 = static_cast<std::uint8_t>(l2);
+             s.r2 = static_cast<std::uint8_t>(r2);
++            s.cross = static_cast<std::uint8_t>(std::min(cross, 255u));
++            s.square = static_cast<std::uint8_t>(std::min(square, 255u));
+             s.connected = conn != 0;
+             r.pads[frame].emplace_back(port - 1, s);
+             r.end = std::max<std::uint64_t>(r.end, frame);

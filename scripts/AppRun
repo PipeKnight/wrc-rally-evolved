@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=gs-native32-7
+runner_revision=gs-native32-9
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -17,22 +17,24 @@ AppRun --disc PATH [--data-dir PATH] [--setup-dir PATH]
        [--prepare | --inspect-disc | --direct]
        [--fullscreen | --windowed] [--widescreen]
        [--window-size WIDTHxHEIGHT] [--render-scale 1..4]
+       [--controller-layout classic|racing-triggers]
 
 Supply a retail PlayStation 2 DVD ISO. The launcher builds the runner locally.
 HELP
 }
 
 disc= data=${RECOMPLAUNCHER_DATA:-} setup= mode=play direct=0
-fullscreen=0 widescreen=0 headless=0 save=1 frames=0 size= scale=
+fullscreen=0 widescreen=0 headless=0 save=1 frames=0 size= scale= controller=
 while (($#)); do
     case "$1" in
         --version) echo "WRC: Rally Evolved Recomp $version"; exit ;;
         --help) usage; exit ;;
-        --disc|--data-dir|--setup-dir|--window-size|--render-scale|--frame-limit)
+        --disc|--data-dir|--setup-dir|--window-size|--render-scale|--frame-limit|--controller-layout)
             [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail 2 "Missing value for $1."
             case "$1" in
                 --disc) disc=$2 ;; --data-dir) data=$2 ;; --setup-dir) setup=$2 ;;
                 --window-size) size=$2 ;; --render-scale) scale=$2 ;; --frame-limit) frames=$2 ;;
+                --controller-layout) controller=$2 ;;
             esac
             shift ;;
         --prepare) mode=prepare ;; --inspect-disc) mode=inspect ;; --direct) direct=1 ;;
@@ -47,6 +49,8 @@ done
 [[ $direct == 0 || $mode == play ]] || fail 2 '--direct is a play option.'
 [[ -z "$size" || "$size" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || fail 2 'Use a window size such as 1920x1080.'
 [[ -z "$scale" || "$scale" =~ ^[1-4]$ ]] || fail 2 'Render scale must be between 1 and 4.'
+[[ -z "$controller" || "$controller" == classic || "$controller" == racing-triggers ]] ||
+    fail 2 'Controller layout must be classic or racing-triggers.'
 [[ "$frames" =~ ^(0|[1-9][0-9]{0,5})$ && "$frames" -le 100000 ]] || fail 2 'Frame limit must be between 0 and 100000.'
 if [[ -z "$data" ]]; then
     base=$install
@@ -127,11 +131,17 @@ if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; 
     [[ -x "$runner" ]] || fail 3 'Native runner build failed.'
     printf '%s' "$runner_revision" >"$ready"
 fi
+cache="$data/cache/linux-runtime/$revision/$slot"
+if (( ! direct )); then
+    warm_options=()
+    if [[ $mode == prepare ]]; then warm_options+=(--progress); fi
+    python3 -B -I "$support/Warm-Stage.py" --disc "$disc" --runner "$runner" --compiler "$CXX" \
+        --cache "$cache" --serial "$serial" --version "$disc_version" "${warm_options[@]}"
+fi
 printf '%s\n' "$disc" >"$data/disc.txt"
 exec 9>&-
 if [[ $mode == prepare ]]; then echo 'progress 1.0 Ready to play'; exit; fi
 
-cache="$data/cache/linux-runtime/$revision/$slot"
 mkdir -p -- "$data/logs"
 export PS2_EE_LIVE="$cache/ee" PS2_VU_LIVE="$cache/vu"
 export PS2_VU_DEFER_XGKICK=1 PS2_EE_LIVE_REPEATED_INTERPRET=1 PS2_LANGUAGE=${PS2_LANGUAGE:-1}
@@ -141,6 +151,7 @@ fi
 export PS2_EE_CXX="${PS2_EE_CXX:-$CXX}" PS2_VU_CXX="${PS2_VU_CXX:-$CXX}"
 if [[ -n "$size" ]]; then export PS2_WINDOW_SIZE="$size"; fi
 if [[ -n "$scale" ]]; then export PS2_SCALE="$scale"; fi
+if [[ -n "$controller" ]]; then export PS2_PAD_PROFILE="$controller"; fi
 args=(--disc "$disc" --game-dir "$data" --no-record)
 if [[ "$video" == PAL ]]; then args+=(--pal); else args+=(--ntsc); fi
 if (( ! headless )); then args+=(--window); fi

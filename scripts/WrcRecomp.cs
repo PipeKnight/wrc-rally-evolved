@@ -25,6 +25,7 @@ internal static class WrcRecomp
         "              [--prepare | --inspect-disc | --direct]\n" +
         "              [--fullscreen | --windowed] [--widescreen]\n" +
         "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4]\n" +
+        "              [--controller-layout classic|racing-triggers]\n" +
         "              [--frame-limit N] [--headless] [--no-save]\n\n" +
         "Choose a retail PlayStation 2 ISO. The launcher builds the runner locally.\n" +
         "Use --version to print the launcher version.";
@@ -75,6 +76,12 @@ internal static class WrcRecomp
                 case "--headless": options.Add("-Headless"); break;
                 case "--frame-limit": AddOption(options, "-FrameLimit", Value(args, ref i)); break;
                 case "--render-scale": AddOption(options, "-RenderScale", Value(args, ref i)); break;
+                case "--controller-layout":
+                    string layout = Value(args, ref i);
+                    if (layout != "classic" && layout != "racing-triggers")
+                        throw new ArgumentException("Controller layout must be classic or racing-triggers.");
+                    AddOption(options, "-ControllerLayout", layout);
+                    break;
                 case "--window-size": AddOption(options, "-WindowSize", Value(args, ref i)); break;
                 default:
                     if (args[i].StartsWith("-", StringComparison.Ordinal) || disc != null)

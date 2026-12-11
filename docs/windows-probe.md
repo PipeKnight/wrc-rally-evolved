@@ -422,3 +422,40 @@ The complete Monte Carlo SS1 replay on Windows 11 used the UHD 770, Vulkan, 1× 
 The earlier complete run averaged 49.54 FPS, with a 42.06 FPS minimum and all 1,014 intervals above 40. Overall host CPU samples averaged 32.7% in that run and 44.5% in the new run. The new run began at 11% host CPU load. Samples around its worst interval showed 63–77% host CPU load, and the same fields took 21.68 ms on average in the reference versus 28.03 ms in the new run. Both CPU contention and renderer time can affect the complete replay. These observations cannot isolate the effect of the lane order across the full stage.
 
 Replaying the village on the new build from the checkpoint at field 50780 averaged 49.93 FPS across 16 complete one-second intervals. Its lowest interval reached 49.74 FPS, with zero failed presents or audio underruns. The run covered the first village dips in the full replay, whose nearby CPU samples measured 65–69%, while samples during the checkpoint replay ranged from 31% to 48%. The earlier full-stage result meets the 40 FPS baseline on this machine. The later full run fell below the 40 FPS baseline during heavier concurrent workload.
+
+## Cold code cache and internal resolution
+
+The Windows v0.2.4 runner loaded the PAL v2.00 retail DVD with empty EE and VU1 caches and an existing QA memory card. On the UHD 770 with Vulkan and 640×480 output at 1×, seven synchronous EE translations before Monte Carlo SS1 took 104.6 seconds in total. The longest took 29.9 seconds. The second launch reused the EE cache and still compiled one window in 4.7 seconds at field 80.
+
+The cold run averaged 49.95 FPS during fields 5500–6399 of Monte Carlo SS1. The slowest rolling 50-field interval was 48.82 FPS, field time p95 was 20.05 ms, and the maximum was 24.40 ms. The VU1 interpreter executed 231,738 calls during the interval and no VU1 cache library had been written by the test cutoff. The repeat averaged 45.13 FPS with a 90.78 ms maximum that included 86.70 ms of window-thread wait. It executed 224,206 interpreted VU1 calls. These two runs establish a cold EE startup cost. Their differing window waits make them unsuitable for isolating the cost of VU1.
+
+A separate comparison resumed the same stage checkpoint at 1× with the EE cache populated throughout. With detailed hitch logging disabled, the two runs with an existing VU1 cache averaged 49.51 and 49.57 FPS around a run with an empty VU1 cache at 41.98 FPS. The latter had a 36.03 FPS minimum over a rolling 50-field window, executed 216,222 interpreted VU1 calls and began loading newly compiled programs near the end. An earlier empty-cache diagnostic with detailed logging enabled averaged 24.70 FPS. The controls and the cold run reached the same final guest cycle count. These runs reproduce lower throughput with cold VU1 when resuming the stage. They do not predict the size of the drop at first boot, which also changes when the compiler starts working.
+
+The internal-scale tests resumed the same Monte Carlo checkpoint with identical input, a populated EE cache and 474 compiled VU1 programs. All four passed field 6400 with the same final guest cycle count. Timing covers fields 5560–6399. The 3× and 4× runs used the release settings for the tile-list and GPU-submission helpers.
+
+| Internal scale | Mean FPS | Lowest rolling 50-field rate | Field time p95 |
+| --- | ---: | ---: | ---: |
+| 1× | 50.07 | 49.99 | 20.04 ms |
+| 2× | 19.73 | 18.19 | 60.41 ms |
+| 3× | 12.99 | 11.48 | 85.61 ms |
+| 4× | 6.22 | 5.21 | 193.81 ms |
+
+No VU1 interpreter calls occurred in the four scale runs. Slow fields at higher scales spent most of their time waiting for the window thread. On this UHD 770, only native internal resolution met the 40 FPS target in this test. Earlier RTX 4070 measurements in this document show that higher scales are viable on a faster GPU. Internal-scale choices are unchanged.
+
+## Easy Setup code warm-up and complete-stage check
+
+The Windows Easy Setup check used the PAL v2.00 DVD and an empty player cache, with the toolchain already installed. Setup entered Monte Carlo SS1 from a temporary profile with no memory card attached. It produced eight EE libraries and ten VU1 libraries. The game loaded 197 compiled vector programs. Setup compiled optimized EE libraries and waited for the pending VU1 work before publishing a completion marker.
+
+A separate normal launch copied only the files on that completion marker into a fresh player directory. It loaded the eight EE libraries and 197 vector programs and reached field 2000 with no synchronous EE translation. Repeating Easy Setup detected the existing caches and skipped the warm-up.
+
+The first windowed stage replay used only that generated cache. It ran on the UHD 770 with Vulkan, 1× rendering, 640×480 output, and both rendering helpers. The run started at the recorded Monte Carlo checkpoint at field 5410, reached field 56291 and displayed the results for all five sectors. The first replay mismatch was at field 25035. The runner continued the recorded inputs to the results screen. No synchronous EE compilation pause or audio underrun was logged during the replay.
+
+Across fields 5500–56280, throughput averaged 37.91 guest frames per second with a 40.29 ms p95. Of the 1,339 complete one-second intervals, 760 fell below 40 FPS. The lowest reached 16 FPS. The worst intervals had no VU1 interpreter calls. Background compilation was active on the host. The 57 total CPU samples averaged 47.75%, and 102 of the 179 intervals bracketed by readings at or below 40% still fell below 40 FPS. The sampling cannot resolve other activity within those intervals. This run fails the full-stage performance target. The warm-up removes the observed EE compilation pauses from the replay, and renderer throughput remains a separate acceptance check.
+
+Nine fields exceeded 100 ms. Field 38862 was the only one above 250 ms, at 452.79 ms, and recorded zero interpreted VU1 calls. No field exceeded 500 ms. The full-stage result distinguishes the observed short hitches from the original multi-second compilation stalls.
+
+A separate replay resumed just before the 453 ms spike and used the Windows candidate with both runtime caches populated. On the same UHD 770, fields 38700–39000 averaged 45.87 FPS, the slowest rolling 50-field interval reached 42.85 FPS, and every field took at most 26.36 ms. The spike did not recur in this test.
+
+## Racing trigger layout
+
+The WRC backend passed 62 classic-layout and 64 racing-layout controller protocol checks on Windows. The racing tests exercise partial pressure, release and precedence when the matching digital face button is also held. In Monte Carlo SS1, a virtual pad drove the car with the right trigger and slowed it with the left. The saved input retained Cross pressure values of 63, 127 and 254 and Square pressures of 127 and 254. Replaying that recording completed with the same final guest cycle count.

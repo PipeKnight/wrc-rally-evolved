@@ -1,0 +1,72 @@
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -763,2 +763,6 @@
+ void poll_port(int port) {
++    // The racing layout presents the analog triggers as pressure-sensitive face buttons.
++    static const bool racing = ps2::os::env("PS2_PAD_PROFILE") == "racing-triggers";
++    const std::uint16_t left_trigger = racing ? kSquare : kL2;
++    const std::uint16_t right_trigger = racing ? kCross : kR2;
+     static bool plugged[2] = {};
+@@ -801,4 +805,4 @@
+         };
+-        trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, kL2, l2);
+-        trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kR2, r2);
++        trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, left_trigger, l2);
++        trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, right_trigger, r2);
+         stick(pad, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, lx, ly);
+@@ -826,8 +830,8 @@
+             if (pressed & (1u << i)) names += std::string(" ") + kNames[i];
+-        std::fprintf(stderr, "[pad] frame %llu port %d buttons %04X%s, left stick %u %u, right stick %u %u, l2 %u r2 %u\n",
++        std::fprintf(stderr, "[pad] frame %llu port %d buttons %04X%s, left stick %u %u, right stick %u %u, lt %u rt %u\n",
+                      static_cast<unsigned long long>(ps2::frames_run()), port + 1, pressed, names.empty() ? " none" : names.c_str(), lx, ly, rx, ry,
+-                     pressed & kL2 ? l2 : 0, pressed & kR2 ? r2 : 0);
+-    }
+-    ps2::set_pad_pressure(8, l2, port);
+-    ps2::set_pad_pressure(9, r2, port);
++                     pressed & left_trigger ? l2 : 0, pressed & right_trigger ? r2 : 0);
++    }
++    ps2::set_pad_pressure(racing ? 15 : 8, l2, port);
++    ps2::set_pad_pressure(racing ? 14 : 9, r2, port);
+     ps2::set_pad_buttons(pressed, port);
+--- a/host/pad_test.cpp
++++ b/host/pad_test.cpp
+@@ -234,19 +234,35 @@
+     button(0, SDL_CONTROLLER_BUTTON_GUIDE, true);
+     button(0, SDL_CONTROLLER_BUTTON_GUIDE, false);
+ 
+-    std::printf("triggers (L2, R2) with pressure\n");
+-    for (const auto &[sdl, name, bit, index] : {std::tuple{SDL_CONTROLLER_AXIS_TRIGGERLEFT, "LT -> L2", 8, 19}, std::tuple{SDL_CONTROLLER_AXIS_TRIGGERRIGHT, "RT -> R2", 9, 20}}) {
++    const char *profile = SDL_getenv("PS2_PAD_PROFILE");
++    const bool racing = profile && std::string(profile) == "racing-triggers";
++    std::printf("triggers with pressure (%s layout)\n", racing ? "racing" : "classic");
++    for (const auto &[sdl, name, bit, index] : {
++             std::tuple{SDL_CONTROLLER_AXIS_TRIGGERLEFT, racing ? "LT -> square" : "LT -> L2", racing ? 15 : 8, racing ? 16 : 19},
++             std::tuple{SDL_CONTROLLER_AXIS_TRIGGERRIGHT, racing ? "RT -> cross" : "RT -> R2", racing ? 14 : 9, racing ? 15 : 20}}) {
+         for (const int value : {1000, 8192, 16384, 32767}) {
+             trigger(0, sdl, value);
+             const auto a = poll_state(0);
+             const bool down = value > 2000;
+             const int want = down ? std::max(1, value * 255 / 32767) : 0;
+             const int got = a[index];
+-            check(((buttons(a) >> bit) & 1u) == (down ? 1u : 0u) && std::abs(got - want) <= 2, "%s at %5d: %s, pressure %3d (expected about %d)", name, value,
++            check(buttons(a) == (down ? (1u << bit) : 0u) && std::abs(got - want) <= 2, "%s at %5d: %s, pressure %3d (expected about %d)", name, value,
+                   (buttons(a) >> bit) & 1u ? "pressed" : "not pressed", got, want);
+         }
+         trigger(0, sdl, 0);
+-        check(buttons(poll_state(0)) == 0, "%s released", name);
++        const auto released = poll_state(0);
++        check(buttons(released) == 0 && released[index] == 0, "%s released", name);
++    }
++
++    if (racing) {
++        trigger(0, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 16384);
++        button(0, SDL_CONTROLLER_BUTTON_A, true);
++        const auto combined = poll_state(0);
++        check(buttons(combined) == (1u << 14) && combined[15] == 255, "face button takes precedence over partial trigger");
++        button(0, SDL_CONTROLLER_BUTTON_A, false);
++        const auto trigger_only = poll_state(0);
++        check(buttons(trigger_only) == (1u << 14) && std::abs(trigger_only[15] - 127) <= 2, "releasing face button restores trigger pressure");
++        trigger(0, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 0);
+     }
+ 
+     std::printf("sticks\n");
