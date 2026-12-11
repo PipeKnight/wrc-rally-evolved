@@ -40,8 +40,8 @@ $env:PS2_GPU_SUBMIT_THREAD = '1'
 The AppImage and tarball contain the same launcher and profile. Run the AppImage from a writable directory or extract the tarball and run `AppRun`. Both accept the same disc, display and portable data arguments as on Windows.
 
 ```bash
-chmod +x WrcRecomp-v0.2.4-Linux-x64.AppImage
-./WrcRecomp-v0.2.4-Linux-x64.AppImage --disc '/path/to/WRC Rally Evolved.iso'
+chmod +x WrcRecomp-v0.2.5-Linux-x64.AppImage
+./WrcRecomp-v0.2.5-Linux-x64.AppImage --disc '/path/to/WRC Rally Evolved.iso'
 ./AppRun --disc '/path/to/WRC Rally Evolved.iso' --data-dir '/path/to/WrcRecompData'
 ```
 
