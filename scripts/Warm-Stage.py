@@ -88,7 +88,8 @@ def run_bounded(command, work, env, log, progress=False):
                 state = (os.fstat(output.fileno()).st_size, ready, objects)
                 if state != previous:
                     previous, last_change = state, now
-                if now - start < 1200 and now - last_change < 240:
+                crashed = b"[crash] the program crashed:" in log.read_bytes()
+                if not crashed and now - start < 1200 and now - last_change < 240:
                     prefix = "progress 0.90 " if progress else ""
                     detail = f", {ready} cache files, {objects} object files"
                     print(f"{prefix}Preparing Monte Carlo caches ({int(now - start)}s{detail})", flush=True)
@@ -148,7 +149,8 @@ def warm(args):
             PS2_EE_LIVE_BG="0", PS2_EE_LIVE_QUICK="off",
             PS2_EE_LIVE_REPEATED_INTERPRET="1", PS2_VU_DEFER_XGKICK="1",
             PS2_INTERP_RANGE="00257220,00257600", PS2_VU_LIVE_DRAIN="1",
-            PS2_LANGUAGE="1", PS2_THREADS="1", TEMP=directory, TMP=directory, TMPDIR=directory,
+            # Threaded headless runs call _Exit before the VU setup drain.
+            PS2_LANGUAGE="1", PS2_THREADS="0", TEMP=directory, TMP=directory, TMPDIR=directory,
         )
 
         # Navigate with an empty profile in a disposable guest. All game data comes from the DVD.
@@ -177,18 +179,30 @@ def warm(args):
             if not log.is_file():
                 raise
             output = log.read_text(encoding="utf-8", errors="replace")
-            if ("[crash]" in output or "[iop-tty] Init Level" not in output
-                    or f"stopped after {limit} frames" not in output
-                    or ("setup did not finish compiling" not in output
-                        and not isinstance(error, subprocess.TimeoutExpired))
-                    or not all(any((work / kind).glob(f"????????-*{suffix}")) for kind in ("ee", "vu"))):
+            # A Windows display driver can fault before boot and hang on exit.
+            # Discard that attempt entirely. Change graphics API only for setup.
+            driver_fault = (os.name == "nt" and "[crash] at: nvwgf2umx.dll" in output
+                            and "on Direct3D 12" in output)
+            finished = ("[crash]" not in output and "[iop-tty] Init Level" in output
+                        and f"stopped after {limit} frames" in output
+                        and ("setup did not finish compiling" in output
+                             or isinstance(error, subprocess.TimeoutExpired))
+                        and all(any((work / kind).glob(f"????????-*{suffix}")) for kind in ("ee", "vu")))
+            if not (driver_fault or finished):
                 raise
             retry = work / "retry"
             retry.mkdir()
             command[command.index("--game-dir") + 1] = str(retry)
             shutil.copyfile(log, cache / "easy-setup-first-pass.log")
             prefix = "progress 0.90 " if args.progress else ""
-            print(prefix + "Verifying compiled libraries after a slow final batch", flush=True)
+            if os.name == "nt" and "on Direct3D 12" in output:
+                env["PS2_GPU_BACKEND"] = "vulkan"
+            if driver_fault:
+                work = retry
+                env.update(PS2_EE_LIVE=str(work / "ee"), PS2_VU_LIVE=str(work / "vu"))
+                print(prefix + "Retrying cache preparation on Vulkan", flush=True)
+            else:
+                print(prefix + "Verifying compiled libraries after a slow final batch", flush=True)
             run_bounded(command, work, env, log, args.progress)
         libraries = {kind: sorted((work / kind).glob(f"????????-*{suffix}")) for kind in ("ee", "vu")}
         output = log.read_text(encoding="utf-8", errors="replace")

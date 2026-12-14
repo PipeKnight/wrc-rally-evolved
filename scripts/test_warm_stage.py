@@ -24,6 +24,8 @@ class StageTests(unittest.TestCase):
                                     compiler="cc", disc="disc", runner="runner", progress=True)
 
     def simulate(self, command, work, env, log, progress):
+        self.assertEqual(env["PS2_THREADS"], "0")
+        self.assertEqual(env["PS2_VU_LIVE_DRAIN"], "1")
         for kind in ("ee", "vu"):
             (work / kind).mkdir()
             (work / kind / ("12345678-unit" + (".dll" if os.name == "nt" else ".so"))).write_bytes(b"exe")
@@ -68,6 +70,26 @@ class StageTests(unittest.TestCase):
                 stage.warm(self.args)
             self.assertEqual(run.call_count, 2)
         self.assertFalse(list(self.root.glob(".easy-setup-*")))
+
+    @unittest.skipUnless(os.name == "nt", "Windows graphics driver recovery")
+    def test_driver_fault_uses_fresh_cache_on_vulkan(self):
+        def driver(command, work, env, log, progress):
+            if work.name == "retry":
+                self.assertEqual(env["PS2_GPU_BACKEND"], "vulkan")
+                self.assertEqual(env["PS2_EE_LIVE"], str(work / "ee"))
+                self.assertEqual(env["PS2_VU_LIVE"], str(work / "vu"))
+                self.simulate(command, work, env, log, progress)
+                return
+            (work / "ee").mkdir()
+            (work / "ee/87654321-failed.dll").write_bytes(b"partial")
+            log.write_text("[gpu] NVIDIA on Direct3D 12\n[crash] at: nvwgf2umx.dll+0x80EC56\n")
+            raise subprocess.CalledProcessError(1, "runner")
+
+        with patch.object(stage, "run_bounded", side_effect=driver) as run:
+            stage.warm(self.args)
+            self.assertEqual(run.call_count, 2)
+        self.assertFalse((self.root / "ee/87654321-failed.dll").exists())
+        self.assertTrue(list(self.root.glob(".easy-setup-*")))
 
     def test_warm_and_repair_incomplete_cache(self):
         with patch.object(stage, "run_bounded", side_effect=self.simulate) as run:
