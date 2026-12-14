@@ -54,6 +54,18 @@ def scratch(cache):
             print(f"Temporary folder cleanup deferred ({folder.name}): {exc}", file=sys.stderr)
 
 
+def build_counts(work):
+    # The first EE module can spend minutes compiling before any DLL exists.
+    # Only count completed objects. Temporary output may appear on every retry.
+    ready = objects = 0
+    for kind in ("ee", "vu"):
+        folder = work / kind
+        ready += sum(1 for _ in folder.glob("????????-*"))
+        for _, _, names in os.walk(folder):
+            objects += sum(name.endswith((".o", ".obj")) for name in names)
+    return ready, objects
+
+
 def run_bounded(command, work, env, log, progress=False):
     windows = os.name == "nt"
     with log.open("wb") as output, subprocess.Popen(
@@ -72,13 +84,13 @@ def run_bounded(command, work, env, log, progress=False):
                 break
             except subprocess.TimeoutExpired:
                 now = time.monotonic()
-                files = [p for kind in ("ee", "vu") for p in (work / kind).glob("????????-*")]
-                state = (os.fstat(output.fileno()).st_size, len(files))
+                ready, objects = build_counts(work)
+                state = (os.fstat(output.fileno()).st_size, ready, objects)
                 if state != previous:
                     previous, last_change = state, now
                 if now - start < 1200 and now - last_change < 240:
                     prefix = "progress 0.90 " if progress else ""
-                    detail = "" if progress else f", {len(files)} files"
+                    detail = f", {ready} cache files, {objects} object files"
                     print(f"{prefix}Preparing Monte Carlo caches ({int(now - start)}s{detail})", flush=True)
                     continue
                 if windows:

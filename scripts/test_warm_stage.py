@@ -30,6 +30,17 @@ class StageTests(unittest.TestCase):
         (work / "ee/12345678-whole-unit.mark").touch()
         log.write_text("[iop-tty] Init Level\nstopped after 15000 frames\n")
 
+    def test_first_module_build_counts_as_progress_before_linking(self):
+        src = self.root / "ee/work-1234/src"
+        src.mkdir(parents=True)
+        (src / "unit.o.tmp").touch()
+        self.assertEqual(stage.build_counts(self.root), (0, 0))
+        (src / "unit.o").touch()
+        self.assertEqual(stage.build_counts(self.root), (0, 1))
+        (src / "unit2.obj").touch()
+        (self.root / "ee/12345678-unit.dll").touch()
+        self.assertEqual(stage.build_counts(self.root), (1, 2))
+
     def test_warm_and_repair_incomplete_cache(self):
         with patch.object(stage, "run_bounded", side_effect=self.simulate) as run:
             stage.warm(self.args)
