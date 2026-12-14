@@ -59,7 +59,8 @@
       "in": "args",
       "choices": [
         { "label": "Classic", "args": ["--controller-layout", "classic"] },
-        { "label": "Racing triggers", "args": ["--controller-layout", "racing-triggers"] }
+        { "label": "Racing triggers", "args": ["--controller-layout", "racing-triggers"] },
+        { "label": "Wheel and pedals", "args": ["--controller-layout", "wheel"] }
       ]
     }
   ],

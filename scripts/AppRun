@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=gs-native32-9
+runner_revision=gs-native32-10
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -17,7 +17,7 @@ AppRun --disc PATH [--data-dir PATH] [--setup-dir PATH]
        [--prepare | --inspect-disc | --direct]
        [--fullscreen | --windowed] [--widescreen]
        [--window-size WIDTHxHEIGHT] [--render-scale 1..4]
-       [--controller-layout classic|racing-triggers]
+       [--controller-layout classic|racing-triggers|wheel]
 
 Supply a retail PlayStation 2 DVD ISO. The launcher builds the runner locally.
 HELP
@@ -49,8 +49,8 @@ done
 [[ $direct == 0 || $mode == play ]] || fail 2 '--direct is a play option.'
 [[ -z "$size" || "$size" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || fail 2 'Use a window size such as 1920x1080.'
 [[ -z "$scale" || "$scale" =~ ^[1-4]$ ]] || fail 2 'Render scale must be between 1 and 4.'
-[[ -z "$controller" || "$controller" == classic || "$controller" == racing-triggers ]] ||
-    fail 2 'Controller layout must be classic or racing-triggers.'
+[[ -z "$controller" || "$controller" == classic || "$controller" == racing-triggers || "$controller" == wheel ]] ||
+    fail 2 'Controller layout must be classic, racing-triggers or wheel.'
 [[ "$frames" =~ ^(0|[1-9][0-9]{0,5})$ && "$frames" -le 100000 ]] || fail 2 'Frame limit must be between 0 and 100000.'
 if [[ -z "$data" ]]; then
     base=$install
@@ -99,6 +99,11 @@ if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; 
     [[ $direct == 0 ]] || fail 3 'Run --prepare with this disc before using --direct.'
     if [[ $mode == prepare ]]; then echo 'progress 0.15 Building the native runner'; fi
     for patch in "$support"/patches/*.patch; do
+        # Wheel support extends the trigger mapping in poll_port.
+        if [[ $patch == */ps2-native-recomp-racing-triggers.patch ]] &&
+            git -C "$backend" apply --reverse --check --no-index "$support/patches/ps2-native-recomp-wheel.patch" >/dev/null 2>&1; then
+            continue
+        fi
         reverse_options=(--reverse --check --no-index)
         if [[ ${patch##*/} == ps2-native-recomp-iop-loader-stack.patch ]]; then
             # The later thread-start patch changes the context around the loader's exit handlers.

@@ -4,6 +4,12 @@ This project builds a native runner for the PlayStation 2 game WRC: Rally Evolve
 
 Both tested European revisions finished Monte Carlo SS1 on Windows 11. After a full restart, both profiles retained the distance and points awarded for the finish. See the [verification record](docs/windows-probe.md) for the stage times, high-score coverage and remaining audio work.
 
+## Steering wheel and pedals
+
+Choose **Wheel and pedals** under Controller layout or launch with
+`--controller-layout wheel`. Press **F6** in windowed mode and follow the title bar.
+See the [calibration guide](docs/wheel.md) for separate USB pedals, shared axes and testing.
+
 ## Windows release
 
 Download `WrcRecomp-Windows-x64.exe` from [GitHub Releases](https://github.com/PipeKnight/wrc-rally-evolved/releases) and run it from a writable directory. Pick your retail PS2 DVD ISO when prompted. On first setup, the launcher downloads a portable compiler toolchain and builds a runner on your machine. Allow roughly 2 GB of free space for the toolchain and caches in addition to the ISO. Initial translation can pause during the first boot or when entering a stage. Subsequent runs reuse cached translations when possible.

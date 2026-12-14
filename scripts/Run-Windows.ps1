@@ -8,7 +8,7 @@ param(
     [ValidateRange(1, 16)][int]$Jobs = 8,
     [ValidateRange(0, 100000)][int]$FrameLimit = 0,
     [ValidateRange(1, 4)][int]$RenderScale,
-    [ValidateSet('classic', 'racing-triggers')][string]$ControllerLayout,
+    [ValidateSet('classic', 'racing-triggers', 'wheel')][string]$ControllerLayout,
     [ValidatePattern('^[0-9]{3,4}x[0-9]{3,4}$')][string]$WindowSize,
     [int[]]$CaptureFrame,
     [string[]]$Press,
@@ -24,7 +24,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-9'
+$runnerRevision = 'gs-native32-10'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -97,7 +97,7 @@ try {
         'ps2-native-recomp-wrc-decoded-filter.patch', 'ps2-native-recomp-wrc-native-raster.patch', 'ps2-native-recomp-wrc-sprite-decode.patch',
         'ps2-native-recomp-wrc-tile-bounds.patch', 'ps2-native-recomp-wrc-word-order.patch',
         'ps2-native-recomp-vu1-setup-drain.patch', 'ps2-native-recomp-pad-pressure.patch',
-        'ps2-native-recomp-racing-triggers.patch') {
+        'ps2-native-recomp-racing-triggers.patch', 'ps2-native-recomp-wheel.patch') {
         if ($Direct) { break }
         $patch = Join-Path $root "patches/$patchName"
         $reverseOptions = @('--check', '--reverse', '--no-index')
@@ -119,6 +119,12 @@ try {
             $ErrorActionPreference = 'Continue'
             & $git -C $backend apply @reverseOptions $patch 2>$null
             $applied = $LASTEXITCODE -eq 0
+            # Wheel support extends the trigger mapping in poll_port.
+            if (!$applied -and $patchName -eq 'ps2-native-recomp-racing-triggers.patch') {
+                $wheelPatch = Join-Path $root 'patches/ps2-native-recomp-wheel.patch'
+                & $git -C $backend apply --check --reverse --no-index $wheelPatch 2>$null
+                $applied = $LASTEXITCODE -eq 0
+            }
             if (!$applied -and $patchName -eq 'ps2-native-recomp-gs-clut-history.patch') {
                 # The prefix patch replaces the workgroup history scan in this patch.
                 $prefixPatch = Join-Path $root 'patches/ps2-native-recomp-gs-clut-prefix.patch'
