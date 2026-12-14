@@ -61,9 +61,9 @@ internal static class WrcRecomp
 
     // Only the interactive portable launcher asks. Automation and Easy Setup
     // keep their explicit layout and never open a controls dialog.
-    private static string PickControls(string previous, out string disc)
+    private static string PickDisc(string previous, bool chooseLayout, out string selectedLayout)
     {
-        disc = null;
+        selectedLayout = null;
         Application.EnableVisualStyles();
         using (var form = new Form())
         {
@@ -90,10 +90,13 @@ internal static class WrcRecomp
                 }
             };
             panel.Controls.Add(browse);
-            panel.Controls.Add(new Label { Text = "Paste a path or browse, then choose controls to play.", AutoSize = true });
+            panel.Controls.Add(new Label { Text = chooseLayout
+                ? "Paste a path or browse, then choose controls to play."
+                : "Paste a path or browse, then press Play.", AutoSize = true });
             string[] labels = { "Classic controller / keyboard", "Racing triggers",
                                 "Wheel and pedals", "Wheel and pedals + USB trace (no force)",
                                 "Wheel + force feedback (1%, F7 to arm)" };
+            if (!chooseLayout) labels = new[] { "Play" };
             for (int i = 0; i < labels.Length; ++i)
             {
                 var choice = new Button { Text = labels[i], Width = 340, Height = 36,
@@ -114,8 +117,8 @@ internal static class WrcRecomp
             }
             panel.Controls.Add(new Label { Text = "For a wheel, press F6 in the game to calibrate.", AutoSize = true });
             if (form.ShowDialog() != DialogResult.OK || form.Tag == null) return null;
-            disc = path.Text.Trim().Trim('"');
-            return InteractiveLayout((int)form.Tag);
+            if (chooseLayout) selectedLayout = InteractiveLayout((int)form.Tag);
+            return path.Text.Trim().Trim('"');
         }
     }
 
@@ -198,17 +201,11 @@ internal static class WrcRecomp
         if (interactive)
         {
             string previous = File.Exists(lastDisc) ? File.ReadAllText(lastDisc).Trim() : "";
-            if (args.Length == 0 && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PS2_PAD_PROFILE")))
-            {
-                string selected = PickControls(previous, out disc);
-                if (selected == null) return 0;
-                AddOption(options, "-ControllerLayout", selected);
-            }
-            else using (var picker = DiscDialog(previous))
-            {
-                if (picker.ShowDialog() != DialogResult.OK) return 0;
-                disc = picker.FileName;
-            }
+            bool chooseLayout = args.Length == 0 && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PS2_PAD_PROFILE"));
+            string selected;
+            disc = PickDisc(previous, chooseLayout, out selected);
+            if (disc == null) return 0;
+            if (selected != null) AddOption(options, "-ControllerLayout", selected);
         }
         if (disc == null || !File.Exists(disc) || !String.Equals(Path.GetExtension(disc), ".iso", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Choose a readable retail PS2 DVD ISO.");
