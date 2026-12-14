@@ -56,8 +56,7 @@ temporary profile. This test does not measure real hardware latency or force fee
 
 ## Optional force feedback (source builds)
 
-The wheel test release v0.2.6-wheel.1 predates this feature. The normal wheel layout
-still works without USB emulation. No force is sent by default. This is a first
+The wheel test release v0.2.6-wheel.1 predates this feature. The normal wheel layout still works without USB emulation. No force is sent by default. This is a first
 implementation for physical testing. I have not verified direction or strength on a
 real wheel base.
 
@@ -138,3 +137,38 @@ clang++ -std=c++20 "-I$b/runtime/include" "-I$b/runtime/src/iop" scripts/Test-Wh
 clang++ -std=c++20 "-I$b/runtime/include" "-I$b/host" "-I$b/third_party/sdl2/include/SDL2" scripts/Test-WheelMotor.cpp -o local/test-motor.exe
 .\local\test-motor.exe
 ```
+
+### Virtual driving check
+
+Monte Carlo SS1 received steering samples 511, 551, 467 and 511. The
+game requested levels +87, -84 and zero for the three changes. The test
+also sent partial and full throttle, braking and release. A recovery
+occurred during braking, so that run cannot measure stopping distance.
+An earlier braking test stayed on the road and slowed from 40 to 11 mph
+with visible brake lights. That second SS1 trace recorded +27, -28 and
+zero after the 39 muted startup packets.
+
+### Scope of the virtual tests
+
+The Windows QA runner attached a virtual SDL2 steering device and a separate
+two-axis pedal device inside the test process. The test supplied calibration,
+substituted focus for the hidden window and used trace mode. No system
+wheel driver was installed and the host motor stayed off. The signed levels
+are game commands, not physical torque or a vendor compatibility rating.
+A physical test must confirm discovery, calibration, direction, force level,
+loss of focus and reconnect behavior on the actual driver.
+
+### Windows startup diagnostics
+
+The first setup runs up to 15,000 guest frames on supported Monte Carlo
+profiles. Keep the setup window open. The launcher reports progress while
+it waits for compiler jobs. If setup cannot warm both caches it leaves live
+compilation available and retries the warm-up on a later launch.
+
+A failed Windows setup or regular play invocation writes the most recent
+error to `logs/last-launch-error.txt` under the selected data directory.
+The default is `WrcRecompData` beside the portable EXE. The warm-up log
+is `easy-setup-warmup.log` under the game's cache directory. If launch
+fails, record the version, whether you used Easy Setup or the portable
+EXE, and whether the same ISO starts in classic mode. Remove personal
+paths before sharing logs. Direct launch expects a prepared runner.

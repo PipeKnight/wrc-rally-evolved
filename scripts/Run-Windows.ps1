@@ -42,9 +42,17 @@ foreach ($entry in [Environment]::GetEnvironmentVariables('Process').GetEnumerat
 }
 
 [void][IO.Directory]::CreateDirectory($setup)
-$lock = [IO.File]::Open((Join-Path $setup '.setup.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+$lock = $null
 $discHandle = $null
 try {
+    try {
+        $lock = [IO.File]::Open((Join-Path $setup '.setup.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    } catch [System.IO.IOException] {
+        if (($_.Exception.HResult -band 65535) -in 32, 33) {
+            throw 'WRC is already running or preparing this folder. Wait for it to finish before launching again.'
+        }
+        throw
+    }
     $discHandle = [IO.File]::OpenRead($discPath)
     if ($Mode -eq 'Prepare') { Write-Output 'progress 0.05 Preparing the local tools' }
     $env:TEMP = [IO.Directory]::CreateDirectory((Join-Path $setup 'temp')).FullName
@@ -231,6 +239,19 @@ try {
         Get-Content -LiteralPath $log -Tail 30 | Write-Host
         throw "The runner stopped with exit code $($process.ExitCode)."
     }
+} catch {
+    $failure = $_
+    if ($DataDirectory -and $Mode -ne 'Inspect') {
+        try {
+            $folder = [IO.Directory]::CreateDirectory((Join-Path $DataDirectory 'logs')).FullName
+            $path = Join-Path $folder 'last-launch-error.txt'
+            [IO.File]::WriteAllLines($path, [string[]]@(
+                [DateTime]::UtcNow.ToString('o'), $Mode, $failure.Exception.Message, $failure.ScriptStackTrace
+            ))
+            [Console]::Error.WriteLine("Launch error details saved in $path")
+        } catch { [Console]::Error.WriteLine('Could not write the launch error log.') }
+    }
+    throw $failure
 } finally {
     if ($discHandle) { $discHandle.Dispose() }
     if ($lock) { $lock.Dispose() }

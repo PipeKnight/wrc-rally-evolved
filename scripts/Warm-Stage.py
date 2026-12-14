@@ -1,37 +1,101 @@
 """Prepare local EE and VU1 caches from the player's WRC disc."""
 
 import argparse
+import filecmp
 import os
 import re
 import signal
+import shutil
+import time
+from contextlib import contextmanager
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 
-def run_bounded(command, work, env, log):
+def retry_busy(operation):
+    """Allow Windows to release an image mapping after the runner exits."""
+    for pause in (0.05, 0.1, 0.2, 0.4, 0.8, 1.6):
+        try:
+            return operation()
+        except OSError as exc:
+            if not isinstance(exc, PermissionError) and getattr(exc, "winerror", None) not in (32, 33):
+                raise
+            time.sleep(pause)
+    return operation()
+
+
+def publish(source, target):
+    # A mapped DLL can be readable while a rename still fails on Windows.
+    # Do not expose a half-written library to a parallel player.
+    if target.is_file() and retry_busy(lambda: filecmp.cmp(source, target, shallow=False)):
+        return
+    with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".part", delete=False) as handle:
+        pending = Path(handle.name)
+    try:
+        retry_busy(lambda: shutil.copyfile(source, pending))
+        retry_busy(lambda: pending.replace(target))
+    finally:
+        if pending.exists():
+            retry_busy(pending.unlink)
+
+
+@contextmanager
+def scratch(cache):
+    folder = Path(tempfile.mkdtemp(prefix="warmup-", dir=cache))
+    try:
+        yield str(folder)
+    finally:
+        # Preserve the real failure if cleanup also fails.
+        try:
+            retry_busy(lambda: shutil.rmtree(folder))
+        except OSError as exc:
+            print(f"Temporary folder cleanup deferred ({folder.name}): {exc}", file=sys.stderr)
+
+
+def run_bounded(command, work, env, log, progress=False):
     windows = os.name == "nt"
     with log.open("wb") as output, subprocess.Popen(
         command, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=output,
         stderr=subprocess.STDOUT, start_new_session=not windows,
         creationflags=subprocess.CREATE_NO_WINDOW if windows else 0,
     ) as process:
-        try:
-            status = process.wait(timeout=480)
-        except subprocess.TimeoutExpired:
-            if windows:
-                subprocess.run(
-                    [str(Path(os.environ["SystemRoot"]) / "System32" / "taskkill.exe"),
-                     "/PID", str(process.pid), "/T", "/F"],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    creationflags=subprocess.CREATE_NO_WINDOW, check=False,
-                )
-                if process.poll() is None:
-                    process.kill()
-            else:
-                os.killpg(process.pid, signal.SIGKILL)
-            raise
+        start = time.monotonic()
+        # Bound both stalls and total runtime. A slow but productive compiler
+        # can exceed eight minutes on the first run, especially while linking.
+        last_change = start
+        previous = None
+        while True:
+            try:
+                status = process.wait(timeout=20)
+                break
+            except subprocess.TimeoutExpired:
+                now = time.monotonic()
+                files = [p for kind in ("ee", "vu") for p in (work / kind).glob("????????-*")]
+                state = (os.fstat(output.fileno()).st_size, len(files))
+                if state != previous:
+                    previous, last_change = state, now
+                if now - start < 1200 and now - last_change < 240:
+                    prefix = "progress 0.90 " if progress else ""
+                    detail = "" if progress else f", {len(files)} files"
+                    print(f"{prefix}Preparing Monte Carlo caches ({int(now - start)}s{detail})", flush=True)
+                    continue
+                if windows:
+                    try:
+                        subprocess.run(
+                            [str(Path(os.environ["SystemRoot"]) / "System32" / "taskkill.exe"),
+                             "/PID", str(process.pid), "/T", "/F"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            creationflags=subprocess.CREATE_NO_WINDOW, check=False, timeout=15,
+                        )
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+                else:
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                raise subprocess.TimeoutExpired(command[0], int(now-start)) from None
         if status:
             raise subprocess.CalledProcessError(status, command[0])
 
@@ -45,17 +109,24 @@ def warm(args):
     if marker.is_file():
         files = marker.read_text(encoding="ascii").splitlines()
         types = {file.partition("/")[0] for file in files}
+        suffix = ".dll" if os.name == "nt" else ".so"
         if types == {"ee", "vu"} and all(
+            any(f.startswith(kind + "/") and f.endswith(suffix) for f in files) for kind in types
+        ) and all(
             re.fullmatch(r"(ee|vu)/[0-9a-f]{8}-[A-Za-z0-9_.-]+", file)
-            and (cache / file).is_file() for file in files
+            and (cache / file).is_file()
+            and (file.endswith(".mark") or (cache / file).stat().st_size > 0) for file in files
         ):
             return
 
     if args.progress:
         print("progress 0.90 Preparing Monte Carlo code caches", flush=True)
+    else:
+        print("Preparing the first stage. The game window will open after setup. "
+              "This may take several minutes.", flush=True)
     cache.mkdir(parents=True, exist_ok=True)
     log = cache / "easy-setup-warmup.log"
-    with tempfile.TemporaryDirectory(prefix="warmup-", dir=cache) as directory:
+    with scratch(cache) as directory:
         work = Path(directory)
         env = {name: value for name, value in os.environ.items()
                if not name.upper().startswith(("PS2_", "SDL_"))}
@@ -84,11 +155,13 @@ def warm(args):
             "11800:cross:12", "12400:cross:12", "13000:cross:12", "13600:cross:550",
         ):
             command.extend(("--press", press))
-        run_bounded(command, work, env, log)
+        run_bounded(command, work, env, log, args.progress)
         suffix = ".dll" if os.name == "nt" else ".so"
         libraries = {kind: sorted((work / kind).glob(f"????????-*{suffix}")) for kind in ("ee", "vu")}
         output = log.read_text(encoding="utf-8", errors="replace")
-        if (not all(libraries.values()) or "[iop-tty] Init Level" not in output
+        if (not all(libraries.values())
+                or any(not f.stat().st_size for batch in libraries.values() for f in batch)
+                or "[iop-tty] Init Level" not in output
                 or f"stopped after {limit} frames" not in output):
             raise OSError("The setup run did not reach a stage and produce both code caches.")
 
@@ -101,12 +174,11 @@ def warm(args):
                 generated += sorted((work / kind).glob("????????-whole-*.mark"))
             for file in generated:
                 target = destination / file.name
-                if not target.is_file():
-                    file.replace(target)
+                publish(file, target)
                 written.append(target.relative_to(cache).as_posix())
         complete = work / marker.name
         complete.write_text("\n".join(written) + "\n", encoding="ascii")
-        complete.replace(marker)
+        retry_busy(lambda: complete.replace(marker))
 
 
 def main():

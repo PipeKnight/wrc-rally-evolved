@@ -95,7 +95,8 @@ internal static class WrcRecomp
             ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WrcRecompData") : data);
         setup = Path.GetFullPath(String.IsNullOrEmpty(setup) ? Path.Combine(data, "cache", "setup") : setup);
         string lastDisc = Path.Combine(data, "disc.txt");
-        if (disc == null && !direct && mode == "Play")
+        bool interactive = disc == null && !direct && mode == "Play";
+        if (interactive)
         {
             using (var picker = new OpenFileDialog())
             {
@@ -133,7 +134,23 @@ internal static class WrcRecomp
         if (fullscreen) command.Add("-Fullscreen");
         if (mode != "Inspect") File.WriteAllText(lastDisc, Path.GetFullPath(disc), Encoding.UTF8);
         string powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
-        return RunProcess(powershell, command, data) == 0 ? 0 : 3;
+        if (interactive)
+            Console.WriteLine("First setup can take several minutes. Keep this window open until the game starts.");
+        DateTime started = DateTime.UtcNow;
+        if (RunProcess(powershell, command, data) == 0) return 0;
+        if (interactive)
+        {
+            string log = Path.Combine(data, "logs", "last-launch-error.txt");
+            string message = "WRC could not start. Check the setup window for details.";
+            if (File.Exists(log) && File.GetLastWriteTimeUtc(log) >= started.AddSeconds(-1))
+            {
+                string[] details = File.ReadAllLines(log);
+                if (details.Length > 2) message += "\n\n" + details[2];
+                message += "\n\nError log: " + log;
+            }
+            MessageBox.Show(message, "WRC: Rally Evolved", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        return 3;
     }
 
     private static int RunProcess(string program, List<string> command, string data)

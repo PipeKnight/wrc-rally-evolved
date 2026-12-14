@@ -1,0 +1,83 @@
+import contextlib
+import importlib.util
+import io
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+
+spec = importlib.util.spec_from_file_location("stage", Path(__file__).with_name("Warm-Stage.py"))
+stage = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(stage)
+
+
+class StageTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.args = SimpleNamespace(cache=self.root, serial="SCES-53247", version="2.00",
+                                    compiler="cc", disc="disc", runner="runner", progress=True)
+
+    def simulate(self, command, work, env, log, progress):
+        for kind in ("ee", "vu"):
+            (work / kind).mkdir()
+            (work / kind / ("12345678-unit" + (".dll" if os.name == "nt" else ".so"))).write_bytes(b"exe")
+        (work / "ee/12345678-whole-unit.mark").touch()
+        log.write_text("[iop-tty] Init Level\nstopped after 15000 frames\n")
+
+    def test_warm_and_repair_incomplete_cache(self):
+        with patch.object(stage, "run_bounded", side_effect=self.simulate) as run:
+            stage.warm(self.args)
+            stage.warm(self.args)
+            self.assertEqual(run.call_count, 1)
+            library = next((self.root / "ee").glob("*-unit.*"))
+            library.write_bytes(b"")
+            stage.warm(self.args)
+            self.assertEqual(library.read_bytes(), b"exe")
+            self.assertEqual(run.call_count, 2)
+
+    def test_locked_source_and_stale_target_of_equal_size(self):
+        source, target = self.root / "a.dll", self.root / "b.dll"
+        source.write_bytes(b"new")
+        target.write_bytes(b"old")
+        replace = Path.replace
+        attempts = []
+        def busy(path, destination):
+            self.assertNotEqual(path, source)
+            self.assertEqual(target.read_bytes(), b"old")
+            attempts.append(path)
+            if len(attempts) < 3:
+                raise PermissionError("busy")
+            return replace(path, destination)
+        with patch.object(stage.time, "sleep"), patch.object(Path, "replace", busy):
+            stage.publish(source, target)
+        self.assertEqual(len(attempts), 3)
+        self.assertEqual(source.read_bytes(), target.read_bytes())
+        self.assertFalse(list(self.root.glob("*.part")))
+
+    def test_failed_publish_preserves_previous_dll(self):
+        source, target = self.root / "a.dll", self.root / "b.dll"
+        source.write_bytes(b"next")
+        target.write_bytes(b"old")
+        with patch.object(stage.time, "sleep"), patch.object(Path, "replace", side_effect=PermissionError()):
+            with self.assertRaises(PermissionError):
+                stage.publish(source, target)
+        self.assertEqual(target.read_bytes(), b"old")
+        self.assertFalse(list(self.root.glob("*.part")))
+
+    def test_cleanup_does_not_hide_primary_error(self):
+        with patch.object(stage.time, "sleep"), patch.object(stage.shutil, "rmtree", side_effect=PermissionError()), \
+                contextlib.redirect_stderr(io.StringIO()), \
+                patch.object(stage, "run_bounded", side_effect=subprocess.TimeoutExpired("runner", 240)):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                stage.warm(self.args)
+        self.assertFalse(list(self.root.glob(".easy-setup-*")))
+
+
+if __name__ == "__main__":
+    unittest.main()
