@@ -5,6 +5,16 @@ It feeds a DualShock 2 on port 1. Steering uses the left stick. Gas and brake pr
 and Square with pressure from 0 to 255. The game decides how it responds to pressure and
 can apply its own steering assist. Keep the original in-game pad bindings for this mapping.
 
+## Windows portable launcher
+
+Double-click the EXE without arguments. Paste the full ISO path or click
+**Browse**, then select **Wheel and pedals** and press F6 in the game.
+The previous ISO is offered on later launches. For a diagnostic run, choose **Wheel and
+pedals + USB trace (no force)**. Both choices keep the motor off. Calibration
+is saved separately from the launch choice. The classic layout is the
+default button. Explicit command-line options, an existing PS2_PAD_PROFILE
+override and Easy Setup skip this dialog.
+
 ## First drive
 
 1. Connect the wheel and any separate USB pedals before starting. Check that the OS sees

@@ -50,6 +50,90 @@ internal static class WrcRecomp
         catch (Win32Exception error) { Console.Error.WriteLine(error.Message); return 3; }
     }
 
+    // Only the interactive portable launcher asks. Automation and Easy Setup
+    // keep their explicit layout and never open a controls dialog.
+    private static string PickControls(string previous, out string disc)
+    {
+        disc = null;
+        Application.EnableVisualStyles();
+        using (var form = new Form())
+        {
+            form.Text = "WRC: Rally Evolved";
+            form.FormBorderStyle = FormBorderStyle.FixedDialog;
+            form.StartPosition = FormStartPosition.CenterScreen;
+            form.AutoScaleMode = AutoScaleMode.Font;
+            form.MaximizeBox = form.MinimizeBox = false;
+            form.AutoSize = true;
+            form.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            var panel = new FlowLayoutPanel {
+                FlowDirection = FlowDirection.TopDown, WrapContents = false,
+                Padding = new Padding(16), AutoSize = true, Dock = DockStyle.Fill
+            };
+            form.Controls.Add(panel);
+            panel.Controls.Add(new Label { Text = "PS2 disc image (.iso)", AutoSize = true });
+            var path = new TextBox { Width = 340, Text = previous };
+            panel.Controls.Add(path);
+            var browse = new Button { Text = "Browse...", Width = 100, Height = 30 };
+            browse.Click += delegate {
+                using (var picker = DiscDialog(path.Text))
+                {
+                    if (picker.ShowDialog(form) == DialogResult.OK) path.Text = picker.FileName;
+                }
+            };
+            panel.Controls.Add(browse);
+            panel.Controls.Add(new Label { Text = "Paste a path or browse, then choose controls to play.", AutoSize = true });
+            string[] labels = { "Classic controller / keyboard", "Racing triggers",
+                                "Wheel and pedals", "Wheel and pedals + USB trace (no force)" };
+            for (int i = 0; i < labels.Length; ++i)
+            {
+                var choice = new Button { Text = labels[i], Width = 340, Height = 36,
+                                          DialogResult = DialogResult.OK, Tag = i };
+                choice.Click += delegate(object sender, EventArgs e) {
+                    string value = path.Text.Trim().Trim('"');
+                    if (!File.Exists(value) || !value.EndsWith(".iso", StringComparison.OrdinalIgnoreCase))
+                    {
+                        form.DialogResult = DialogResult.None;
+                        MessageBox.Show(form, "Select a readable PS2 ISO or paste its full path.", form.Text);
+                        path.Focus();
+                        return;
+                    }
+                    form.Tag = ((Button)sender).Tag;
+                };
+                panel.Controls.Add(choice);
+                if (i == 0) form.AcceptButton = choice;
+            }
+            panel.Controls.Add(new Label { Text = "For a wheel, press F6 in the game to calibrate.", AutoSize = true });
+            if (form.ShowDialog() != DialogResult.OK || form.Tag == null) return null;
+            disc = path.Text.Trim().Trim('"');
+            return InteractiveLayout((int)form.Tag);
+        }
+    }
+
+    private static OpenFileDialog DiscDialog(string previous)
+    {
+        return new OpenFileDialog {
+            Title = "Select your WRC: Rally Evolved PS2 disc",
+            Filter = "PS2 DVD images (*.iso)|*.iso",
+            FileName = previous,
+            RestoreDirectory = true,
+            AutoUpgradeEnabled = false
+        };
+    }
+
+    private static string InteractiveLayout(int selection)
+    {
+        // Never inherit a shell's previous motor setting when starting via the picker.
+        Environment.SetEnvironmentVariable("PS2_WHEEL_FFB", selection == 3 ? "trace" : null);
+        switch (selection)
+        {
+            case 0: return "classic";
+            case 1: return "racing-triggers";
+            case 2:
+            case 3: return "wheel";
+            default: throw new ArgumentOutOfRangeException("selection");
+        }
+    }
+
     private static int Run(string[] args)
     {
         string disc = null;
@@ -98,11 +182,15 @@ internal static class WrcRecomp
         bool interactive = disc == null && !direct && mode == "Play";
         if (interactive)
         {
-            using (var picker = new OpenFileDialog())
+            string previous = File.Exists(lastDisc) ? File.ReadAllText(lastDisc).Trim() : "";
+            if (args.Length == 0 && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PS2_PAD_PROFILE")))
             {
-                picker.Title = "Select your WRC: Rally Evolved PS2 disc";
-                picker.Filter = "PS2 DVD images (*.iso)|*.iso";
-                if (File.Exists(lastDisc)) picker.FileName = File.ReadAllText(lastDisc).Trim();
+                string selected = PickControls(previous, out disc);
+                if (selected == null) return 0;
+                AddOption(options, "-ControllerLayout", selected);
+            }
+            else using (var picker = DiscDialog(previous))
+            {
                 if (picker.ShowDialog() != DialogResult.OK) return 0;
                 disc = picker.FileName;
             }
