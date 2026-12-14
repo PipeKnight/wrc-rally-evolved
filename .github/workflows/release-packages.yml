@@ -31,10 +31,14 @@ jobs:
           ./scripts/New-WindowsPreview.ps1 -BackendArchive $archive -Destination build/ci/release
           $exe = Get-Item -LiteralPath 'build/ci/release/WrcRecomp-Windows-x64.exe'
           $version = & $exe.FullName --version
-          if ($version -notmatch 'Recomp ([0-9]+\.[0-9]+\.[0-9]+)$' -or
+          if ($version -notmatch 'Recomp ([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)$' -or
               $exe.VersionInfo.ProductVersion -ne $Matches[1] -or
               $exe.VersionInfo.OriginalFilename -ne $exe.Name) {
             throw 'The packaged EXE has inconsistent version metadata.'
+          }
+          $helpText = & $exe.FullName --help
+          if (($helpText -join ' ') -notlike '*classic|racing-triggers|wheel*') {
+            throw 'The packaged launcher is missing the wheel layout.'
           }
           $zip = Get-Item -LiteralPath "build/ci/release/WrcRecomp-v$($Matches[1])-Windows-x64.zip"
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath build/ci/unpacked

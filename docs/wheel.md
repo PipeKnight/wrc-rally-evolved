@@ -54,9 +54,9 @@ and reads the guest pad protocol. It checks inverted axes, dead zone, independen
 combined pedals, simultaneous digital input, release and disconnection. It uses a
 temporary profile. This test does not measure real hardware latency or force feedback.
 
-## Optional force feedback (source builds)
+## Optional force feedback
 
-The wheel test release v0.2.6-wheel.1 predates this feature. The normal wheel layout
+Use v0.2.6-wheel.2 or a newer build with this feature. The normal wheel layout
 still works without USB emulation. No force is sent by default. This is a first
 implementation for physical testing. I have not verified direction or strength on a
 real wheel base.
@@ -65,7 +65,8 @@ real wheel base.
    layout first. Use the keyboard in menus and keep the wheel centered.
 2. Start the new build with the same wheel profile and `PS2_WHEEL_FFB=trace`. This
    connects a virtual Logitech Driving Force on PS2 USB port 1. It logs game output
-   without opening a haptic device. Check the game log for `[wheel-usb]` and `FX`.
+   without opening a haptic device. On Windows, open the newest file matching
+   `WrcRecompData/logs/runner-*.stderr.log` and look for `[wheel-usb]` and `FX`.
    The startup sweep should read `blocked`. During a stage, turn left and right and
    look for new signed levels. If nothing follows the sweep, report the log first.
 3. To try the motor, exit the game. Limit torque in the wheel manufacturer's software,
@@ -80,7 +81,7 @@ real wheel base.
    Start, quick load and USB reset also disarm the motor. Resume with F7. A driver
    failure leaves the pad path available. Check the log for `[wheel]`.
 
-For a Windows executable built from these sources, run both commands in the same PowerShell window.
+For the Windows test executable, run both commands in the same PowerShell window.
 
 ```powershell
 $env:PS2_WHEEL_FFB = 'trace'

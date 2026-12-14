@@ -4,6 +4,18 @@ This project builds a native runner for the PlayStation 2 game WRC: Rally Evolve
 
 Both tested European revisions finished Monte Carlo SS1 on Windows 11. After a full restart, both profiles retained the distance and points awarded for the finish. See the [verification record](docs/windows-probe.md) for the stage times, high-score coverage and remaining audio work.
 
+## Wheel and force feedback test build
+
+This branch is for hardware testing. Download the [test EXE](https://github.com/PipeKnight/wrc-rally-evolved/releases/download/v0.2.6-wheel.2/WrcRecomp-Windows-x64.exe) into a separate writable folder. Open PowerShell there and run the following command.
+
+~~~powershell
+.\WrcRecomp-Windows-x64.exe --controller-layout wheel
+~~~
+
+Select your own PS2 DVD ISO. The stable release and its saves can stay in their original folder.
+
+Force feedback is off by default. Follow the [trace and low-force test](docs/wheel.md#optional-force-feedback) before enabling the motor. No physical wheel model has been verified yet.
+
 ## Steering wheel and pedals
 
 Choose **Wheel and pedals** under Controller layout or launch with
@@ -46,8 +58,8 @@ $env:PS2_GPU_SUBMIT_THREAD = '1'
 The AppImage and tarball contain the same launcher and profile. Run the AppImage from a writable directory or extract the tarball and run `AppRun`. Both accept the same disc, display and portable data arguments as on Windows.
 
 ```bash
-chmod +x WrcRecomp-v0.2.5-Linux-x64.AppImage
-./WrcRecomp-v0.2.5-Linux-x64.AppImage --disc '/path/to/WRC Rally Evolved.iso'
+chmod +x WrcRecomp-v0.2.6-wheel.2-Linux-x64.AppImage
+./WrcRecomp-v0.2.6-wheel.2-Linux-x64.AppImage --disc '/path/to/WRC Rally Evolved.iso'
 ./AppRun --disc '/path/to/WRC Rally Evolved.iso' --data-dir '/path/to/WrcRecompData'
 ```
 
