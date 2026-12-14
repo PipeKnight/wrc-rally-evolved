@@ -40,7 +40,7 @@ rest position and endpoint. Recalibrate after changing drivers or swapping the o
 of identical devices. An invalid profile leaves the wheel inactive. If the title reports
 a save error, check write access to the settings directory.
 
-There is no native PS2 USB wheel, clutch, H-pattern shifter or force feedback in this mode.
+For optional USB force feedback in source builds, see the section below.
 Physical hardware compatibility still needs confirmation. When reporting results, include
 the game and version, OS, wheel model, pedal connection, whether centering and both pedal
 ranges work, and whether calibration survives a restart.
@@ -53,3 +53,88 @@ The wheel suite attaches virtual SDL steering and pedal devices, steps through c
 and reads the guest pad protocol. It checks inverted axes, dead zone, independent and
 combined pedals, simultaneous digital input, release and disconnection. It uses a
 temporary profile. This test does not measure real hardware latency or force feedback.
+
+## Optional force feedback (source builds)
+
+The wheel test release v0.2.6-wheel.1 predates this feature. The normal wheel layout
+still works without USB emulation. No force is sent by default. This is a first
+implementation for physical testing. I have not verified direction or strength on a
+real wheel base.
+
+1. Calibrate steering and both pedals with F6 as described above. Verify the input-only
+   layout first. Use the keyboard in menus and keep the wheel centered.
+2. Start the new build with the same wheel profile and `PS2_WHEEL_FFB=trace`. This
+   connects a virtual Logitech Driving Force on PS2 USB port 1. It logs game output
+   without opening a haptic device. Check the game log for `[wheel-usb]` and `FX`.
+   The startup sweep should read `blocked`. During a stage, turn left and right and
+   look for new signed levels. If nothing follows the sweep, report the log first.
+3. To try the motor, exit the game. Limit torque in the wheel manufacturer's software,
+   keep the emergency stop accessible and start at the lowest setting. The percentage
+   controls the requested effect level. It does not specify torque in Nm.
+4. Set `PS2_WHEEL_FFB=1` before restarting. In a stage, center the wheel, release both
+   pedals, focus the window and press **F7**. The title shows the requested level.
+   Turn slightly. If the wheel pulls away from center, press F7 to disarm and stop
+   testing. Set `PS2_WHEEL_FFB_INVERT=1` before restarting to reverse the sign.
+   Never change direction while the motor is active.
+5. Press **F7** again to stop output. Loss of focus, calibration, device changes,
+   Start, quick load and USB reset also disarm the motor. Resume with F7. A driver
+   failure leaves the pad path available. Check the log for `[wheel]`.
+
+For a Windows executable built from these sources, run both commands in the same PowerShell window.
+
+```powershell
+$env:PS2_WHEEL_FFB = 'trace'
+.\WrcRecomp-Windows-x64.exe --controller-layout wheel
+```
+
+On Linux, prefix the existing launch command with `PS2_WHEEL_FFB=trace` and pass
+`--controller-layout wheel`. Only `trace` and integer percentages from 1 to 20
+are accepted. Clear the variable or set it to `0` to restore input-only operation.
+Keep this setting local to the game session.
+
+### What the game controls
+
+The pad path stays active for driving and menus. The USB device also receives steering
+and pedal positions. The IOP processes the game's own USB transfer lists and decodes
+the signed level of constant and variable Logitech forces, including slot play and
+stop commands. The SDL host sends a short constant effect only to the calibrated
+steering device. Separate pedals cannot be selected as the force target by pedal
+movement. The driver must support SDL2 constant force. No vibration fallback,
+automatic spring, friction, damper, clutch or H-pattern shifter is implemented.
+
+The first ten seconds of USB polling after reset or stop-all are muted. Arming
+ignores earlier commands. An effect lasts 80 ms and the host stops refreshing
+a command after 200 ms without a new one. Games that only send changes may lose
+sustained force. Test results on real hardware are still needed.
+
+Design references include the [GT5 Recomp wheel command and host split](https://github.com/MormonFTP-hub/gt5-recomp/blob/main/GT5/patches/ps3recomp.patch)
+and the [PCSX2 Driving Force protocol](https://github.com/PCSX2/pcsx2/blob/master/pcsx2/USB/usb-pad/usb-pad-ff.cpp).
+The PS2 transfer handling and SDL2 output here are specific to this backend.
+
+### WRC test results
+
+On SCES-53247, a trace with simulated steering on SS1 recorded 39 startup
+packets and 27 subsequent variable-force commands. The values included -84,
+0 and +87 on a scale of -127 to +127. The initial sweep requested +118 and
+-121. All startup packets were blocked. WRC sends seven command bytes in an
+eight-byte transfer. The host accepts both lengths. The virtual wheel changed
+the direction of force at the start line and with the pad accelerator held.
+USB throttle alone left the car stationary. Keep the pad bindings enabled.
+
+The result confirms steering-dependent commands. It does not establish road
+texture, impact effects, physical direction, device latency or a particular
+wheel model. The real-device check should cover those separately. A short
+run of the final build rechecked the muted startup sequence.
+
+### Repeating the feedback tests
+
+With a patched backend in `$b`, a C++20 compiler and the project root as the
+working directory, run the following in PowerShell. Adjust the SDL2 header directory
+if using a system installation. Neither test sends force to hardware.
+
+```powershell
+clang++ -std=c++20 "-I$b/runtime/include" "-I$b/runtime/src/iop" scripts/Test-WheelFeedback.cpp -o local/test-feedback.exe
+.\local\test-feedback.exe
+clang++ -std=c++20 "-I$b/runtime/include" "-I$b/host" "-I$b/third_party/sdl2/include/SDL2" scripts/Test-WheelMotor.cpp -o local/test-motor.exe
+.\local\test-motor.exe
+```

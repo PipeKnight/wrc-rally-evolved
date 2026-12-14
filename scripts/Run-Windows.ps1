@@ -24,7 +24,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-10'
+$runnerRevision = 'gs-native32-11'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -85,6 +85,7 @@ try {
     $env:PS2_JOBS = [string]$Jobs
     & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_LANGUAGE',
         'PS2_SCALE', 'PS2_INTERP_RANGE', 'PS2_TILE_THREAD', 'PS2_GPU_SUBMIT_THREAD', 'PS2_GPU_LOW_POWER', 'PS2_PAD_PROFILE',
+        'PS2_WHEEL_FFB', 'PS2_WHEEL_FFB_INVERT',
         'PS2_GS_NATIVE32', 'PS2_GS_NATIVE_TRIANGLES', 'PS2_GS_DECODE_SPRITE', 'PS2_GS_TILE_BOUNDS'
     $env:GIT_CEILING_DIRECTORIES = $setup
     $git = Join-Path $toolchain 'mingit/cmd/git.exe'
@@ -97,7 +98,8 @@ try {
         'ps2-native-recomp-wrc-decoded-filter.patch', 'ps2-native-recomp-wrc-native-raster.patch', 'ps2-native-recomp-wrc-sprite-decode.patch',
         'ps2-native-recomp-wrc-tile-bounds.patch', 'ps2-native-recomp-wrc-word-order.patch',
         'ps2-native-recomp-vu1-setup-drain.patch', 'ps2-native-recomp-pad-pressure.patch',
-        'ps2-native-recomp-racing-triggers.patch', 'ps2-native-recomp-wheel.patch') {
+        'ps2-native-recomp-racing-triggers.patch', 'ps2-native-recomp-wheel.patch',
+        'ps2-native-recomp-wheel2-feedback.patch') {
         if ($Direct) { break }
         $patch = Join-Path $root "patches/$patchName"
         $reverseOptions = @('--check', '--reverse', '--no-index')
@@ -119,6 +121,12 @@ try {
             $ErrorActionPreference = 'Continue'
             & $git -C $backend apply @reverseOptions $patch 2>$null
             $applied = $LASTEXITCODE -eq 0
+            # The USB extension changes the window hooks made by both pad patches.
+            if (!$applied -and $patchName -in @('ps2-native-recomp-racing-triggers.patch', 'ps2-native-recomp-wheel.patch')) {
+                $feedbackPatch = Join-Path $root 'patches/ps2-native-recomp-wheel2-feedback.patch'
+                & $git -C $backend apply --check --reverse --no-index $feedbackPatch 2>$null
+                $applied = $LASTEXITCODE -eq 0
+            }
             # Wheel support extends the trigger mapping in poll_port.
             if (!$applied -and $patchName -eq 'ps2-native-recomp-racing-triggers.patch') {
                 $wheelPatch = Join-Path $root 'patches/ps2-native-recomp-wheel.patch'

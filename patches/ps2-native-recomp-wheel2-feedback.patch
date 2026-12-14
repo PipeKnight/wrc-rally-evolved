@@ -1,0 +1,616 @@
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -51,6 +51,7 @@
+ #include "ps2/hitch.hpp"
+ #include "ps2/os.hpp"
+ #include "wheel.hpp"
++#include "wheel_force.hpp"
+ #include "ps2/video.hpp"
+ #include "stretch.hpp"
+ #ifdef PS2_GPU
+@@ -172,7 +173,7 @@
+     if (!g_game_title.empty()) title = g_game_title + "   |   " + title;
+     if (wheel::enabled()) {
+         auto hint = wheel::title();
+-        title = hint.empty() ? title + " | Wheel F6" : hint;
++        title = hint.empty() ? title + " | Wheel F6" + wheel_force::status() : hint;
+     }
+     SDL_SetWindowTitle(g_window, title.c_str());
+ }
+@@ -825,6 +826,7 @@
+     } else {
+         rumble(port);  // while the game waits its rumble is not sent again, so it stops after 200 ms
+     }
++    if (port == 0) wheel_force::poll(g_window, g_menu.is_open() || g_block_input[port], pressed, lx, r2, l2);
+     static std::uint64_t last[2] = {~0ull, ~0ull};
+     const std::uint64_t state = pressed | (static_cast<std::uint64_t>(rx) << 16) | (static_cast<std::uint64_t>(ry) << 24) | (static_cast<std::uint64_t>(lx) << 32) |
+                                 (static_cast<std::uint64_t>(ly) << 40) | (static_cast<std::uint64_t>(l2) << 48) | (static_cast<std::uint64_t>(r2) << 56);
+@@ -1322,6 +1324,7 @@
+     while (timed_poll_event(e)) {
+         window_stage("handling a window event");
+         const EventTimer event_timer{e.type};
++        if (wheel_force::event(e, g_window, g_menu.is_open())) continue;
+         if (e.type == SDL_QUIT) {
+             ps2::flush_memory_card();  // right away: a save made a moment ago must not wait for the emulation to wind down
+             ps2::halt("window closed");
+@@ -2174,6 +2177,7 @@
+ #ifdef __APPLE__
+     destroy_metal_view();
+ #endif
++    wheel_force::stop();
+     wheel::close();
+     if (g_card.state.load() == 0) SDL_Quit();  // a key card still open is on a thread inside SDL: the program ends without taking SDL down under it
+     if (ps2::g_options.on_exit) ps2::g_options.on_exit();  // the host's log copy hands over the last lines before the process ends
+diff --git a/runtime/src/iop/hw.cpp b/runtime/src/iop/hw.cpp
+--- a/runtime/src/iop/hw.cpp
++++ b/runtime/src/iop/hw.cpp
+@@ -1,4 +1,5 @@
+ #include "hw.hpp"
++#include "wheel_usb.hpp"
+ 
+ #include "iop.hpp"
+ #include "kernel.hpp"
+@@ -109,6 +110,7 @@
+ };
+ Dma g_dma[14];
+ std::uint32_t g_ohci[0x18];
++wheel_usb::Controller wheel_bus{g_ohci, g_ram, kRamSize};
+ 
+ int dma_channel(std::uint32_t a, std::uint32_t &reg) {
+     if (a >= 0x1F801080u && a < 0x1F8010F0u) {
+@@ -143,6 +145,10 @@
+     dma_done(ch);
+ }
+ 
++}
++
++void poll_wheel(std::uint64_t time) {
++    if (wheel_usb::enabled() && wheel_bus.tick(time)) raise_interrupt(22);
+ }
+ 
+ void reset() {
+@@ -162,6 +168,7 @@
+     spu2::reset();
+     sio2::reset();
+     std::memset(g_ohci, 0, sizeof g_ohci);
++    wheel_bus.reset();
+ }
+ 
+ void soft_reset() {
+@@ -169,6 +176,7 @@
+     g_ictrl = 1;
+     std::memset(g_dma, 0, sizeof g_dma);
+     std::memset(g_ohci, 0, sizeof g_ohci);
++    wheel_bus.reset();
+     spu2::restart_ticks();
+ }
+ 
+@@ -235,6 +243,10 @@
+ }
+ 
+ std::uint32_t ohci_read(std::uint32_t a) {
++    if (wheel_usb::enabled()) {
++        auto i = (a - 0x1F801600u) >> 2;
++        if (i == 13 || i == 14 || i == 21 || i == 22) return wheel_bus.read(i);
++    }
+     const std::uint32_t reg = (a - 0x1F801600u) >> 2;
+     switch (reg) {
+     case 0x00: return 0x110u;
+@@ -248,6 +260,10 @@
+ void ohci_write(std::uint32_t a, std::uint32_t v) {
+     const std::uint32_t reg = (a - 0x1F801600u) >> 2;
+     if (reg >= 0x18) return;
++    if (wheel_usb::enabled()) {
++        wheel_bus.write(reg, v);
++        if (reg == 2 || reg == 21 || reg == 22) return;
++    }
+     if (reg == 0x03) g_ohci[reg] &= ~v;
+     else if (reg == 0x05) g_ohci[0x04] &= ~v;
+     else if (reg == 0x04) g_ohci[reg] |= v;
+@@ -400,6 +416,7 @@
+     s.map(g_regs);
+     s.pod(g_dma);
+     s.pod(g_ohci);
++    if (s.loading() && wheel_usb::enabled()) wheel_bus.restore();
+     s.pod(g_scratchpad);
+ }
+ 
+diff --git a/runtime/src/iop/hw.hpp b/runtime/src/iop/hw.hpp
+--- a/runtime/src/iop/hw.hpp
++++ b/runtime/src/iop/hw.hpp
+@@ -10,6 +10,7 @@
+ 
+ void state(ps2::state::Stream &s);
+ 
++void poll_wheel(std::uint64_t time);
+ void reset();
+ // What an IOP reset (SIF command 0x80000003) clears of the IOP side: interrupts, DMA channels, USB. The sound chip keeps its memory
+ // and voices, the pads and the memory card their state (the console does not reset them either); only the tick it had queued is
+diff --git a/runtime/src/iop/kernel.cpp b/runtime/src/iop/kernel.cpp
+--- a/runtime/src/iop/kernel.cpp
++++ b/runtime/src/iop/kernel.cpp
+@@ -668,6 +668,7 @@
+ void run(std::uint64_t ee_cycles) {
+     using namespace kernel;
+     const cost::Timer whole(cost::kIopRun);
++    hw::poll_wheel(g_now);
+     g_ee_remainder += ee_cycles;
+     g_target += g_ee_remainder / kClockDivider;
+     g_ee_remainder %= kClockDivider;
+diff --git a/runtime/src/iop/wheel_usb.hpp b/runtime/src/iop/wheel_usb.hpp
+new file mode 100644
+--- /dev/null
++++ b/runtime/src/iop/wheel_usb.hpp
+@@ -0,0 +1,225 @@
++#pragma once
++#include "ps2/wheel_feedback.hpp"
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++
++// One full-speed wheel on OHCI root port 1. Only the guest USBD control
++// and periodic interrupt lists are needed. Never DMA outside IOP RAM.
++namespace ps2::wheel_usb {
++struct Controller {
++    using U = std::uint32_t;
++    using B = std::uint8_t;
++    U *r;
++    B *ram;
++    U size;
++    std::uint64_t last = 0;
++    U frame = 0, port = 0, done = 0, blockedAt = 0;
++    std::array<B, 8> setup{};
++    Mixer mixer{};
++    void restore() {
++        reset();
++        frame = blockedAt = r[14] & 65535;
++        port = r[21];
++        done = r[12];
++    }
++    bool valid(U a, U n) const { return a > 0 && a < size && n <= size - a; }
++    U get(U a) const {
++        U v = 0;
++        if (valid(a, 4))
++            std::memcpy(&v, ram + a, 4);
++        return v;
++    }
++    void put(U a, U v) {
++        if (valid(a, 4))
++            std::memcpy(ram + a, &v, 4);
++    }
++    void reset() {
++        last = frame = port = done = blockedAt = 0;
++        setup = {};
++        mixer = {};
++        if (enabled())
++            silence();
++    }
++    void write(U index, U value) {
++        if (index == 2) {
++            if (value & 1) {
++                reset();
++                std::memset(r, 0, 24 * sizeof(U));
++            }
++            r[2] |= value & 6;
++        } else if (index == 21) {
++            port &= ~(value & 0x1f0000);
++            if (value & 16) {
++                mixer = {};
++                blockedAt = frame;
++                silence();
++                port |= 0x100102;
++                r[3] |= 64;
++            }
++            if (value & 1) {
++                port &= ~2u;
++                mixer = {};
++                blockedAt = frame;
++                silence();
++            }
++            if (value & 2)
++                port |= 2;
++        }
++    }
++    U read(U index) const {
++        if (index == 21)
++            return port;
++        if (index == 22)
++            return 0x100;
++        if (index == 14)
++            return frame & 0xffff;
++        if (index == 13)
++            return 0x2a2f;
++        return 0;
++    }
++    U reply(B *dst, U cap) {
++        static constexpr B hid[] = {
++            5,    1,    9, 4,    0xa1, 1,    0x15, 0,    0x26, 0xff, 3, 0x75, 10, 0x95, 1, 9,    0x30, 0x81,
++            2,    5,    9, 0x19, 1,    0x29, 12,   0x25, 1,    0x75, 1, 0x95, 12, 0x81, 2, 0x95, 2,    0x81,
++            3,    0x75, 8, 0x95, 4,    0x26, 0xff, 0,    5,    1,    9, 0x32, 9,  0x39, 9, 0x33, 9,    0x34,
++            0x81, 2,    6, 0,    0xff, 9,    1,    0x75, 8,    0x95, 7, 0x91, 2,  0xc0};
++        static constexpr B dev[] = {18, 1, 0x10, 1, 0, 0, 0, 8, 0x6d, 4, 0x94, 0xc2, 0, 0, 0, 1, 0, 1};
++        static constexpr B cfg[] = {9, 2,    41, 0, 1, 1,    0,    0x80, 40, 9, 4,    0,           0, 2,
++                                    3, 0,    0,  0, 9, 0x21, 0x10, 1,    0,  1, 0x22, sizeof(hid), 0, 7,
++                                    5, 0x81, 3,  8, 0, 10,   7,    5,    2,  3, 8,    0,           10};
++        auto send = [&](const B *p, U n) {
++            n = std::min(n, cap);
++            std::memcpy(dst, p, n);
++            return n;
++        };
++        if (setup[1] == 6) {
++            if (setup[3] == 1)
++                return send(dev, sizeof(dev));
++            if (setup[3] == 2)
++                return send(cfg, sizeof(cfg));
++            if (setup[3] == 0x22)
++                return send(hid, sizeof(hid));
++            if (setup[3] == 3) {
++                B s[64] = {4, 3, 9, 4};
++                if (setup[2]) {
++                    const char *name = "Logitech Driving Force";
++                    s[0] = 2 + 2 * std::strlen(name);
++                    for (int i = 0; name[i]; ++i)
++                        s[2 + i * 2] = name[i];
++                }
++                return send(s, s[0]);
++            }
++        }
++        std::memset(dst, 0, cap);
++        return cap;
++    }
++    void transfer(U ep, U dir, B *data, U &n) {
++        if (!ep && !dir && n == 8) {
++            std::memcpy(setup.data(), data, 8);
++        } else if (dir == 2 && n) {
++            if (ep == 0)
++                n = reply(data, n);
++            else if (ep == 1) {
++                auto bytes = report(input.load());
++                n = std::min(n, 7u);
++                std::memcpy(data, bytes.data(), n);
++                if (frame - blockedAt >= 10000 && !ready.load()) {
++                    mixer = {};
++                    ready = true;
++                }
++            }
++        } else if (ep == 2 && dir == 1 && (n == 7 || n == 8)) {
++            // WRC sends seven command bytes in an eight-byte interrupt transfer.
++            // A new stop-all sequence can precede another motor sweep.
++            if (data[0] == 0xf3) {
++                blockedAt = frame;
++                mixer = {};
++                silence();
++            }
++            const int force = mixer.apply(data);
++            if (ready.load())
++                output = sample(millis(), force);
++            if (gain() < 0)
++                std::fprintf(stderr, "[wheel-usb] %u FX %02x %02x %02x %02x %02x %02x %02x level=%d%s\n",
++                             frame, data[0], data[1], data[2], data[3], data[4], data[5], data[6], force,
++                             ready.load() ? "" : " blocked");
++        }
++    }
++    void walk(U ed) {
++        for (int i = 0; i < 96 && valid(ed, 16) && !(ed & 15); ++i, ed = get(ed + 12) & ~15u) {
++            U flags = get(ed), head = get(ed + 8), tail = get(ed + 4) & ~15u;
++            if ((flags & 0xc000) || (head & 1))
++                continue;
++            const U ep = (flags >> 7) & 15;
++            for (int j = 0; j < 12; ++j) {
++                U td = head & ~15u;
++                if (td == tail || !valid(td, 16))
++                    break;
++                U status = get(td), next = get(td + 8) & ~15u, begin = get(td + 4), end = get(td + 12);
++                U dir = (flags >> 11) & 3;
++                if (!dir)
++                    dir = (status >> 19) & 3;
++                U len = 0;
++                if (begin) {
++                    if (end < begin || end - begin >= 1024 || !valid(begin, end - begin + 1))
++                        break;
++                    len = end - begin + 1;
++                }
++                U wanted = len;
++                transfer(ep, dir, ram + begin, len);
++                U cc = (len < wanted && !(status & (1u << 18))) ? 9u : 0u;
++                put(td, (status & 0x03ffffff) | (cc << 28));
++                put(td + 4, len == wanted ? 0 : begin + len);
++                head = next | ((head ^ 2u) & 2u);
++                put(ed + 8, head);
++                put(td + 8, done);
++                done = td;
++                if (ep)
++                    break;
++            }
++        }
++    }
++    bool tick(std::uint64_t now) {
++        if ((r[1] & 192) != 128 || !valid(r[6], 256))
++            return false;
++        if (now < last)
++            last = 0;
++        if (now - last < 36864)
++            return false;
++        last = now;
++        ++frame;
++        const U base = r[6];
++        put(base + 128, frame & 65535);
++        if (frame == 100 && !port) {
++            port = 0x10101;
++            r[3] |= 64;
++            std::fprintf(stderr, "[wheel-usb] Driving Force connected, physical output off\n");
++        }
++        if (port & 2) {
++            if (r[1] & 16)
++                walk(r[8]);
++            if (r[1] & 32)
++                walk(r[10]);
++            if (r[1] & 4)
++                walk(get(base + 4 * (frame & 31)));
++            r[2] &= ~6u;
++        }
++        if (done && !(r[3] & 2) && !get(base + 132)) {
++            put(base + 132, done | ((r[3] & r[4]) ? 1 : 0));
++            done = 0;
++            r[3] |= 2;
++        }
++        r[14] = frame;
++        r[21] = port;
++        r[12] = done;
++        if (r[4] & 4)
++            r[3] |= 4;
++        if (!(frame & 0x7fff))
++            r[3] |= 32;
++        return (r[4] & 0x80000000u) && (r[3] & r[4] & 0x7fffffff);
++    }
++};
++} // namespace ps2::wheel_usb
+diff --git a/runtime/include/ps2/wheel_feedback.hpp b/runtime/include/ps2/wheel_feedback.hpp
+new file mode 100644
+--- /dev/null
++++ b/runtime/include/ps2/wheel_feedback.hpp
+@@ -0,0 +1,96 @@
++#pragma once
++#include "ps2/os.hpp"
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++#include <string_view>
++
++// Shared by the IOP and SDL host. No driver calls on the guest thread.
++namespace ps2::wheel_usb {
++inline int parse(std::string_view s) {
++    if (s == "trace")
++        return -1;
++    if (s.empty() || s.size() > 2 || s.front() == '0')
++        return 0;
++    int n = 0;
++    for (char c : s) {
++        if (c < '0' || c > '9')
++            return 0;
++        n = n * 10 + c - '0';
++    }
++    return n <= 20 ? n : 0;
++}
++inline int gain() {
++    static const int setting = os::env("PS2_PAD_PROFILE") == "wheel" ? parse(os::env("PS2_WHEEL_FFB")) : 0;
++    return setting;
++}
++inline bool enabled() { return gain() != 0; }
++inline std::uint64_t millis() {
++    using namespace std::chrono;
++    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
++}
++using Byte = std::uint8_t;
++using Report = std::array<Byte, 7>;
++constexpr std::uint32_t axes(int x, Byte gas, Byte brake) {
++    return std::uint32_t(x) | (std::uint32_t(gas) << 16) | (std::uint32_t(brake) << 24);
++}
++constexpr Report report(std::uint32_t v) {
++    Byte gas = v >> 16, brake = v >> 24;
++    return {Byte(v), Byte((v >> 8) & 3), 0, 255, 8, Byte(255 - gas), Byte(255 - brake)};
++}
++inline std::atomic<std::uint32_t> input{axes(511, 0, 0)};
++inline std::atomic<std::uint64_t> output{0};
++inline std::atomic<unsigned> generation{0};
++inline std::atomic<bool> ready{false};
++inline void silence() {
++    ready = false;
++    output = 0;
++    ++generation;
++}
++
++// Logitech short commands. The slot mask is in the high nibble.
++// Treat unknown effect downloads as silence, never as a signed force.
++struct Mixer {
++    std::array<int, 4> levels{};
++    unsigned playing = 0;
++    static constexpr int level(int b) { return b < 127 ? b - 127 : b > 128 ? b - 128 : 0; }
++    int apply(const Byte *p) {
++        const unsigned mask = p[0] >> 4, op = p[0] & 15;
++        if (op == 3)
++            playing &= ~mask;
++        if (op == 2)
++            playing |= mask;
++        if (op == 0 || op == 1 || op == 12) {
++            for (int i = 0; i < 4; i++)
++                if (mask & (1u << i)) {
++                    if (p[1] == 0)
++                        levels[i] = level(p[2 + i]);
++                    else if (p[1] == 8 && !(i & 1))
++                        levels[i] = level(p[2 + i / 2]);
++                    else
++                        levels[i] = 0;
++                }
++            if (!op)
++                playing &= ~mask;
++            else
++                playing |= mask;
++        }
++        int sum = 0;
++        for (int i = 0; i < 4; i++)
++            if (playing & (1u << i))
++                sum += levels[i];
++        return std::clamp(sum, -127, 127);
++    }
++};
++constexpr std::uint64_t sample(std::uint64_t now, int force) {
++    return (now << 8) | std::uint64_t(force + 127);
++}
++constexpr int demand(std::uint64_t event, std::uint64_t now, int percent, bool invert) {
++    if (!event || percent <= 0 || percent > 20 || now - (event >> 8) > 200)
++        return 0;
++    int v = int(event & 255) - 127;
++    return v * percent * 32767 / (12700) * (invert ? -1 : 1);
++}
++} // namespace ps2::wheel_usb
+diff --git a/host/wheel_force.hpp b/host/wheel_force.hpp
+new file mode 100644
+--- /dev/null
++++ b/host/wheel_force.hpp
+@@ -0,0 +1,140 @@
++#pragma once
++#include "ps2/wheel_feedback.hpp"
++#include <SDL.h>
++#include <cstdio>
++
++namespace wheel_force {
++namespace usb = ps2::wheel_usb;
++struct Motor {
++    SDL_Haptic *device = nullptr;
++    int effect = -1;
++    unsigned session = 0;
++    std::uint64_t started = 0, refreshed = 0;
++    int last = 0;
++    bool invert = false;
++
++    void close() {
++        if (device) {
++            if (effect >= 0) {
++                SDL_HapticStopEffect(device, effect);
++                SDL_HapticDestroyEffect(device, effect);
++            }
++            SDL_HapticClose(device);
++            SDL_QuitSubSystem(SDL_INIT_HAPTIC);
++        }
++        *this = {};
++    }
++    void fail() {
++        std::fprintf(stderr, "[wheel] Force feedback unavailable: %s\n", SDL_GetError());
++        close();
++    }
++    static SDL_HapticEffect constant(int level) {
++        SDL_HapticEffect fx{};
++        fx.type = SDL_HAPTIC_CONSTANT;
++        fx.constant.direction.type = SDL_HAPTIC_CARTESIAN;
++        fx.constant.direction.dir[0] = 1;
++        fx.constant.level = static_cast<Sint16>(level);
++        fx.constant.length = 80; // Driver-side timeout even when the game stalls.
++        return fx;
++    }
++    void arm(SDL_Joystick *steering) {
++        if (usb::gain() <= 0 || !usb::ready || device || !steering)
++            return;
++        session = usb::generation;
++        if (SDL_InitSubSystem(SDL_INIT_HAPTIC) != 0)
++            return fail();
++        device = SDL_HapticOpenFromJoystick(steering);
++        if (!device) {
++            fail();
++            SDL_QuitSubSystem(SDL_INIT_HAPTIC);
++            return;
++        }
++        auto fx = constant(0);
++        if (!(SDL_HapticQuery(device) & SDL_HAPTIC_CONSTANT)) {
++            SDL_SetError("The steering device has no constant force support");
++            return fail();
++        }
++        effect = SDL_HapticNewEffect(device, &fx);
++        if (effect < 0)
++            return fail();
++        invert = ps2::os::env("PS2_WHEEL_FFB_INVERT") == "1";
++        started = usb::millis();
++        std::fprintf(stderr, "[wheel] F7 armed at %d%%, inverted=%d\n", usb::gain(), int(invert));
++    }
++    void drive(std::uint64_t now) {
++        if (!device)
++            return;
++        auto event = usb::output.load();
++        if (session != usb::generation || !usb::ready)
++            return close();
++        int value = (event >> 8) > started ? usb::demand(event, now, usb::gain(), invert) : 0;
++        if (!value) {
++            if (last && SDL_HapticStopEffect(device, effect) < 0)
++                return fail();
++        } else if (value != last || now - refreshed >= 35) {
++            auto fx = constant(value);
++            if ((value != last && SDL_HapticUpdateEffect(device, effect, &fx) < 0) ||
++                SDL_HapticRunEffect(device, effect, 1) < 0)
++                return fail();
++            refreshed = now;
++        }
++        last = value;
++    }
++};
++inline Motor motor;
++inline bool focused(SDL_Window *w) {
++    return w && SDL_GetKeyboardFocus() == w && wheel::armed && wheel::step < 0 && wheel::connected();
++}
++inline void stop() {
++    usb::input = usb::axes(511, 0, 0);
++    motor.close();
++}
++inline bool event(const SDL_Event &e, SDL_Window *w, bool menu) {
++    if (!usb::enabled())
++        return false;
++    if (e.type == SDL_QUIT || e.type == SDL_JOYDEVICEADDED || e.type == SDL_JOYDEVICEREMOVED ||
++        (e.type == SDL_WINDOWEVENT &&
++         (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST || e.window.event == SDL_WINDOWEVENT_MINIMIZED ||
++          e.window.event == SDL_WINDOWEVENT_CLOSE)))
++        stop();
++    if (e.type != SDL_KEYDOWN || e.key.repeat)
++        return false;
++    auto key = e.key.keysym.scancode;
++    if (key == SDL_SCANCODE_F6 || key == SDL_SCANCODE_F8 || key == SDL_SCANCODE_F1 ||
++        key == SDL_SCANCODE_ESCAPE)
++        stop();
++    if (key != SDL_SCANCODE_F7)
++        return false;
++    if (motor.device)
++        stop();
++    else if (!menu && focused(w)) {
++        auto axes = usb::input.load();
++        auto *d = wheel::find(wheel::active.map[0]);
++        if (d && !(axes >> 16) && std::abs(int(axes & 1023) - 511) < 35)
++            motor.arm(d->handle);
++    }
++    return true;
++}
++inline void poll(SDL_Window *w, bool blocked, std::uint16_t pressed, int lx, int gas, int brake) {
++    if (!usb::enabled())
++        return;
++    if (blocked || !focused(w))
++        return stop();
++    const int x = lx > 128 ? 511 + (lx - 128) * 512 / 127 : lx * 511 / 128;
++    usb::input = usb::axes(x, (pressed & 0x4000) ? gas : 0, (pressed & 0x8000) ? brake : 0);
++    if (pressed & 8)
++        motor.close();
++    motor.drive(usb::millis());
++}
++inline std::string status() {
++    if (!usb::enabled())
++        return {};
++    if (usb::gain() < 0)
++        return " | USB trace only";
++    if (!usb::ready)
++        return " | FFB waiting for game";
++    if (!motor.device)
++        return " | FFB off (F7)";
++    return " | FFB " + std::to_string(usb::gain()) + "% (F7 off)";
++}
++} // namespace wheel_force
