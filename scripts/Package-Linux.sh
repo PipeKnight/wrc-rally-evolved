@@ -7,7 +7,7 @@ if (($# != 4)); then
 fi
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-version=$(sed -nE 's/^ *internal const string Version = "([0-9]+\.[0-9]+\.[0-9]+)";\r?$/\1/p' "$root/scripts/WrcRecomp.cs")
+version=$(sed -nE 's/^ *internal const string Version = "([0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?)";\r?$/\1/p' "$root/scripts/WrcRecomp.cs")
 [[ -n "$version" ]] || { echo 'Cannot read the release version.' >&2; exit 3; }
 backend=$(realpath -e -- "$1")
 tool=$(realpath -e -- "$3")

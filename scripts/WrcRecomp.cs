@@ -11,13 +11,14 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Portable launcher for WRC: Rally Evolved Recomp")]
 [assembly: AssemblyCompany("PipeKnight")]
 [assembly: AssemblyProduct("WRC: Rally Evolved Recomp")]
-[assembly: AssemblyVersion(WrcRecomp.Version + ".0")]
-[assembly: AssemblyFileVersion(WrcRecomp.Version + ".0")]
+[assembly: AssemblyVersion(WrcRecomp.BinaryVersion)]
+[assembly: AssemblyFileVersion(WrcRecomp.BinaryVersion)]
 [assembly: AssemblyInformationalVersion(WrcRecomp.Version)]
 
 internal static class WrcRecomp
 {
-    internal const string Version = "0.2.5";
+    internal const string BinaryVersion = "0.2.6.1";
+    internal const string Version = "0.2.6-wheel.1";
     private const string Backend = "ps2-native-recomp-157e1781de61c1b338986a8f6350024838c048f1.zip";
     private const string Help =
         "WRC: Rally Evolved Recomp\n\n" +
