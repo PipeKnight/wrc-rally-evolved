@@ -60,7 +60,9 @@
       "choices": [
         { "label": "Classic", "args": ["--controller-layout", "classic"] },
         { "label": "Racing triggers", "args": ["--controller-layout", "racing-triggers"] },
-        { "label": "Wheel and pedals", "args": ["--controller-layout", "wheel"] }
+        { "label": "Wheel and pedals", "args": ["--controller-layout", "wheel"] },
+        { "label": "Wheel and pedals + USB trace (no force)", "args": ["--controller-layout", "wheel-trace"] },
+        { "label": "Wheel + force feedback (1%, F7 to arm)", "args": ["--controller-layout", "wheel-ffb"] }
       ]
     }
   ],

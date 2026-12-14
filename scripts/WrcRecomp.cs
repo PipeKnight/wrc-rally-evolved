@@ -17,7 +17,7 @@ using System.Windows.Forms;
 
 internal static class WrcRecomp
 {
-    internal const string Version = "0.2.5";
+    internal const string Version = "0.2.6";
     private const string Backend = "ps2-native-recomp-157e1781de61c1b338986a8f6350024838c048f1.zip";
     private const string Help =
         "WRC: Rally Evolved Recomp\n\n" +
@@ -25,7 +25,7 @@ internal static class WrcRecomp
         "              [--prepare | --inspect-disc | --direct]\n" +
         "              [--fullscreen | --windowed] [--widescreen]\n" +
         "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4]\n" +
-        "              [--controller-layout classic|racing-triggers|wheel]\n" +
+        "              [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]\n" +
         "              [--frame-limit N] [--headless] [--no-save]\n\n" +
         "Choose a retail PlayStation 2 ISO. The launcher builds the runner locally.\n" +
         "Use --version to print the launcher version.";
@@ -44,10 +44,19 @@ internal static class WrcRecomp
             return 0;
         }
         try { return Run(args); }
-        catch (ArgumentException error) { Console.Error.WriteLine(error.Message); return 2; }
-        catch (IOException error) { Console.Error.WriteLine(error.Message); return 3; }
-        catch (UnauthorizedAccessException error) { Console.Error.WriteLine(error.Message); return 3; }
-        catch (Win32Exception error) { Console.Error.WriteLine(error.Message); return 3; }
+        catch (ArgumentException error) { return Fail(args, error, 2); }
+        catch (IOException error) { return Fail(args, error, 3); }
+        catch (UnauthorizedAccessException error) { return Fail(args, error, 3); }
+        catch (Win32Exception error) { return Fail(args, error, 3); }
+    }
+
+    private static int Fail(string[] args, Exception error, int code)
+    {
+        Console.Error.WriteLine(error.Message);
+        if (args.Length == 0)
+            MessageBox.Show(error.Message + "\n\nCheck the ISO path and run the EXE from a writable folder.",
+                            "WRC: Rally Evolved", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        return code;
     }
 
     // Only the interactive portable launcher asks. Automation and Easy Setup
@@ -83,7 +92,8 @@ internal static class WrcRecomp
             panel.Controls.Add(browse);
             panel.Controls.Add(new Label { Text = "Paste a path or browse, then choose controls to play.", AutoSize = true });
             string[] labels = { "Classic controller / keyboard", "Racing triggers",
-                                "Wheel and pedals", "Wheel and pedals + USB trace (no force)" };
+                                "Wheel and pedals", "Wheel and pedals + USB trace (no force)",
+                                "Wheel + force feedback (1%, F7 to arm)" };
             for (int i = 0; i < labels.Length; ++i)
             {
                 var choice = new Button { Text = labels[i], Width = 340, Height = 36,
@@ -122,14 +132,15 @@ internal static class WrcRecomp
 
     private static string InteractiveLayout(int selection)
     {
-        // Never inherit a shell's previous motor setting when starting via the picker.
-        Environment.SetEnvironmentVariable("PS2_WHEEL_FFB", selection == 3 ? "trace" : null);
+        // Never inherit a previous motor setting when starting via the picker.
+        Environment.SetEnvironmentVariable("PS2_WHEEL_FFB", selection == 3 ? "trace" : selection == 4 ? "1" : null);
         switch (selection)
         {
             case 0: return "classic";
             case 1: return "racing-triggers";
             case 2:
-            case 3: return "wheel";
+            case 3:
+            case 4: return "wheel";
             default: throw new ArgumentOutOfRangeException("selection");
         }
     }
@@ -162,8 +173,12 @@ internal static class WrcRecomp
                 case "--render-scale": AddOption(options, "-RenderScale", Value(args, ref i)); break;
                 case "--controller-layout":
                     string layout = Value(args, ref i);
+                    if (layout == "wheel-trace" || layout == "wheel-ffb")
+                    {
+                        layout = InteractiveLayout(layout == "wheel-trace" ? 3 : 4);
+                    }
                     if (layout != "classic" && layout != "racing-triggers" && layout != "wheel")
-                        throw new ArgumentException("Controller layout must be classic, racing-triggers or wheel.");
+                        throw new ArgumentException("Unknown controller layout. Run --help for the available options.");
                     AddOption(options, "-ControllerLayout", layout);
                     break;
                 case "--window-size": AddOption(options, "-WindowSize", Value(args, ref i)); break;

@@ -70,7 +70,7 @@ try {
         if ((Get-FileHash -LiteralPath $archive).Hash -ne $archiveHash) {
             throw 'The local backend archive does not match the pinned snapshot.'
         }
-        tar.exe -xf $archive -C $setup
+        tar.exe -xmf $archive -C $setup
         if ($LASTEXITCODE) { throw 'Extracting the backend failed.' }
     }
     $environment = Join-Path $toolchain 'env.ps1'
@@ -107,7 +107,7 @@ try {
         'ps2-native-recomp-wrc-tile-bounds.patch', 'ps2-native-recomp-wrc-word-order.patch',
         'ps2-native-recomp-vu1-setup-drain.patch', 'ps2-native-recomp-pad-pressure.patch',
         'ps2-native-recomp-racing-triggers.patch', 'ps2-native-recomp-wheel.patch',
-        'ps2-native-recomp-wheel2-feedback.patch') {
+        'ps2-native-recomp-wheel2-feedback.patch', 'ps2-native-recomp-windows-zip-times.patch') {
         if ($Direct) { break }
         $patch = Join-Path $root "patches/$patchName"
         $reverseOptions = @('--check', '--reverse', '--no-index')

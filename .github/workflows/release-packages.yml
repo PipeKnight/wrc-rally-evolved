@@ -15,7 +15,7 @@ jobs:
       - name: Test disc cache selection and validate the Easy Setup profile
         shell: pwsh
         run: |
-          python -B scripts/test_runner_slot.py
+          python -B -m unittest discover -s scripts -p "test_*.py"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force build/ci | Out-Null
           Invoke-WebRequest 'https://recomplauncher.com/schema/recomplauncher.json' -OutFile build/ci/schema.json

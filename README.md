@@ -8,11 +8,14 @@ Both tested European revisions finished Monte Carlo SS1 on Windows 11. After a f
 
 Choose **Wheel and pedals** under Controller layout or launch with
 `--controller-layout wheel`. Press **F6** in windowed mode and follow the title bar.
-See the [calibration guide](docs/wheel.md) for separate USB pedals, shared axes and testing.
+On Windows, double-click the EXE to pick a layout without typing commands.
+For optional force feedback, first test **USB trace** with the motor off.
+The 1% setting requires a separate F7 press. Hardware feedback is still
+awaiting physical verification. See the [calibration guide](docs/wheel.md) for separate USB pedals, shared axes and testing.
 
 ## Windows release
 
-Download `WrcRecomp-Windows-x64.exe` from [GitHub Releases](https://github.com/PipeKnight/wrc-rally-evolved/releases) and run it from a writable directory. Pick your retail PS2 DVD ISO when prompted. On first setup, the launcher downloads a portable compiler toolchain and builds a runner on your machine. Allow roughly 2 GB of free space for the toolchain and caches in addition to the ISO. Initial translation can pause during the first boot or when entering a stage. Subsequent runs reuse cached translations when possible.
+Download `WrcRecomp-Windows-x64.exe` from [GitHub Releases](https://github.com/PipeKnight/wrc-rally-evolved/releases) and run it from a writable directory. Paste the path to your retail PS2 DVD ISO or select it with Browse, then choose a controller layout. On first setup, the launcher downloads a portable compiler toolchain and builds a runner on your machine. Allow at least 5 GB of free space for the toolchain and caches in addition to the ISO. Initial translation can pause during the first boot or when entering a stage. Subsequent runs reuse cached translations when possible.
 
 `WrcRecompData` next to the executable stores the memory card, logs and cache. Keep that folder when updating the launcher. Use `--data-dir` to select a different location. The Easy Setup ZIP contains the same executable and its `recomplauncher.json` profile.
 
@@ -46,8 +49,8 @@ $env:PS2_GPU_SUBMIT_THREAD = '1'
 The AppImage and tarball contain the same launcher and profile. Run the AppImage from a writable directory or extract the tarball and run `AppRun`. Both accept the same disc, display and portable data arguments as on Windows.
 
 ```bash
-chmod +x WrcRecomp-v0.2.5-Linux-x64.AppImage
-./WrcRecomp-v0.2.5-Linux-x64.AppImage --disc '/path/to/WRC Rally Evolved.iso'
+chmod +x WrcRecomp-v0.2.6-Linux-x64.AppImage
+./WrcRecomp-v0.2.6-Linux-x64.AppImage --disc '/path/to/WRC Rally Evolved.iso'
 ./AppRun --disc '/path/to/WRC Rally Evolved.iso' --data-dir '/path/to/WrcRecompData'
 ```
 

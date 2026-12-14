@@ -50,7 +50,7 @@ rest position and endpoint. Recalibrate after changing drivers or swapping the o
 of identical devices. An invalid profile leaves the wheel inactive. If the title reports
 a save error, check write access to the settings directory.
 
-For optional USB force feedback in source builds, see the section below.
+For optional USB force feedback in v0.2.6, see the section below.
 Physical hardware compatibility still needs confirmation. When reporting results, include
 the game and version, OS, wheel model, pedal connection, whether centering and both pedal
 ranges work, and whether calibration survives a restart.
@@ -64,11 +64,18 @@ and reads the guest pad protocol. It checks inverted axes, dead zone, independen
 combined pedals, simultaneous digital input, release and disconnection. It uses a
 temporary profile. This test does not measure real hardware latency or force feedback.
 
-## Optional force feedback (source builds)
+## Optional force feedback
 
-The wheel test release v0.2.6-wheel.1 predates this feature. The normal wheel layout still works without USB emulation. No force is sent by default. This is a first
+The normal wheel layout still works without USB emulation. No force is sent by default. This is a first
 implementation for physical testing. I have not verified direction or strength on a
 real wheel base.
+
+In RecompLauncher use **Controller layout**. The portable Windows launcher
+has the same choices. **USB trace** sets the diagnostic mode for one run.
+Only after completing the checks below, select **Wheel + force feedback**
+to allow F7 to arm the motor at 1%. The command-line equivalents are
+`--controller-layout wheel-trace` and `--controller-layout wheel-ffb`.
+These options also work on Linux. Changing modes requires a restart.
 
 1. Calibrate steering and both pedals with F6 as described above. Verify the input-only
    layout first. Use the keyboard in menus and keep the wheel centered.
@@ -89,7 +96,7 @@ real wheel base.
    Start, quick load and USB reset also disarm the motor. Resume with F7. A driver
    failure leaves the pad path available. Check the log for `[wheel]`.
 
-For a Windows executable built from these sources, run both commands in the same PowerShell window.
+For the portable Windows executable, run both commands in the same PowerShell window.
 
 ```powershell
 $env:PS2_WHEEL_FFB = 'trace'
