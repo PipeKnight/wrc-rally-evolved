@@ -146,15 +146,17 @@ if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; 
     printf '%s' "$runner_revision" >"$ready"
 fi
 cache="$data/cache/linux-runtime/$revision/$slot"
+ready_message='progress 1.0 Ready to play'
 if (( ! direct )); then
     warm_options=()
     if [[ $mode == prepare ]]; then warm_options+=(--progress); fi
     python3 -B -I "$support/Warm-Stage.py" --disc "$disc" --runner "$runner" --compiler "$CXX" \
-        --cache "$cache" --serial "$serial" --version "$disc_version" "${warm_options[@]}"
+        --cache "$cache" --serial "$serial" --version "$disc_version" "${warm_options[@]}" ||
+        ready_message='progress 1.0 Setup complete. Cache preparation failed. First launch will compile during play.'
 fi
 printf '%s\n' "$disc" >"$data/disc.txt"
 exec 9>&-
-if [[ $mode == prepare ]]; then echo 'progress 1.0 Ready to play'; exit; fi
+if [[ $mode == prepare ]]; then echo "$ready_message"; exit; fi
 
 mkdir -p -- "$data/logs"
 export PS2_EE_LIVE="$cache/ee" PS2_VU_LIVE="$cache/vu"

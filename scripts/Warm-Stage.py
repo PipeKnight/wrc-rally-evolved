@@ -167,8 +167,29 @@ def warm(args):
             "11800:cross:12", "12400:cross:12", "13000:cross:12", "13600:cross:550",
         ):
             command.extend(("--press", press))
-        run_bounded(command, work, env, log, args.progress)
         suffix = ".dll" if os.name == "nt" else ".so"
+        try:
+            run_bounded(command, work, env, log, args.progress)
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+            # The runner logs the frame limit before waiting for its last VU batch.
+            # Replay once with the same private compiler outputs but fresh game state.
+            # Never promote files on a timeout or accept a crash as a successful run.
+            if not log.is_file():
+                raise
+            output = log.read_text(encoding="utf-8", errors="replace")
+            if ("[crash]" in output or "[iop-tty] Init Level" not in output
+                    or f"stopped after {limit} frames" not in output
+                    or ("setup did not finish compiling" not in output
+                        and not isinstance(error, subprocess.TimeoutExpired))
+                    or not all(any((work / kind).glob(f"????????-*{suffix}")) for kind in ("ee", "vu"))):
+                raise
+            retry = work / "retry"
+            retry.mkdir()
+            command[command.index("--game-dir") + 1] = str(retry)
+            shutil.copyfile(log, cache / "easy-setup-first-pass.log")
+            prefix = "progress 0.90 " if args.progress else ""
+            print(prefix + "Verifying compiled libraries after a slow final batch", flush=True)
+            run_bounded(command, work, env, log, args.progress)
         libraries = {kind: sorted((work / kind).glob(f"????????-*{suffix}")) for kind in ("ee", "vu")}
         output = log.read_text(encoding="utf-8", errors="replace")
         if (not all(libraries.values())
@@ -204,7 +225,8 @@ def main():
         warm(parser.parse_args())
     except (OSError, UnicodeError, subprocess.SubprocessError) as error:
         print(f"WRC warm-up did not finish. Live compilation remains available. {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

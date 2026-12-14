@@ -41,6 +41,34 @@ class StageTests(unittest.TestCase):
         (self.root / "ee/12345678-unit.dll").touch()
         self.assertEqual(stage.build_counts(self.root), (1, 2))
 
+    def test_slow_drain_replays_once_with_private_cache(self):
+        def slow(command, work, env, log, progress):
+            if (work / "retry").is_dir():
+                self.assertEqual(command[command.index("--game-dir") + 1], str(work / "retry"))
+                self.assertTrue(list((work / "vu").glob("12345678-unit.*")))
+                self.assertFalse(list(self.root.glob(".easy-setup-*")))
+                log.write_text("[iop-tty] Init Level\nstopped after 15000 frames\n")
+                return
+            self.simulate(command, work, env, log, progress)
+            raise subprocess.TimeoutExpired("runner", 1202)
+
+        with patch.object(stage, "run_bounded", side_effect=slow) as run:
+            stage.warm(self.args)
+            self.assertEqual(run.call_count, 2)
+        self.assertTrue(list(self.root.glob(".easy-setup-*")))
+
+    def test_failed_retry_keeps_cache_unpublished(self):
+        def stuck(command, work, env, log, progress):
+            if not (work / "retry").exists():
+                self.simulate(command, work, env, log, progress)
+            raise subprocess.TimeoutExpired("runner", 1202)
+
+        with patch.object(stage, "run_bounded", side_effect=stuck) as run:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                stage.warm(self.args)
+            self.assertEqual(run.call_count, 2)
+        self.assertFalse(list(self.root.glob(".easy-setup-*")))
+
     def test_warm_and_repair_incomplete_cache(self):
         with patch.object(stage, "run_bounded", side_effect=self.simulate) as run:
             stage.warm(self.args)
