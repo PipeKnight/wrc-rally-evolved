@@ -61,6 +61,13 @@ class StageTests(unittest.TestCase):
         (self.root / "ee/12345678-unit.dll").touch()
         self.assertEqual(stage.build_counts(self.root), (1, 2))
 
+    def test_progress_distinguishes_worker_drain_and_shutdown(self):
+        stopped = b"[ee] stopped after 15000 frames, frame limit reached"
+        self.assertEqual(stage.setup_phase(b"[iop-tty] Init Level"), "Preparing Monte Carlo caches")
+        self.assertEqual(stage.setup_phase(stopped), "Finishing the last VU batch")
+        finished = stopped + b"\n[vu-live] final compiler batch finished in 121 ms"
+        self.assertEqual(stage.setup_phase(finished), "Closing the setup runner")
+
     def test_slow_drain_replays_once_with_private_cache(self):
         def slow(command, work, env, log, progress):
             if (work / "retry").is_dir():

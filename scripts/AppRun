@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=gs-native32-13
+runner_revision=gs-native32-14
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -127,6 +127,12 @@ if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; 
             reverse_options+=(-C0)
         fi
         if ! git -C "$backend" apply "${reverse_options[@]}" "$patch" >/dev/null 2>&1; then
+            # Check the final host exit separately from the VU worker changes.
+            if [[ ${patch##*/} == ps2-native-recomp-vu1-setup-drain.patch ]] &&
+                git -C "$backend" apply "${reverse_options[@]}" "$support/patches/ps2-native-recomp-z-headless-exit.patch" >/dev/null 2>&1 &&
+                git -C "$backend" apply "${reverse_options[@]}" '--exclude=*host/main.cpp' "$patch" >/dev/null 2>&1; then
+                continue
+            fi
             # The prefix patch replaces the workgroup history scan in the earlier palette patch.
             if [[ ${patch##*/} == ps2-native-recomp-gs-clut-history.patch ]] &&
                 git -C "$backend" apply "${reverse_options[@]}" "$support/patches/ps2-native-recomp-gs-clut-prefix.patch" >/dev/null 2>&1; then
@@ -163,6 +169,7 @@ export PS2_EE_LIVE="$cache/ee" PS2_VU_LIVE="$cache/vu"
 export PS2_VU_DEFER_XGKICK=1 PS2_EE_LIVE_REPEATED_INTERPRET=1 PS2_LANGUAGE=${PS2_LANGUAGE:-1}
 if [[ $serial == SCES-53247 && -f "$cache/.easy-setup-monte-carlo-v1-$disc_version" ]]; then
     export PS2_EE_INTERACTIVE="${PS2_EE_INTERACTIVE:-1}"
+    if (( headless )); then export PS2_VU_LIVE_DRAIN="${PS2_VU_LIVE_DRAIN:-1}"; fi
 fi
 if [[ $serial == SCES-53247 && -z ${PS2_INTERP_RANGE:-} ]]; then
     export PS2_INTERP_RANGE=00257220,00257600

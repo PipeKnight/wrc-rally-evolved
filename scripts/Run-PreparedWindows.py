@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
-RUNNER_REVISION = "gs-native32-13"
+RUNNER_REVISION = "gs-native32-14"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
 INSPECTOR = Path(__file__).with_name("Inspect-Disc.py")
 
@@ -53,6 +53,9 @@ def launch(args, disc, backend, identity, slot):
     prepared = cache / f".easy-setup-monte-carlo-v1-{identity['version']}"
     if identity["serial"] == "SCES-53247" and prepared.is_file():
         env.setdefault("PS2_EE_INTERACTIVE", "1")
+        if args.Headless:
+            # Give the last VU batch the same bounded finish as Easy Setup.
+            env.setdefault("PS2_VU_LIVE_DRAIN", "1")
     if identity["serial"] == "SCES-53247" and not env.get("PS2_INTERP_RANGE"):
         env["PS2_INTERP_RANGE"] = "00257220,00257600"
     if not env.get("PS2_LANGUAGE"):

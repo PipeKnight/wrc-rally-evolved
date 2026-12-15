@@ -66,6 +66,14 @@ def build_counts(work):
     return ready, objects
 
 
+def setup_phase(output):
+    if b"[vu-live] final compiler batch finished in " in output:
+        return "Closing the setup runner"
+    if b"[ee] stopped after 15000 frames" in output:
+        return "Finishing the last VU batch"
+    return "Preparing Monte Carlo caches"
+
+
 def run_bounded(command, work, env, log, progress=False):
     windows = os.name == "nt"
     with log.open("wb") as output, subprocess.Popen(
@@ -88,11 +96,12 @@ def run_bounded(command, work, env, log, progress=False):
                 state = (os.fstat(output.fileno()).st_size, ready, objects)
                 if state != previous:
                     previous, last_change = state, now
-                crashed = b"[crash] the program crashed:" in log.read_bytes()
+                report = log.read_bytes()
+                crashed = b"[crash] the program crashed:" in report
                 if not crashed and now - start < 1200 and now - last_change < 240:
                     prefix = "progress 0.90 " if progress else ""
                     detail = f", {ready} cache files, {objects} object files"
-                    print(f"{prefix}Preparing Monte Carlo caches ({int(now - start)}s{detail})", flush=True)
+                    print(f"{prefix}{setup_phase(report)} ({int(now - start)}s{detail})", flush=True)
                     continue
                 if windows:
                     try:
