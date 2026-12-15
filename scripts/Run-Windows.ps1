@@ -114,6 +114,7 @@ try {
         'ps2-native-recomp-z-sound-headroom.patch',
         'ps2-native-recomp-z-log-exit.patch',
         'ps2-native-recomp-z-queue-start.patch',
+        'ps2-native-recomp-z-readback-limit.patch',
         'ps2-native-recomp-z-auto-scale.patch',
         'ps2-native-recomp-z-ee-interactive.patch', 'ps2-native-recomp-z-headless-exit.patch',
         'ps2-native-recomp-z-wrc-cache-only.patch') {

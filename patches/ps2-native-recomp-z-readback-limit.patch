@@ -1,0 +1,69 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -89,4 +89,7 @@
+ std::uint32_t g_surface_width = 0, g_surface_height = 0;
+ WGPURenderPipeline g_blit = nullptr;
++#ifdef _WIN32
++bool g_limit_readback = false;
++#endif
+ // PS2_BLIT_CHECK=<file>: a second present pass from that WGSL file (the blit to compare with, e.g. blit.wgsl before a change), drawn
+ // with g_blit into two textures of the window's size after every timed present of a PS2_GPU_PROFILE window run; the bytes are compared
+@@ -4800,4 +4803,7 @@
+     wgpuInstanceRequestAdapter(g_instance, &options, acb);
+     while (!adapter_done) pump();
++#ifdef _WIN32
++    g_limit_readback = false;
++#endif
+     if (!adapter) {
+         std::fprintf(stderr, "[gpu] no adapter for %s\n", name);
+@@ -4817,4 +4823,9 @@
+         const char *api = info.backendType == WGPUBackendType_Vulkan ? "Vulkan" : info.backendType == WGPUBackendType_D3D12 ? "Direct3D 12" : info.backendType == WGPUBackendType_Metal ? "Metal" : "other";
+         const bool software = info.adapterType == WGPUAdapterType_CPU;
++#ifdef _WIN32
++        g_limit_readback = info.backendType == WGPUBackendType_Vulkan &&
++                           info.vendorID == 0x8086 && info.adapterType == WGPUAdapterType_IntegratedGPU &&
++                           os::env("PS2_GPU_LIMIT_READBACK") != "0";
++#endif
+         if (software && !software_ok)
+             std::fprintf(stderr, "[gpu] %s has only a software adapter (%.*s): looking for a real graphics chip on another API first\n", name, static_cast<int>(info.device.length), info.device.data);
+@@ -6680,4 +6691,7 @@
+     std::uint32_t width = 0, height = 0;
+     bool busy = false, ready = false;
++#ifdef _WIN32
++    WGPUSubmissionIndex submitted = 0;
++#endif
+ };
+ Copy g_copies[3];
+@@ -6692,4 +6706,20 @@
+ #else
+     wgpuDevicePoll(g_device, false, nullptr);
++#ifdef _WIN32
++    // When all readbacks are busy, continuing to enqueue draws without
++    // copies can leave SDL showing an old picture while the game advances.
++    // Wait for just the oldest copy. Waiting for all work causes bursts.
++    if (g_limit_readback) {
++        Copy *oldest = nullptr;
++        for (Copy &c : g_copies) {
++            if (!c.busy || c.ready) {
++                oldest = nullptr;
++                break;
++            }
++            if (!oldest || c.order < oldest->order) oldest = &c;
++        }
++        if (oldest) wgpuDevicePoll(g_device, true, &oldest->submitted);
++    }
++#endif
+ #endif
+     Copy *newest = nullptr;
+@@ -6729,5 +6759,10 @@
+         wgpuCommandEncoderCopyBufferToBuffer(enc, g_scratch, 0, slot->buffer, 0, bytes);
+         WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+-        wgpuQueueSubmit(g_queue, 1, &cmd);
++#ifdef _WIN32
++        if (g_limit_readback)
++            slot->submitted = wgpuQueueSubmitForIndex(g_queue, 1, &cmd);
++        else
++#endif
++            wgpuQueueSubmit(g_queue, 1, &cmd);
+         wgpuCommandBufferRelease(cmd);
+         wgpuCommandEncoderRelease(enc);

@@ -8,23 +8,15 @@
 +#endif
  WGPUSurface g_surface = nullptr;
  WGPUTextureFormat g_surface_format = WGPUTextureFormat_Undefined;
-@@ -4804,7 +4807,15 @@
-     g_vendor_id = 0;
-     g_intel_vulkan = false;
+@@ -4851,4 +4854,7 @@
+     }
+     g_adapter = adapter;
 +#ifdef _WIN32
-+    g_prime_startup_uploads = false;
++    g_prime_startup_uploads = g_intel_vulkan && os::env("PS2_GPU_PRIME_UPLOAD") != "0";
 +#endif
-     WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
-     if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
-         selected_dx12 = info.backendType == WGPUBackendType_D3D12;
-+#ifdef _WIN32
-+        g_prime_startup_uploads = info.backendType == WGPUBackendType_Vulkan &&
-+                                  info.vendorID == 0x8086 && info.adapterType == WGPUAdapterType_IntegratedGPU &&
-+                                  os::env("PS2_GPU_PRIME_UPLOAD") != "0";
-+#endif
-         g_vendor_id = info.vendorID;
- #ifdef _WIN32
-@@ -6128,4 +6139,17 @@
+     // The requested backend mask may include DX12 even when wgpu selects Metal or Vulkan.
+     g_dx12_compiler = selected_dx12 ? (dxc_dll.empty() ? "FXC" : "DXC") : nullptr;
+@@ -6128,4 +6134,17 @@
      bd.entries = be;
      g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
 +#ifdef _WIN32
