@@ -17,7 +17,7 @@ using System.Windows.Forms;
 
 internal static class WrcRecomp
 {
-    internal const string Version = "0.2.6";
+    internal const string Version = "0.2.7";
     private const string Backend = "ps2-native-recomp-157e1781de61c1b338986a8f6350024838c048f1.zip";
     private const string Help =
         "WRC: Rally Evolved Recomp\n\n" +
@@ -226,7 +226,7 @@ internal static class WrcRecomp
         }
 
         var command = new List<string> {
-            "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(support, "scripts", "Run-Windows.ps1"),
+            "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-File", Path.Combine(support, "scripts", "Run-Windows.ps1"),
             "-Disc", Path.GetFullPath(disc), "-Mode", mode, "-DataDirectory", data, "-SetupDirectory", setup,
             "-BackendArchive", Path.Combine(support, "sources", Backend)
         };

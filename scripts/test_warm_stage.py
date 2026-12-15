@@ -32,6 +32,24 @@ class StageTests(unittest.TestCase):
         (work / "ee/12345678-whole-unit.mark").touch()
         log.write_text("[iop-tty] Init Level\nstopped after 15000 frames\n")
 
+    def test_interrupted_repair_preserves_manual_driver_and_clears_marker(self):
+        with patch.object(stage, "run_bounded", side_effect=self.simulate):
+            stage.warm(self.args)
+        cache = self.args.cache
+        marker, = cache.glob(".easy-setup-*")
+        next((cache / "vu").glob("*")).write_bytes(b"")
+        with patch.dict(os.environ, PS2_GPU_BACKEND="vulkan"):
+            with patch.object(stage, "run_bounded", side_effect=OSError("test failure")) as run:
+                with self.assertRaises(OSError):
+                    stage.warm(self.args)
+                self.assertEqual(run.call_args.args[2]["PS2_GPU_BACKEND"], "vulkan")
+        self.assertFalse(marker.exists())
+        with patch.object(stage, "run_bounded", side_effect=self.simulate) as run:
+            stage.warm(self.args)
+            stage.warm(self.args)
+            self.assertEqual(run.call_count, 1)
+        self.assertTrue(marker.exists())
+
     def test_first_module_build_counts_as_progress_before_linking(self):
         src = self.root / "ee/work-1234/src"
         src.mkdir(parents=True)
@@ -79,17 +97,20 @@ class StageTests(unittest.TestCase):
                 self.assertEqual(env["PS2_EE_LIVE"], str(work / "ee"))
                 self.assertEqual(env["PS2_VU_LIVE"], str(work / "vu"))
                 self.simulate(command, work, env, log, progress)
+                log.write_text("[gpu] adapter on Vulkan\n" + log.read_text())
                 return
             (work / "ee").mkdir()
             (work / "ee/87654321-failed.dll").write_bytes(b"partial")
             log.write_text("[gpu] NVIDIA on Direct3D 12\n[crash] at: nvwgf2umx.dll+0x80EC56\n")
             raise subprocess.CalledProcessError(1, "runner")
 
-        with patch.object(stage, "run_bounded", side_effect=driver) as run:
+        with patch.dict(os.environ, PS2_GPU_BACKEND=""), patch.object(stage, "run_bounded", side_effect=driver) as run:
             stage.warm(self.args)
             self.assertEqual(run.call_count, 2)
         self.assertFalse((self.root / "ee/87654321-failed.dll").exists())
         self.assertTrue(list(self.root.glob(".easy-setup-*")))
+
+        self.assertTrue((self.root / ".prefer-vulkan").exists())
 
     def test_warm_and_repair_incomplete_cache(self):
         with patch.object(stage, "run_bounded", side_effect=self.simulate) as run:

@@ -120,7 +120,10 @@ def warm(args):
     cache = args.cache
     marker = cache / f".easy-setup-monte-carlo-v1-{args.version}"
     if marker.is_file():
-        files = marker.read_text(encoding="ascii").splitlines()
+        try:
+            files = marker.read_text(encoding="ascii").splitlines()
+        except UnicodeError:
+            files = []
         types = {file.partition("/")[0] for file in files}
         suffix = ".dll" if os.name == "nt" else ".so"
         if types == {"ee", "vu"} and all(
@@ -131,6 +134,7 @@ def warm(args):
             and (file.endswith(".mark") or (cache / file).stat().st_size > 0) for file in files
         ):
             return
+        retry_busy(lambda: marker.unlink(missing_ok=True))
 
     if args.progress:
         print("progress 0.90 Preparing Monte Carlo code caches", flush=True)
@@ -139,10 +143,17 @@ def warm(args):
               "This may take several minutes.", flush=True)
     cache.mkdir(parents=True, exist_ok=True)
     log = cache / "easy-setup-warmup.log"
+    recovery = cache / ".prefer-vulkan"
+    requested = os.environ.get("PS2_GPU_BACKEND")
+    driver_fault = False
     with scratch(cache) as directory:
         work = Path(directory)
         env = {name: value for name, value in os.environ.items()
                if not name.upper().startswith(("PS2_", "SDL_"))}
+        if requested:
+            env["PS2_GPU_BACKEND"] = requested
+        elif recovery.is_file():
+            env["PS2_GPU_BACKEND"] = "vulkan"
         env.update(
             PS2_EE_LIVE=str(work / "ee"), PS2_VU_LIVE=str(work / "vu"),
             PS2_EE_CXX=str(args.compiler), PS2_VU_CXX=str(args.compiler),
@@ -181,7 +192,7 @@ def warm(args):
             output = log.read_text(encoding="utf-8", errors="replace")
             # A Windows display driver can fault before boot and hang on exit.
             # Discard that attempt entirely. Change graphics API only for setup.
-            driver_fault = (os.name == "nt" and "[crash] at: nvwgf2umx.dll" in output
+            driver_fault = (not requested and os.name == "nt" and "[crash] at: nvwgf2umx.dll" in output
                             and "on Direct3D 12" in output)
             finished = ("[crash]" not in output and "[iop-tty] Init Level" in output
                         and f"stopped after {limit} frames" in output
@@ -195,7 +206,7 @@ def warm(args):
             command[command.index("--game-dir") + 1] = str(retry)
             shutil.copyfile(log, cache / "easy-setup-first-pass.log")
             prefix = "progress 0.90 " if args.progress else ""
-            if os.name == "nt" and "on Direct3D 12" in output:
+            if not requested and os.name == "nt" and "on Direct3D 12" in output:
                 env["PS2_GPU_BACKEND"] = "vulkan"
             if driver_fault:
                 work = retry
@@ -223,6 +234,10 @@ def warm(args):
                 target = destination / file.name
                 publish(file, target)
                 written.append(target.relative_to(cache).as_posix())
+        if driver_fault and "on Vulkan" in output:
+            preference = work / recovery.name
+            preference.write_text("Setup recovered on Vulkan.\n", encoding="ascii")
+            retry_busy(lambda: preference.replace(recovery))
         complete = work / marker.name
         complete.write_text("\n".join(written) + "\n", encoding="ascii")
         retry_busy(lambda: complete.replace(marker))

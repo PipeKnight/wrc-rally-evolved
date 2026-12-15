@@ -1,5 +1,9 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.7
+
+Setup checks the cached libraries again after a failed repair, including empty files. A manual graphics backend choice also applies to the preparation run. Windows setup uses RemoteSigned and respects system policy. After a successful Vulkan retry for a Direct3D driver fault, Windows remembers Vulkan for that disc profile. An explicit `PS2_GPU_BACKEND` still takes priority. Motor output remains off by default. Virtual input and command tracing do not verify physical feedback.
+
 This project builds a native runner for the PlayStation 2 game WRC: Rally Evolved from the user's own DVD image. It uses a pinned [ps2-native-recomp snapshot](https://github.com/exoteric33/ps2-native-recomp/tree/157e1781de61c1b338986a8f6350024838c048f1) to translate the boot ELF into C++ and provide the PS2 runtime.
 
 Both tested European revisions finished Monte Carlo SS1 on Windows 11. After a full restart, both profiles retained the distance and points awarded for the finish. See the [verification record](docs/windows-probe.md) for the stage times, high-score coverage and remaining audio work.

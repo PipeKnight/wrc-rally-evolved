@@ -45,6 +45,8 @@ def launch(args, disc, backend, identity, slot):
     temp.mkdir(parents=True, exist_ok=True)
     cache = player / "cache" / BACKEND_REVISION / slot
     env = os.environ.copy()
+    if not env.get("PS2_GPU_BACKEND") and (cache / ".prefer-vulkan").is_file():
+        env["PS2_GPU_BACKEND"] = "vulkan"
     env.update(TEMP=str(temp), TMP=str(temp), PS2_EE_LIVE=str(cache / "ee"),
                PS2_VU_LIVE=str(cache / "vu"), PS2_VU_CXX=str(compiler),
                PS2_VU_DEFER_XGKICK="1", PS2_EE_LIVE_REPEATED_INTERPRET="1")

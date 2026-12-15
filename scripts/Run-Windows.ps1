@@ -206,6 +206,9 @@ try {
     $lock = $null
     $logs = [IO.Directory]::CreateDirectory((Join-Path $player 'logs')).FullName
     $env:PS2_EE_LIVE = Join-Path $runtime 'ee'
+    if (!$env:PS2_GPU_BACKEND -and (Test-Path -LiteralPath (Join-Path $runtime '.prefer-vulkan') -PathType Leaf)) {
+        $env:PS2_GPU_BACKEND = 'vulkan'
+    }
     $env:PS2_VU_LIVE = Join-Path $runtime 'vu'
     $env:PS2_VU_CXX = $compiler
     $env:PS2_VU_DEFER_XGKICK = '1'
