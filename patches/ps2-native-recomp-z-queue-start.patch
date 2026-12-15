@@ -1,0 +1,44 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -80,4 +80,7 @@
+ WGPUInstance g_instance = nullptr;
+ WGPUAdapter g_adapter = nullptr;
++#ifdef _WIN32
++bool g_prime_startup_uploads = false;
++#endif
+ WGPUSurface g_surface = nullptr;
+ WGPUTextureFormat g_surface_format = WGPUTextureFormat_Undefined;
+@@ -4804,7 +4807,15 @@
+     g_vendor_id = 0;
+     g_intel_vulkan = false;
++#ifdef _WIN32
++    g_prime_startup_uploads = false;
++#endif
+     WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
+     if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
+         selected_dx12 = info.backendType == WGPUBackendType_D3D12;
++#ifdef _WIN32
++        g_prime_startup_uploads = info.backendType == WGPUBackendType_Vulkan &&
++                                  info.vendorID == 0x8086 && info.adapterType == WGPUAdapterType_IntegratedGPU &&
++                                  os::env("PS2_GPU_PRIME_UPLOAD") != "0";
++#endif
+         g_vendor_id = info.vendorID;
+ #ifdef _WIN32
+@@ -6128,4 +6139,17 @@
+     bd.entries = be;
+     g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
++#ifdef _WIN32
++    // On cold Intel Vulkan starts, the first game upload can wait for initial
++    // transfers. Submit them once while setting up the window, before gameplay.
++    if (g_prime_startup_uploads && g_blit && g_blit_group) {
++        g_prime_startup_uploads = false;
++        const auto start = std::chrono::steady_clock::now();
++        wgpuQueueSubmit(g_queue, 0, nullptr);
++        wgpuDevicePoll(g_device, true, nullptr);
++        const double ms = std::chrono::duration<double, std::milli>(
++            std::chrono::steady_clock::now() - start).count();
++        std::fprintf(stderr, "[gpu] Intel Vulkan startup uploads drained in %.3f ms\n", ms);
++    }
++#endif
+     return g_blit != nullptr;
+ }
