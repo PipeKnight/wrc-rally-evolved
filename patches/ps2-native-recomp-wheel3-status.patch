@@ -1,0 +1,98 @@
+--- a/host/wheel_force.hpp
++++ b/host/wheel_force.hpp
+@@ -5,6 +5,12 @@
+ 
+ namespace wheel_force {
+ namespace usb = ps2::wheel_usb;
++inline const char *reason = nullptr;
++inline void report(const char *text) {
++    reason = text;
++    std::fprintf(stderr, "[wheel] %s\n", text);
++}
++
+ struct Motor {
+     SDL_Haptic *device = nullptr;
+     int effect = -1;
+@@ -25,6 +31,7 @@
+         *this = {};
+     }
+     void fail() {
++        reason = "FFB driver error - see runner log";
+         std::fprintf(stderr, "[wheel] Force feedback unavailable: %s\n", SDL_GetError());
+         close();
+     }
+@@ -40,6 +47,7 @@
+     void arm(SDL_Joystick *steering) {
+         if (usb::gain() <= 0 || !usb::ready || device || !steering)
+             return;
++        reason = nullptr;
+         session = usb::generation;
+         if (SDL_InitSubSystem(SDL_INIT_HAPTIC) != 0)
+             return fail();
+@@ -100,17 +108,31 @@
+     if (e.type != SDL_KEYDOWN || e.key.repeat)
+         return false;
+     auto key = e.key.keysym.scancode;
++    if (key == SDL_SCANCODE_F6) reason = nullptr;
+     if (key == SDL_SCANCODE_F6 || key == SDL_SCANCODE_F8 || key == SDL_SCANCODE_F1 ||
+         key == SDL_SCANCODE_ESCAPE)
+         stop();
+     if (key != SDL_SCANCODE_F7)
+         return false;
+-    if (motor.device)
++    if (motor.device) {
+         stop();
+-    else if (!menu && focused(w)) {
+-        auto axes = usb::input.load();
++        report("FFB off - center and release pedals");
++    } else if (usb::gain() < 0) {
++        report("USB trace only - choose Wheel + force feedback and restart");
++    } else if (menu || !focused(w)) {
++        report("Close the menu and focus the calibrated wheel window");
++    } else if (!usb::ready) {
++        report("FFB waiting for game - retry F7 in a stage");
++    } else {
++        const auto axes = usb::input.load();
+         auto *d = wheel::find(wheel::active.map[0]);
+-        if (d && !(axes >> 16) && std::abs(int(axes & 1023) - 511) < 35)
++        if (!d || !d->handle)
++            report("FFB steering device missing - reconnect and recalibrate");
++        else if (axes >> 16)
++            report("Release pedals, then retry F7");
++        else if (std::abs(int(axes & 1023) - 511) >= 35)
++            report("Center wheel, then retry F7");
++        else
+             motor.arm(d->handle);
+     }
+     return true;
+@@ -122,19 +144,25 @@
+         return stop();
+     const int x = lx > 128 ? 511 + (lx - 128) * 512 / 127 : lx * 511 / 128;
+     usb::input = usb::axes(x, (pressed & 0x4000) ? gas : 0, (pressed & 0x8000) ? brake : 0);
+-    if (pressed & 8)
++    if ((pressed & 8) && motor.device) {
+         motor.close();
++        report("FFB paused - retry F7 after resuming");
++    }
+     motor.drive(usb::millis());
+ }
+ inline std::string status() {
+     if (!usb::enabled())
+-        return {};
++        return " | Input only - select Wheel + force feedback on launch";
+     if (usb::gain() < 0)
+-        return " | USB trace only";
++        return " | USB trace only - motor off";
+     if (!usb::ready)
+         return " | FFB waiting for game";
+     if (!motor.device)
+-        return " | FFB off (F7)";
+-    return " | FFB " + std::to_string(usb::gain()) + "% (F7 off)";
++        return reason ? std::string(" | ") + reason + " (F7)" : " | FFB off - center, release pedals, F7";
++    const auto event = usb::output.load();
++    const auto stamp = event >> 8;
++    const bool fresh = stamp > motor.started && usb::millis() - stamp <= 200;
++    const char *signal = !fresh ? "waiting for effect" : motor.last ? "sending force" : "zero force";
++    return " | FFB " + std::to_string(usb::gain()) + "% " + signal + " (F7 off)";
+ }
+ } // namespace wheel_force

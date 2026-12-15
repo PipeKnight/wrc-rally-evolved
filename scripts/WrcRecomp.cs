@@ -17,7 +17,7 @@ using System.Windows.Forms;
 
 internal static class WrcRecomp
 {
-    internal const string Version = "0.2.8";
+    internal const string Version = "0.2.9";
     private const string Backend = "ps2-native-recomp-157e1781de61c1b338986a8f6350024838c048f1.zip";
     private const string Help =
         "WRC: Rally Evolved Recomp\n\n" +
@@ -94,7 +94,7 @@ internal static class WrcRecomp
                 ? "Paste a path or browse, then choose controls to play."
                 : "Paste a path or browse, then press Play.", AutoSize = true });
             string[] labels = { "Classic controller / keyboard", "Racing triggers",
-                                "Wheel and pedals", "Wheel and pedals + USB trace (no force)",
+                                "Wheel and pedals (input only)", "Wheel and pedals + USB trace (no force)",
                                 "Wheel + force feedback (1%, F7 to arm)" };
             if (!chooseLayout) labels = new[] { "Play" };
             for (int i = 0; i < labels.Length; ++i)
@@ -115,7 +115,7 @@ internal static class WrcRecomp
                 panel.Controls.Add(choice);
                 if (i == 0) form.AcceptButton = choice;
             }
-            panel.Controls.Add(new Label { Text = "For a wheel, press F6 in the game to calibrate.", AutoSize = true });
+            panel.Controls.Add(new Label { Text = "F6 calibrates. For force, choose the F7 option and arm in a stage.", AutoSize = true });
             if (form.ShowDialog() != DialogResult.OK || form.Tag == null) return null;
             if (chooseLayout) selectedLayout = InteractiveLayout((int)form.Tag);
             return path.Text.Trim().Trim('"');

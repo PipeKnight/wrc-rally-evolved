@@ -52,9 +52,16 @@ static int update(SDL_HapticEffect *fx) {
 #define SDL_SetError(s) (void)0
 #include "wheel_force.hpp"
 
-int main() {
+int main(int argc, char **argv) {
     namespace usb = ps2::wheel_usb;
     ps2::os::set_env("PS2_PAD_PROFILE", "wheel");
+    if (argc == 2) {
+        ps2::os::set_env("PS2_WHEEL_FFB", argv[1]);
+        const auto text = wheel_force::status();
+        check(text.find(std::string(argv[1]) == "trace" ? "USB trace" : "Input only") != std::string::npos);
+        check(!opens && !runs);
+        return 0;
+    }
     ps2::os::set_env("PS2_WHEEL_FFB", "5");
     ps2::os::set_env("PS2_WHEEL_FFB_INVERT", "0");
     auto &m = wheel_force::motor;
@@ -65,6 +72,7 @@ int main() {
     supported = false;
     m.arm(handle);
     check(!m.device && !refs && closes == 1 && !runs);
+    check(wheel_force::status().find("driver error") != std::string::npos);
     supported = true;
     m.arm(handle);
     check(m.device && refs == 1 && !runs);
@@ -102,10 +110,15 @@ int main() {
     wheel_force::poll(focus, false, 0xc000, 255, 140, 200);
     check(usb::input == usb::axes(1023, 140, 200));
     check(wheel_force::event(e, focus, false) && !m.device);
+    check(wheel_force::status().find("Release pedals") != std::string::npos);
+    wheel_force::poll(focus, false, 0, 255, 0, 0);
+    check(wheel_force::event(e, focus, false) && !m.device);
+    check(wheel_force::status().find("Center wheel") != std::string::npos);
     wheel_force::poll(focus, false, 0, 128, 255, 255);
     check(usb::input == usb::axes(511, 0, 0));
     check(wheel_force::event(e, focus, true) && !m.device);
     check(wheel_force::event(e, focus, false) && m.device);
+    check(wheel_force::status().find("waiting for effect") != std::string::npos);
     usb::output = usb::sample(m.started + 1, 60);
     m.drive(m.started + 2);
     check(runs == 4 && level > 0);

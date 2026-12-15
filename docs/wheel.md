@@ -165,6 +165,19 @@ An earlier braking test stayed on the road and slowed from 40 to 11 mph
 with visible brake lights. That second SS1 trace recorded +27, -28 and
 zero after the 39 muted startup packets.
 
+### If the wheel steers but has no resistance
+
+A player confirmed steering, calibration and pedal input on a MOZA R12 with Simagic DC2 pedals. Physical force output remains unconfirmed. Keep the driver at a low torque limit. F6 calibrates input. F7 toggles output only in the force feedback layout. A fresh F7 press is required after focus loss, device changes or pausing.
+
+| Window title in v0.2.9 | What to check |
+| --- | --- |
+| Input only or USB trace only | Exit and choose the force feedback layout. |
+| Waiting for game | Enter a stage and wait for the startup sweep to end before pressing F7. |
+| Center wheel or release pedals | Return controls to neutral and retry F7. If this persists, recalibrate with F6. |
+| Driver error | Look for the first `[wheel] Force feedback unavailable` line in the latest runner stderr log under `logs`. Share just that line with personal paths removed. |
+| Waiting for effect or zero force | The motor is armed. The game has no recent effect or is requesting zero. Check while moving through a turn. |
+| Sending force | The host is requesting an effect. This cannot verify physical torque. If the wheel stays limp, report the title and driver version. |
+
 ### Scope of the virtual tests
 
 The Windows QA runner attached a virtual SDL2 steering device and a separate

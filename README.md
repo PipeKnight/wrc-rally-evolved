@@ -1,6 +1,8 @@
 # WRC: Rally Evolved Recomp
 
-## Unreleased changes
+## Changes in v0.2.9
+
+**Wheel and pedals** is input only. For motor output choose **Wheel + force feedback (1%, F7 to arm)** and restart. In a stage, center the wheel, release both pedals and press F7 in the focused window. The title now distinguishes blocked arming, driver errors, no recent game effect, zero force and an active force request. See the [wheel guide](docs/wheel.md) before enabling the motor.
 
 The audio player can slow down sooner when a frame blocks sound production. It shortens the search for matching audio samples when the buffer is nearly empty and reduces the extra latency after a stall. This helps with brief interruptions. A long graphics or disk stall can still cause silence.
 
