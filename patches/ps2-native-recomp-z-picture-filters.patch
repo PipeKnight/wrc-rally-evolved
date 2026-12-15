@@ -1,0 +1,100 @@
+diff --git a/host/quickmenu.hpp b/host/quickmenu.hpp
+--- a/host/quickmenu.hpp
++++ b/host/quickmenu.hpp
+@@ -14,5 +14,5 @@
+ 
+ enum class Command {
+-    none, resume, save, load, look, scale, sharp_2d, fullscreen, keys, quit,
++    none, resume, save, load, look, scale, sharp_2d, reset_picture, fullscreen, keys, quit,
+     change_keys,   // the main menu's entry that opens the keys page (the menu switches page by itself)
+     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
+diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
+--- a/host/quickmenu.cpp
++++ b/host/quickmenu.cpp
+@@ -108,9 +108,9 @@
+ };
+ 
+-constexpr int kEntries = 10;
++constexpr int kEntries = 11;
+ constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,       Command::load, Command::look,        Command::scale,
+-                                         Command::sharp_2d, Command::fullscreen, Command::keys, Command::change_keys, Command::quit};
++                                         Command::sharp_2d, Command::reset_picture, Command::fullscreen, Command::keys, Command::change_keys, Command::quit};
+ // the program's key for the same thing, shown dim at the right end of the entry
+-constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "F11", "", "", ""};
++constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "F11", "", "", ""};
+ constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
+ constexpr int kKeysPageChars = 58;
+@@ -141,5 +141,5 @@
+ };
+ 
+-std::string entry_text(int i, const Values &v, bool quit_armed) {
++std::string entry_text(int i, const Values &v, bool quit_armed, bool confirm_picture) {
+     switch (kCommands[i]) {
+     case Command::resume: return "Resume";
+@@ -148,6 +148,6 @@
+     case Command::look: return "Picture look:  < " + v.look + " >";
+     case Command::scale: {
+-        const char *label = v.scale_next == 1 ? "1x (480p)" : v.scale_next == 2 ? "2x (720p)" : v.scale_next == 3 ? "3x (1080p)" : "4x (4K)";
+-        return std::string("Resolution:  < ") + label + " >";
++        return "Internal scale:  < " + std::to_string(v.scale_next) + "x >" +
++               (v.scale_next != v.scale_now ? " on resume" : "");
+     }
+     case Command::sharp_2d: {
+@@ -157,4 +157,5 @@
+         return std::string("Text and menus:  < ") + name(v.sharp_next) + " >" + (v.sharp_next != v.sharp_now ? "  at the next start" : "");
+     }
++    case Command::reset_picture: return confirm_picture ? "Reset filters?  Enter / Cross again" : "Reset picture filters";
+     case Command::fullscreen: return std::string("Full screen: ") + (v.fullscreen ? "on" : "off");
+     case Command::keys: return "Show keys";
+@@ -232,4 +233,8 @@
+         return c;
+     }
++    if (c == Command::reset_picture) {
++        defaults_armed_ = !defaults_armed_;
++        return defaults_armed_ ? Command::none : c;
++    }
+     if (c != Command::quit) return c;
+     if (quit_armed_) return c;
+@@ -257,5 +262,5 @@
+     if (entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + kEntries * entry_h_) return false;
+     const int now = (y - entry_y_) / entry_h_;
+-    if (now != selected_) quit_armed_ = false;
++    if (now != selected_) quit_armed_ = defaults_armed_ = false;
+     selected_ = now;
+     return true;
+@@ -336,5 +341,5 @@
+     std::size_t chars = std::max(kTitleText.size(), kHint.size());
+     for (int i = 0; i < kEntries; ++i) {
+-        lines[i] = entry_text(i, values, quit_armed_);
++        lines[i] = entry_text(i, values, quit_armed_, defaults_armed_);
+         chars = std::max(chars, lines[i].size() + 5);  // room for the dim key at the right end
+     }
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1134,4 +1134,25 @@
+         std::fprintf(stderr, "[menu] 2D art %s for the next start (this run: %s)\n", keymap::sharp_2d_word(g_sharp_next), keymap::sharp_2d_word(g_sharp_now));
+         break;
++    case Command::reset_picture: {
++        // Reset only picture filters. Keep controls, display mode, scale and startup overrides.
++        if (g_look_forced && g_sharp_locked) {
++            set_notice("Both picture filters are set at launch");
++            break;
++        }
++        if (!g_look_forced) {
++            g_keys.look = g_look = keymap::kDefaultLook;
++            ps2::set_video_options(static_cast<std::uint32_t>(g_look));
++        }
++        if (!g_sharp_locked) g_keys.sharp_2d = g_sharp_next = 1;
++        rewrite_keys_file([](const std::string &text) {
++            std::string out = text;
++            if (!g_look_forced) out = keymap::with_look(out, g_look);
++            if (!g_sharp_locked) out = keymap::with_sharp_2d(out, g_sharp_next);
++            return out;
++        }, "picture filters");
++        set_notice(!g_sharp_locked && g_sharp_next != g_sharp_now
++                   ? "Filters reset. Text changes on restart" : "Picture filters reset");
++        break;
++    }
+     case Command::fullscreen: toggle_fullscreen(); break;
+     case Command::change_keys: g_key_note.clear(); break;  // (the menu has switched to its keys page)

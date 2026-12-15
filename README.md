@@ -1,5 +1,11 @@
 # WRC: Rally Evolved Recomp
 
+## Unreleased changes
+
+The runner now writes a snapshot of the memory card in the background after 50 quiet frames. Normal exit waits for pending saves. Existing card files and backups keep their format. Set `PS2_CARD_TIMING=1` to log validation, backup and replacement times.
+
+Open **F1 → Reset picture filters** and confirm the reset to restore the default picture look and text filter. The picture look changes immediately. The text filter takes effect on restart. Launch overrides, resolution, fullscreen mode and controller bindings stay in place.
+
 ## Changes in v0.2.9
 
 **Wheel and pedals** is input only. For motor output choose **Wheel + force feedback (1%, F7 to arm)** and restart. In a stage, center the wheel, release both pedals and press F7 in the focused window. The title now distinguishes blocked arming, driver errors, no recent game effect, zero force and an active force request. See the [wheel guide](docs/wheel.md) before enabling the motor.
