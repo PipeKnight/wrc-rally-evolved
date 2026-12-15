@@ -8,7 +8,26 @@
 +#endif
  WGPUSurface g_surface = nullptr;
  WGPUTextureFormat g_surface_format = WGPUTextureFormat_Undefined;
-@@ -4851,4 +4854,7 @@
+@@ -122,4 +125,18 @@
+ WGPUDevice g_device = nullptr;
+ WGPUQueue g_queue = nullptr;
++#ifdef _WIN32
++// Complete pending startup uploads once before the first game buffer write.
++// SDL bypasses attach_surface, so prime it during device setup instead.
++static void prime_startup_uploads() {
++    if (!g_prime_startup_uploads) return;
++    g_prime_startup_uploads = false;
++    const auto start = std::chrono::steady_clock::now();
++    wgpuQueueSubmit(g_queue, 0, nullptr);
++    wgpuDevicePoll(g_device, true, nullptr);
++    const double ms = std::chrono::duration<double, std::milli>(
++        std::chrono::steady_clock::now() - start).count();
++    std::fprintf(stderr, "[gpu] Intel Vulkan startup uploads drained in %.3f ms\n", ms);
++}
++#endif
+ WGPUBuffer g_vram = nullptr, g_tables = nullptr, g_params = nullptr, g_data = nullptr, g_clut = nullptr, g_scratch = nullptr, g_readback = nullptr, g_decoded = nullptr;
+ std::uint32_t g_decoded_used = 0;
+@@ -4851,4 +4868,7 @@
      }
      g_adapter = adapter;
 +#ifdef _WIN32
@@ -16,21 +35,19 @@
 +#endif
      // The requested backend mask may include DX12 even when wgpu selects Metal or Vulkan.
      g_dx12_compiler = selected_dx12 ? (dxc_dll.empty() ? "FXC" : "DXC") : nullptr;
-@@ -6128,4 +6134,17 @@
+@@ -5071,4 +5091,7 @@
+     }
+     g_mode = m;
++#ifdef _WIN32
++    if (std::getenv("PS2_SDL_RENDERER")) prime_startup_uploads();
++#endif
+     g_current_mode = m;
+     return true;
+@@ -6128,4 +6151,7 @@
      bd.entries = be;
      g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
 +#ifdef _WIN32
-+    // On cold Intel Vulkan starts, the first game upload can wait for initial
-+    // transfers. Submit them once while setting up the window, before gameplay.
-+    if (g_prime_startup_uploads && g_blit && g_blit_group) {
-+        g_prime_startup_uploads = false;
-+        const auto start = std::chrono::steady_clock::now();
-+        wgpuQueueSubmit(g_queue, 0, nullptr);
-+        wgpuDevicePoll(g_device, true, nullptr);
-+        const double ms = std::chrono::duration<double, std::milli>(
-+            std::chrono::steady_clock::now() - start).count();
-+        std::fprintf(stderr, "[gpu] Intel Vulkan startup uploads drained in %.3f ms\n", ms);
-+    }
++    if (g_blit && g_blit_group) prime_startup_uploads();
 +#endif
      return g_blit != nullptr;
  }
