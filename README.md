@@ -1,5 +1,9 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.8
+
+Auto Scale can switch from 2x to 1x during play. After Easy Setup prepares Monte Carlo for SCES-53247, the runner reuses matching EE code and interprets missing entries to avoid lengthy compilation stops. On Windows, automatic setup can retry on Vulkan after an early NVIDIA driver fault.
+
 ## Changes in v0.2.7
 
 Setup checks the cached libraries again after a failed repair, including empty files. A manual graphics backend choice also applies to the preparation run. Windows setup uses RemoteSigned and respects system policy. After a successful Vulkan retry for a Direct3D driver fault, Windows remembers Vulkan for that disc profile. An explicit `PS2_GPU_BACKEND` still takes priority. Motor output remains off by default. Virtual input and command tracing do not verify physical feedback.
@@ -87,14 +91,14 @@ Keep disc images, extracted files, generated code, runners, saves, and test capt
 
 In RecompLauncher, choose **Controller layout → Racing triggers**, or launch with `--controller-layout racing-triggers`. The right trigger sends pressure to PS2 Cross and the left trigger sends pressure to PS2 Square. The original face buttons still work at full pressure. The game must use Cross and Square for acceleration and braking to use this preset. The classic layout maps the physical triggers to PS2 L2 and R2. With the racing layout, the keyboard can still send L2 and R2. This preset uses analog triggers on SDL-compatible controllers.
 
-## Auto Scale in development builds
+## Auto Scale
 
 Choose Auto under Internal resolution or pass `--render-scale auto` to the Windows executable or Linux AppImage. The game starts at 2x. When two consecutive one-second windows exceed the frame budget by more than 3% at the median, the renderer requests 1x once for the rest of that session. A gap above 100 ms resets the measurement. The next launch starts at 2x again. Manual scales 1 to 4 remain available. On Intel Vulkan the native program set includes the specialized raster and texture decode paths.
 
 Auto Scale changes rendering cost. Initial EE translation and VU compilation still require Easy Setup. A saved state alone does not include that cache.
 
-## EE compilation during play in development builds
+## EE compilation during play
 
-Run Easy Setup after updating the runner. For SCES-53247 the launcher checks the Monte Carlo preparation marker for the detected disc version. Once the runner loads native EE modules, it reuses matching code and interprets uncached entries instead of waiting for another library build. The diagnostic log reports `using prepared EE code` and lists the first 16 fallback entries. VU compilation is independent.
+Run Easy Setup after updating the runner. For SCES-53247 the launcher checks the Monte Carlo preparation marker for the detected disc version. Once the runner loads native EE modules, it reuses matching code and interprets uncached entries instead of waiting for another library build. The diagnostic log reports `using prepared EE code` and lists the first 16 fallback entries. VU compilation is independent. Prepared headless checks allow up to 90 seconds to finish the last VU compiler batch and report an error if it fails or times out. Windowed play keeps its existing exit behavior. On Windows, the headless runner flushes the card and log before leaving the process. Easy Setup waits for a successful exit before publishing the cache. If closing takes time, include the final compiler batch duration and the time until the setup process exits in your report.
 
 If preparation failed or no EE modules loaded, the original compilation path remains available. To compare behavior for a bug report, set `PS2_EE_INTERACTIVE=0` for one run and include the runner log. This can cause long pauses.
