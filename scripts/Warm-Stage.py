@@ -173,6 +173,11 @@ def warm(args):
             PS2_LANGUAGE="1", PS2_THREADS="0", TEMP=directory, TMP=directory, TMPDIR=directory,
         )
 
+        # Only the private, headless Windows rehearsal can skip pixel shading.
+        # Keep explicit API preferences and any previous recovery choice.
+        if os.name == "nt" and not env.get("PS2_GPU_BACKEND"):
+            env.update(PS2_GS="software", PS2_WRC_CACHE_ONLY="1")
+
         # Navigate with an empty profile in a disposable guest. All game data comes from the DVD.
         limit = 15000
         command = [str(args.runner), "--disc", str(args.disc), "--game-dir", directory,
@@ -219,6 +224,8 @@ def warm(args):
             shutil.copyfile(log, cache / "easy-setup-first-pass.log")
             prefix = "progress 0.90 " if args.progress else ""
             if driver_fault or (automatic and "on Direct3D 12" in output):
+                env.pop("PS2_WRC_CACHE_ONLY", None)
+                env.pop("PS2_GS", None)
                 env["PS2_GPU_BACKEND"] = "vulkan"
             if driver_fault:
                 work = retry

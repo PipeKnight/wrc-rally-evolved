@@ -1,0 +1,31 @@
+--- a/runtime/src/gs/gs.cpp
++++ b/runtime/src/gs/gs.cpp
+@@ -554,11 +554,19 @@
+     }
+ }
+ 
++// During the private Monte Carlo warm-up, execute the transfers, registers,
++// vertex queue and VU programs without rasterizing a picture for display.
++static bool cache_only = false;
++
+ void init() {
+     static bool built = false;
+     if (built) return;
+     build_tables();
+     built = true;
++    cache_only = os::env("PS2_WRC_CACHE_ONLY") == "1" && os::env("PS2_GS") == "software" &&
++                 os::env("PS2_VU_LIVE_DRAIN") == "1" && g_options.max_frames == 15000 &&
++                 g_options.frames_dir.empty() && g_options.frame_capture_frames.empty();
++    if (cache_only) std::fprintf(stderr, "[gs] WRC cache preparation without rasterization\n");
+ #ifdef PS2_GPU
+     const char *backend = std::getenv("PS2_GS");
+     const gpu::Mode wanted = !backend || std::strcmp(backend, "gpu") == 0 ? gpu::Mode::primary : std::strcmp(backend, "both") == 0 ? gpu::Mode::mirror : gpu::Mode::off;
+@@ -800,7 +808,7 @@
+     if (s.count < needed) return;
+     if (draw) {
+         if (!trace::any() || trace::draw(s, needed)) {
+-            if (cpu_raster()) raster::draw(s, s.queue, needed);
++            if (!cache_only && cpu_raster()) raster::draw(s, s.queue, needed);
+ #ifdef PS2_GPU
+             if (gpu_on()) gpu::draw(s, s.queue, needed);
+ #endif

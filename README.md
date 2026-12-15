@@ -1,5 +1,11 @@
 # WRC: Rally Evolved Recomp
 
+## Unreleased changes
+
+The audio player can slow down sooner when a frame blocks sound production. It shortens the search for matching audio samples when the buffer is nearly empty and reduces the extra latency after a stall. This helps with brief interruptions. A long graphics or disk stall can still cause silence.
+
+Automatic Easy Setup on Windows can prepare the Monte Carlo code caches without drawing the hidden run. It still runs the stage, checks the generated libraries and waits for a successful exit before publishing them. An explicit graphics API or a previous Vulkan recovery keeps the rendered setup path. The change only applies to the private setup run. Normal races still render every requested frame.
+
 ## Changes in v0.2.8
 
 Auto Scale can switch from 2x to 1x during play. After Easy Setup prepares Monte Carlo for SCES-53247, the runner reuses matching EE code and interprets missing entries to avoid lengthy compilation stops. On Windows, automatic setup can retry on Vulkan after an early NVIDIA driver fault.

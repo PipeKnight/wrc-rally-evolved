@@ -1,0 +1,37 @@
+--- a/host/stretch.cpp
++++ b/host/stretch.cpp
+@@ -105,8 +105,13 @@
+ bool Stretcher::step(double tempo) {
+     const std::int64_t head = static_cast<std::int64_t>(this->head());
+     const std::int64_t nom = static_cast<std::int64_t>(std::floor(nom_));
+-    const std::int64_t lo = std::max<std::int64_t>(0, nom - kSeek), hi = nom + kSeek;
+-    if (hi + kHop > head || cont_ + kHop > head) return false;
++    // Keep a full hop after each candidate for the next crossfade. Near
++    // starvation, search the available part of the window while the producer
++    // catches up. The nominal position and the oldest retained sample still
++    // bound the search, even if the device continues after the game stops.
++    const std::int64_t lo = std::max<std::int64_t>(0, nom - kSeek);
++    const std::int64_t hi = std::min(nom + kSeek, head - 2 * kHop);
++    if (hi < lo || cont_ + kHop > head) return false;
+ 
+     // mono sums: the candidate region [lo, hi + kHop) and the reference [cont_, cont_ + kHop)
+     const std::int64_t span = hi + kHop - lo;
+@@ -302,8 +307,16 @@
+     if (last >= 0.0 && now - last > kHeld) return 1.0;  // the game is held (a window dragged, a message box): what is left plays out at the plain speed
+     double s = 1.0;
+     if (rate < kHealthy) s = rate + (level_ms_ - config_.target_ms) / 1000.0 / kTrimSeconds;
+-    // do not plan to use more than what is waiting lasts for until the longest recent frame is done
+-    if (gap > 0.0) s = std::min(s, std::max(0.0, waiting_ms - kFloorMs) / 1000.0 / gap);
++    // A blocked frame is invisible to frame_gap_ until the producer returns.
++    // Spend the remaining samples more slowly after one missed PAL refresh.
++    // Normal cadence and a held game retain their existing behavior.
++    if (last >= 0.0 && now - last > 0.022 && waiting_ms < config_.pace_ms) {
++        const double usable = std::max(0.0, waiting_ms - kFloorMs);
++        s = std::min(s, usable / 100.0);
++    }
++    // Limit the historical reserve to two PAL frames. Retaining a single
++    // long pause for the entire history window builds up audible latency.
++    if (gap > 0.0) s = std::min(s, std::max(0.0, waiting_ms - kFloorMs) / 1000.0 / std::min(gap, 0.040));
+     s = std::max(s_min, std::min(1.0, s));
+     if (!stretcher_.stretching() && s > kEnter) s = 1.0;
+     return s;

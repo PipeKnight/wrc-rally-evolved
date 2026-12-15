@@ -32,6 +32,26 @@ class StageTests(unittest.TestCase):
         (work / "ee/12345678-whole-unit.mark").touch()
         log.write_text("[iop-tty] Init Level\nstopped after 15000 frames\n")
 
+    @unittest.skipUnless(os.name == "nt", "Windows cache preparation")
+    def test_no_raster_only_for_automatic_private_warmup(self):
+        for api in ("", "dx12", "vulkan"):
+            with self.subTest(api=api), patch.dict(os.environ, PS2_GPU_BACKEND=api):
+                self.args.cache = self.root / ("cache-" + (api or "default"))
+                with patch.object(stage, "run_bounded", side_effect=self.simulate) as run:
+                    stage.warm(self.args)
+                command, work, env, *_ = run.call_args.args
+                self.assertNotIn("--window", command)
+                self.assertNotIn("--frames-dir", command)
+                self.assertEqual(command[command.index("--frames") + 1], "15000")
+                if api:
+                    self.assertEqual(env["PS2_GPU_BACKEND"], api)
+                    self.assertNotIn("PS2_GS", env)
+                    self.assertNotIn("PS2_WRC_CACHE_ONLY", env)
+                else:
+                    self.assertEqual(env["PS2_GS"], "software")
+                    self.assertEqual(env["PS2_WRC_CACHE_ONLY"], "1")
+                self.assertNotIn("PS2_WRC_CACHE_ONLY", os.environ)
+
     def test_interrupted_repair_preserves_manual_driver_and_clears_marker(self):
         with patch.object(stage, "run_bounded", side_effect=self.simulate):
             stage.warm(self.args)
@@ -124,6 +144,8 @@ class StageTests(unittest.TestCase):
         def driver(command, work, env, log, progress):
             if work.name == "retry":
                 self.assertEqual(env["PS2_GPU_BACKEND"], "vulkan")
+                self.assertNotIn("PS2_WRC_CACHE_ONLY", env)
+                self.assertNotIn("PS2_GS", env)
                 self.assertEqual(env["PS2_EE_LIVE"], str(work / "ee"))
                 self.assertEqual(env["PS2_VU_LIVE"], str(work / "vu"))
                 self.simulate(command, work, env, log, progress)
