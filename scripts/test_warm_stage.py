@@ -91,6 +91,29 @@ class StageTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows graphics driver recovery")
     def test_driver_fault_uses_fresh_cache_on_vulkan(self):
+        self._check_driver_retry("[gpu] NVIDIA on Direct3D 12\n[crash] at: nvwgf2umx.dll+0x80EC56\n")
+
+    @unittest.skipUnless(os.name == "nt", "Windows graphics driver recovery")
+    def test_nvidia_fault_before_adapter_log(self):
+        self._check_driver_retry("[crash] at: nvwgf2umx.dll+0x80EC56\n[crash] game: not started yet\n")
+
+    def test_no_retry_for_explicit_api_or_unrelated_failure(self):
+        early = "[crash] at: nvwgf2umx.dll+0x80EC56\n[crash] game: not started yet\n"
+
+        def fail(command, work, env, log, progress):
+            log.write_text(message)
+            raise subprocess.CalledProcessError(1, "runner")
+
+        for api, message in (("dx12", early), ("vulkan", early), ("", "[gpu] NVIDIA on Vulkan\n" + early),
+                             ("", early.replace("nvwgf2umx", "other")), ("", early.splitlines()[0])):
+            with self.subTest(api=api, message=message), patch.dict(os.environ, PS2_GPU_BACKEND=api):
+                with patch.object(stage, "run_bounded", side_effect=fail) as run:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        stage.warm(self.args)
+                    self.assertEqual(run.call_count, 1)
+                    self.assertFalse((self.root / ".prefer-vulkan").exists())
+
+    def _check_driver_retry(self, failure):
         def driver(command, work, env, log, progress):
             if work.name == "retry":
                 self.assertEqual(env["PS2_GPU_BACKEND"], "vulkan")
@@ -101,7 +124,7 @@ class StageTests(unittest.TestCase):
                 return
             (work / "ee").mkdir()
             (work / "ee/87654321-failed.dll").write_bytes(b"partial")
-            log.write_text("[gpu] NVIDIA on Direct3D 12\n[crash] at: nvwgf2umx.dll+0x80EC56\n")
+            log.write_text(failure)
             raise subprocess.CalledProcessError(1, "runner")
 
         with patch.dict(os.environ, PS2_GPU_BACKEND=""), patch.object(stage, "run_bounded", side_effect=driver) as run:

@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
-RUNNER_REVISION = "gs-native32-12"
+RUNNER_REVISION = "gs-native32-13"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
 INSPECTOR = Path(__file__).with_name("Inspect-Disc.py")
 
@@ -50,6 +50,9 @@ def launch(args, disc, backend, identity, slot):
     env.update(TEMP=str(temp), TMP=str(temp), PS2_EE_LIVE=str(cache / "ee"),
                PS2_VU_LIVE=str(cache / "vu"), PS2_VU_CXX=str(compiler),
                PS2_VU_DEFER_XGKICK="1", PS2_EE_LIVE_REPEATED_INTERPRET="1")
+    prepared = cache / f".easy-setup-monte-carlo-v1-{identity['version']}"
+    if identity["serial"] == "SCES-53247" and prepared.is_file():
+        env.setdefault("PS2_EE_INTERACTIVE", "1")
     if identity["serial"] == "SCES-53247" and not env.get("PS2_INTERP_RANGE"):
         env["PS2_INTERP_RANGE"] = "00257220,00257600"
     if not env.get("PS2_LANGUAGE"):

@@ -1,0 +1,74 @@
+diff --git a/runtime/include/ps2/ee_live.hpp b/runtime/include/ps2/ee_live.hpp
+--- a/runtime/include/ps2/ee_live.hpp
++++ b/runtime/include/ps2/ee_live.hpp
+@@ -29,4 +29,6 @@
+ // looks again); false when that is not possible (nothing is changed; the reason is in the log).
+ bool translate_missing(std::uint32_t pc);
++// Try loaded code before falling back to guest execution during play.
++bool interactive_miss(std::uint32_t pc);
+ 
+ // The game started another program (LoadExecPS2 or ExecPS2): from now on "the program" whose segments, code windows
+diff --git a/runtime/src/ee_live.cpp b/runtime/src/ee_live.cpp
+--- a/runtime/src/ee_live.cpp
++++ b/runtime/src/ee_live.cpp
+@@ -9,4 +9,5 @@
+ bool active() { return false; }
+ bool translate_missing(std::uint32_t) { return false; }
++bool interactive_miss(std::uint32_t) { return false; }
+ void program_changed(std::span<const std::uint8_t>, const std::string &) {}
+ void boot_program_runs() {}
+@@ -155,4 +156,5 @@
+ 
+     // Background translation of settled windows. Everything here but what is marked is used by the emulation thread only.
++    bool interactive = false;
+     bool background = true;               // PS2_EE_LIVE_BG=0 switches it off
+     bool verbose = false;                 // PS2_EE_LIVE_VERBOSE=1: one line for every window that settles
+@@ -1814,9 +1816,15 @@
+     // PS2_EE_LIVE_BG=0 switches off the translation of settled windows in the background (frame_tick): only misses are translated then.
+     const std::string bg = ps2::os::env("PS2_EE_LIVE_BG");
+-    g->background = bg != "0" && bg != "off";
++    // Only a runner that actually loaded native EE code may skip blocking builds.
++    g->interactive = modules != 0 && ps2::os::env("PS2_EE_INTERACTIVE") == "1";
++    g->background = !g->interactive && bg != "0" && bg != "off";
+     g->verbose = !ps2::os::env("PS2_EE_LIVE_VERBOSE").empty();
+     g->watch.assign(g->windows.size(), Watch{});
+     if (g->background) std::atexit([] { quit_worker(); });   // a build in progress ends with the program; the line of numbers is said
+     g->ready = true;
++    if (g->interactive) {
++        say("using prepared EE code with interpreter fallback for uncached entries");
++        return;
++    }
+     say("translating code the build does not have while the game runs%s, with %s, into %s", g->background ? " (windows that settle are translated in the background)" : "", ps2::os::utf8(g->compiler).c_str(), cache.c_str());
+ }
+@@ -1990,4 +1998,13 @@
+         }
+     }
++}
++
++bool interactive_miss(std::uint32_t pc) {
++    if (!active() || !g->interactive || pc < 0x10000 || pc >= kRamSize || (pc & 3u)) return false;
++    std::uint32_t word;
++    std::memcpy(&word, g_ram + pc, sizeof(word));
++    if (!word) return false;
++    reuse_for_miss(pc, "interactive cache");
++    return true;
+ }
+ 
+diff --git a/runtime/src/dispatch.cpp b/runtime/src/dispatch.cpp
+--- a/runtime/src/dispatch.cpp
++++ b/runtime/src/dispatch.cpp
+@@ -395,5 +395,13 @@
+     if (!id) {
+         for (bool translated = false;; translated = true) {
+-            if (const Instance *m = instance_for(pc, true)) {
++            const Instance *m = instance_for(pc, true);
++            if (!m && !translated && ee::live::interactive_miss(pc)) {
++                if (has_code(pc)) continue;
++                g_live_fallback.insert(pc);
++                if (g_live_fallback.size() <= 16)
++                    std::fprintf(stderr, "[ee] interactive cache miss at 0x%08X, interpreting entry\n", pc);
++                [[clang::musttail]] return interpret(c, 0u, depth);
++            }
++            if (m) {
+                 const std::uint32_t base = m->base;
+                 const UnitInfo *mu = nullptr;

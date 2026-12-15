@@ -92,3 +92,9 @@ In RecompLauncher, choose **Controller layout → Racing triggers**, or launch w
 Choose Auto under Internal resolution or pass `--render-scale auto` to the Windows executable or Linux AppImage. The game starts at 2x. When two consecutive one-second windows exceed the frame budget by more than 3% at the median, the renderer requests 1x once for the rest of that session. A gap above 100 ms resets the measurement. The next launch starts at 2x again. Manual scales 1 to 4 remain available. On Intel Vulkan the native program set includes the specialized raster and texture decode paths.
 
 Auto Scale changes rendering cost. Initial EE translation and VU compilation still require Easy Setup. A saved state alone does not include that cache.
+
+## EE compilation during play in development builds
+
+Run Easy Setup after updating the runner. For SCES-53247 the launcher checks the Monte Carlo preparation marker for the detected disc version. Once the runner loads native EE modules, it reuses matching code and interprets uncached entries instead of waiting for another library build. The diagnostic log reports `using prepared EE code` and lists the first 16 fallback entries. VU compilation is independent.
+
+If preparation failed or no EE modules loaded, the original compilation path remains available. To compare behavior for a bug report, set `PS2_EE_INTERACTIVE=0` for one run and include the runner log. This can cause long pauses.
