@@ -5,9 +5,15 @@ diff --git a/host/quickmenu.hpp b/host/quickmenu.hpp
  
  enum class Command {
 -    none, resume, save, load, look, scale, sharp_2d, fullscreen, keys, quit,
-+    none, resume, save, load, look, scale, sharp_2d, reset_picture, fullscreen, keys, quit,
++    none, resume, save, load, look, scale, sharp_2d, reset_picture, fullscreen, headroom, keys, quit,
      change_keys,   // the main menu's entry that opens the keys page (the menu switches page by itself)
      key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
+@@ -28,4 +28,5 @@
+     int sharp_now = 1, sharp_next = 1;  // the 2D art filter (0 soft, 1 sharp, 2 sharpest): this run's, and keys.ini's for the next start
+     bool sharp_locked = false;  // PS2_SHARP_2D is set
++    int headroom_db = 0;
+     bool fullscreen = false;
+     // the keys page: one row per button (label and its keys, in the order of keys.ini) and a message line (what the last change did)
 diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
 --- a/host/quickmenu.cpp
 +++ b/host/quickmenu.cpp
@@ -15,13 +21,13 @@ diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
  };
  
 -constexpr int kEntries = 10;
-+constexpr int kEntries = 11;
++constexpr int kEntries = 12;
  constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,       Command::load, Command::look,        Command::scale,
 -                                         Command::sharp_2d, Command::fullscreen, Command::keys, Command::change_keys, Command::quit};
-+                                         Command::sharp_2d, Command::reset_picture, Command::fullscreen, Command::keys, Command::change_keys, Command::quit};
++                                         Command::sharp_2d, Command::reset_picture, Command::fullscreen, Command::headroom, Command::keys, Command::change_keys, Command::quit};
  // the program's key for the same thing, shown dim at the right end of the entry
 -constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "F11", "", "", ""};
-+constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "F11", "", "", ""};
++constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "F11", "", "", "", ""};
  constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
  constexpr int kKeysPageChars = 58;
 @@ -141,5 +141,5 @@
@@ -40,13 +46,15 @@ diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
 +               (v.scale_next != v.scale_now ? " on resume" : "");
      }
      case Command::sharp_2d: {
-@@ -157,4 +157,5 @@
+@@ -157,5 +157,7 @@
          return std::string("Text and menus:  < ") + name(v.sharp_next) + " >" + (v.sharp_next != v.sharp_now ? "  at the next start" : "");
      }
 +    case Command::reset_picture: return confirm_picture ? "Reset filters?  Enter / Cross again" : "Reset picture filters";
      case Command::fullscreen: return std::string("Full screen: ") + (v.fullscreen ? "on" : "off");
++    case Command::headroom: return "Mix headroom:  < " + std::to_string(v.headroom_db) + " dB >";
      case Command::keys: return "Show keys";
-@@ -232,4 +233,8 @@
+     case Command::change_keys: return "Change keys";
+@@ -232,4 +234,8 @@
          return c;
      }
 +    if (c == Command::reset_picture) {
@@ -55,14 +63,21 @@ diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
 +    }
      if (c != Command::quit) return c;
      if (quit_armed_) return c;
-@@ -257,5 +262,5 @@
+@@ -241,5 +247,5 @@
+     if (page_ == Page::keys) return Command::none;
+     const Command c = kCommands[selected_];
+-    return c == Command::look || c == Command::scale || c == Command::sharp_2d || c == Command::fullscreen ? c : Command::none;
++    return c == Command::look || c == Command::scale || c == Command::sharp_2d || c == Command::fullscreen || c == Command::headroom ? c : Command::none;
+ }
+ 
+@@ -257,5 +263,5 @@
      if (entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + kEntries * entry_h_) return false;
      const int now = (y - entry_y_) / entry_h_;
 -    if (now != selected_) quit_armed_ = false;
 +    if (now != selected_) quit_armed_ = defaults_armed_ = false;
      selected_ = now;
      return true;
-@@ -336,5 +341,5 @@
+@@ -336,5 +342,5 @@
      std::size_t chars = std::max(kTitleText.size(), kHint.size());
      for (int i = 0; i < kEntries; ++i) {
 -        lines[i] = entry_text(i, values, quit_armed_);
@@ -72,7 +87,27 @@ diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
 diff --git a/host/window.cpp b/host/window.cpp
 --- a/host/window.cpp
 +++ b/host/window.cpp
-@@ -1134,4 +1134,25 @@
+@@ -48,4 +48,5 @@
+ #include "keymap.hpp"
+ #include "quickmenu.hpp"
++#include "ps2/mix_headroom.hpp"
+ #include "ps2/crash.hpp"
+ #include "ps2/hitch.hpp"
+@@ -525,4 +526,5 @@
+     for (const std::string &p : problems) std::fprintf(stderr, "[keys] %s, %s\n", g_keys_path.c_str(), p.c_str());
+     g_keys = config;
++    ps2::mix::headroom_db.store(config.headroom_db, std::memory_order_relaxed);
+     if (!g_look_forced && config.look >= 0) g_look = config.look;
+     g_keys.look = g_look;
+@@ -939,5 +941,6 @@
+         v.sharp_next = g_sharp_next;
+         v.sharp_locked = g_sharp_locked;
+-        v.fullscreen = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
++        v.headroom_db = g_keys.headroom_db;
++    v.fullscreen = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
+         if (g_menu.on_keys_page()) {
+             for (int a = 0; a < keymap::kChangeableCount; ++a) v.key_rows.push_back({keymap::action_label(a), keymap::keys_text(g_keys, a)});
+@@ -1134,5 +1137,32 @@
          std::fprintf(stderr, "[menu] 2D art %s for the next start (this run: %s)\n", keymap::sharp_2d_word(g_sharp_next), keymap::sharp_2d_word(g_sharp_now));
          break;
 +    case Command::reset_picture: {
@@ -97,4 +132,11 @@ diff --git a/host/window.cpp b/host/window.cpp
 +        break;
 +    }
      case Command::fullscreen: toggle_fullscreen(); break;
++    case Command::headroom:
++        g_keys.headroom_db = (g_keys.headroom_db + step * 3 + 15) % 15;
++        ps2::mix::headroom_db.store(g_keys.headroom_db, std::memory_order_relaxed);
++        rewrite_keys_file([](const std::string &text) { return keymap::with_headroom(text, g_keys.headroom_db); }, "mix headroom");
++        set_notice(g_keys.headroom_db ? "Quieter mix to protect loud peaks" : "Original mix volume");
++        break;
      case Command::change_keys: g_key_note.clear(); break;  // (the menu has switched to its keys page)
+     case Command::key_edit: g_key_note.clear(); break;     // (the highlighted line waits for a key now)

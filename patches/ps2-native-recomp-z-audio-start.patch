@@ -1,0 +1,16 @@
+--- a/host/stretch.cpp
++++ b/host/stretch.cpp
+@@ -352,7 +352,12 @@
+     if (!config_.stretch) {
+         made = stretcher_.pull(out, frames, 1.0);
+     } else {
+-        if (starved_ && waiting_ms >= config_.restart_ms) {
++        // The first window upload may still be blocking the producer after
++        // three frames. Prime to the normal pacing limit once, then use the
++        // shorter refill target after underruns. Never raise the pace limit.
++        const double ready_ms = playing_ ? config_.restart_ms
++                                         : std::max(config_.restart_ms, std::min(config_.pace_ms, 80.0));
++        if (starved_ && waiting_ms >= ready_ms) {
+             starved_ = false;
+             if (playing_) fade_in_ = true;
+         }

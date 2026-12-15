@@ -1,0 +1,121 @@
+diff --git a/runtime/include/ps2/mix_headroom.hpp b/runtime/include/ps2/mix_headroom.hpp
+new file mode 100644
+--- /dev/null
++++ b/runtime/include/ps2/mix_headroom.hpp
+@@ -0,0 +1,43 @@
++#pragma once
++#include <atomic>
++#include <cstdint>
++
++namespace ps2::mix {
++// The sum of 24 voices can exceed the range of a single 16-bit sample.
++inline std::int32_t master_sample(std::int32_t sum, std::int32_t volume) {
++    return static_cast<std::int32_t>((std::int64_t(sum) * volume) >> 15);
++}
++
++inline std::atomic<int> headroom_db{0};
++constexpr int unity = 65536;
++constexpr int gain_for(int db) {
++    // Q16, 10^(-dB/20). Invalid requests always restore original volume.
++    return db == 3 ? 46396 : db == 6 ? 32846 : db == 9 ? 23253 : db == 12 ? 16462 : unity;
++}
++
++struct Gain {
++    // Host-only. One envelope for both channels, never applied to guest rings.
++    int current = 0, target = 0, remaining = 0;
++    void begin(int db) {
++        const int next = gain_for(db);
++        if (!current) current = next;
++        if (next != target) {
++            target = next;
++            remaining = current == target ? 0 : 240;  // 5 ms at 48 kHz
++        }
++    }
++    int advance() {
++        if (remaining) {
++            current += (target - current) / remaining;
++            --remaining;
++        }
++        return current;
++    }
++};
++
++inline std::int32_t attenuate(std::int32_t sample, int gain) {
++    if (gain == unity) return sample;
++    const auto product = std::int64_t(sample) * gain;
++    return static_cast<std::int32_t>((product + (product < 0 ? -unity/2 : unity/2)) / unity);
++}
++}  // namespace ps2::mix
+diff --git a/runtime/src/iop/spu2.cpp b/runtime/src/iop/spu2.cpp
+--- a/runtime/src/iop/spu2.cpp
++++ b/runtime/src/iop/spu2.cpp
+@@ -6,4 +6,5 @@
+ #include "../load_stats.hpp"
+ #include "ps2/os.hpp"
++#include "ps2/mix_headroom.hpp"
+ 
+ #include "ps2/state.hpp"
+@@ -756,9 +757,12 @@
+     }
+     std::int32_t peak_pre[2] = {}, peak_out = 0;  // for the problem report: the loudest sample before and after the master volume
++    static ps2::mix::Gain envelope;
++    envelope.begin(ps2::mix::headroom_db.load(std::memory_order_relaxed));
+     for (unsigned n = 0; n < kBatch; ++n) {
+         std::int32_t mix[2] = {};
+         for (int c = 0; c < 2; ++c) {
+             peak_pre[c] = std::max({peak_pre[c], std::abs(sum[c][n][0]), std::abs(sum[c][n][1])});
+-            const std::int32_t l = sum[c][n][0] * master(g_cores[c].mvol[0]) >> 15, r = sum[c][n][1] * master(g_cores[c].mvol[1]) >> 15;
++            const auto l = ps2::mix::master_sample(sum[c][n][0], master(g_cores[c].mvol[0]));
++            const auto r = ps2::mix::master_sample(sum[c][n][1], master(g_cores[c].mvol[1]));
+             if (!c) {
+                 rings[1][0][n] = clamp16(l);
+@@ -768,6 +772,7 @@
+             mix[1] += r;
+         }
+-        out[n * 2] = clamp16(mix[0]);
+-        out[n * 2 + 1] = clamp16(mix[1]);
++        const int gain = envelope.advance();
++        out[n * 2] = clamp16(ps2::mix::attenuate(mix[0], gain));
++        out[n * 2 + 1] = clamp16(ps2::mix::attenuate(mix[1], gain));
+         peak_out = std::max({peak_out, std::abs(static_cast<std::int32_t>(out[n * 2])), std::abs(static_cast<std::int32_t>(out[n * 2 + 1]))});
+     }
+diff --git a/host/keymap.hpp b/host/keymap.hpp
+--- a/host/keymap.hpp
++++ b/host/keymap.hpp
+@@ -36,4 +36,5 @@
+     int look = -1;             // the picture look (F2) written in keys.ini, -1 when the file has no 'look' line
+     int scale = 0;             // the inner resolution (1 to 4 times the console's) used at the next start, 0 when the file has no 'scale' line
++    int headroom_db = 0;
+     int sharp_2d = -1;         // how upscaled 2D art is filtered (0 soft, 1 sharp, 2 sharpest) at the next start, -1 when the file has no line
+     std::string pace;          // the picture pace ('30', '60', 'off', ...; ps2/pace.hpp) used at the next start, "" when the file has no 'pace' line
+@@ -50,4 +51,5 @@
+ std::string with_scale(const std::string &file_text, int scale);
+ // the same for the 'sharp_2d' line (the quick menu's 2D art filter, used when the game starts the next time)
++std::string with_headroom(const std::string &text, int db);
+ std::string with_sharp_2d(const std::string &file_text, int sharp);
+ const char *sharp_2d_word(int sharp);  // "soft", "sharp", "sharpest"
+diff --git a/host/keymap.cpp b/host/keymap.cpp
+--- a/host/keymap.cpp
++++ b/host/keymap.cpp
+@@ -169,4 +169,8 @@
+ std::string with_sharp_2d(const std::string &file_text, int sharp) { return with_line(file_text, "sharp2d", std::string("sharp_2d = ") + sharp_2d_word(sharp)); }
+ 
++std::string with_headroom(const std::string &text, int db) {
++    return with_line(text, "mixheadroomdb", "mix_headroom_db = " + std::to_string(db));
++}
++
+ bool is_reserved(int input) {
+     return input == SDL_SCANCODE_F1 || input == SDL_SCANCODE_F2 || input == SDL_SCANCODE_F5 || input == SDL_SCANCODE_F8 || input == SDL_SCANCODE_F9 || input == SDL_SCANCODE_F11;
+@@ -282,4 +286,12 @@
+             if (v == "1" || v == "2" || v == "3" || v == "4") config.scale = v[0] - '0';
+             else bad("scale is 1, 2, 3 or 4, ignored");
++            continue;
++        }
++        if (name == "mixheadroomdb") {
++            int found = -1;
++            for (int db = 0; db <= 12; db += 3)
++                if (value == std::to_string(db)) found = db;
++            if (found < 0) bad("mix_headroom_db expects 0, 3, 6, 9 or 12, ignored");
++            else config.headroom_db = found;
+             continue;
+         }
