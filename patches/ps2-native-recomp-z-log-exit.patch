@@ -1,0 +1,68 @@
+--- a/host/main.cpp
++++ b/host/main.cpp
+@@ -230,2 +230,3 @@
+         write_fd_ = fds[1];
++        stop_at_ = 0;
+         active_ = true;
+@@ -272,3 +273,3 @@
+         if (!active_) return;
+-        flush(500);
++        std::fflush(stderr);
+         active_ = false;
+@@ -278,2 +279,3 @@
+         SetStdHandle(STD_ERROR_HANDLE, reinterpret_cast<HANDLE>(_get_osfhandle(err_fd_)));
++        finish_stream();
+         _close(write_fd_);
+@@ -281,2 +283,3 @@
+         dup2(saved_, 2);
++        finish_stream();
+         close(write_fd_);
+@@ -331,2 +334,3 @@
+         char buffer[8192];
++        std::string pending;
+         ps2::crash::test_here("tee");
+@@ -338,13 +342,31 @@
+ #endif
+-            if (n <= 0) return;
+-            std::string_view chunk(buffer, static_cast<std::size_t>(n));
++            if (n <= 0) {
++                if (!pending.empty()) record(pending);
++                return;
++            }
++            pending.append(buffer, static_cast<std::size_t>(n));
++            std::string_view chunk(pending);
++            constexpr std::string_view marker(kMarker, sizeof kMarker - 1);
+             for (;;) {
+-                const std::size_t at = chunk.find(kMarker);
+-                const std::string_view part = at == std::string_view::npos ? chunk : chunk.substr(0, at);
+-                if (!part.empty()) record(part);
++                const auto at = chunk.find(marker);
+                 if (at == std::string_view::npos) break;
+-                chunk.remove_prefix(at + sizeof kMarker - 1);
+-                ++seen_;
++                if (at) record(chunk.substr(0, at));
++                chunk.remove_prefix(at + marker.size());
++                const auto limit = stop_at_.load();
++                const auto seen = ++seen_;
++                if (limit && seen >= limit) return;
+             }
+-        }
++            // A pipe read can split the marker. Retain only a possible prefix.
++            std::size_t keep = std::min(chunk.size(), marker.size() - 1);
++            while (keep && chunk.substr(chunk.size() - keep) != marker.substr(0, keep)) --keep;
++            if (chunk.size() > keep) record(chunk.substr(0, chunk.size() - keep));
++            pending.erase(0, pending.size() - keep);
++        }
++    }
++
++    void finish_stream() {
++        // stderr is restored. Drain everything before this final marker, even
++        // when a child process still has a duplicate of the pipe writer.
++        stop_at_.store(++sent_);
++        put(write_fd_, kMarker, sizeof kMarker - 1);
+     }
+@@ -379,3 +401,3 @@
+     std::mutex m_;
+-    std::atomic<std::uint64_t> sent_{0}, seen_{0};
++    std::atomic<std::uint64_t> sent_{0}, seen_{0}, stop_at_{0};
+     std::uint64_t written_ = 0;
