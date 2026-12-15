@@ -24,7 +24,7 @@ internal static class WrcRecomp
         "WrcRecomp.exe [--disc PATH] [--data-dir PATH] [--setup-dir PATH]\n" +
         "              [--prepare | --inspect-disc | --direct]\n" +
         "              [--fullscreen | --windowed] [--widescreen]\n" +
-        "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4]\n" +
+        "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4|auto]\n" +
         "              [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]\n" +
         "              [--frame-limit N] [--headless] [--no-save]\n\n" +
         "Choose a retail PlayStation 2 ISO. The launcher builds the runner locally.\n" +

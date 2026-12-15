@@ -86,3 +86,9 @@ Keep disc images, extracted files, generated code, runners, saves, and test capt
 ## Controller layout
 
 In RecompLauncher, choose **Controller layout → Racing triggers**, or launch with `--controller-layout racing-triggers`. The right trigger sends pressure to PS2 Cross and the left trigger sends pressure to PS2 Square. The original face buttons still work at full pressure. The game must use Cross and Square for acceleration and braking to use this preset. The classic layout maps the physical triggers to PS2 L2 and R2. With the racing layout, the keyboard can still send L2 and R2. This preset uses analog triggers on SDL-compatible controllers.
+
+## Auto Scale in development builds
+
+Choose Auto under Internal resolution or pass `--render-scale auto` to the Windows executable or Linux AppImage. The game starts at 2x. When two consecutive one-second windows exceed the frame budget by more than 3% at the median, the renderer requests 1x once for the rest of that session. A gap above 100 ms resets the measurement. The next launch starts at 2x again. Manual scales 1 to 4 remain available. On Intel Vulkan the native program set includes the specialized raster and texture decode paths.
+
+Auto Scale changes rendering cost. Initial EE translation and VU compilation still require Easy Setup. A saved state alone does not include that cache.

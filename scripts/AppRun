@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=gs-native32-11
+runner_revision=gs-native32-12
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -16,7 +16,7 @@ WRC: Rally Evolved Recomp
 AppRun --disc PATH [--data-dir PATH] [--setup-dir PATH]
        [--prepare | --inspect-disc | --direct]
        [--fullscreen | --windowed] [--widescreen]
-       [--window-size WIDTHxHEIGHT] [--render-scale 1..4]
+       [--window-size WIDTHxHEIGHT] [--render-scale 1..4|auto]
        [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]
 
 Supply a retail PlayStation 2 DVD ISO. The launcher builds the runner locally.
@@ -48,7 +48,7 @@ done
 
 [[ $direct == 0 || $mode == play ]] || fail 2 '--direct is a play option.'
 [[ -z "$size" || "$size" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || fail 2 'Use a window size such as 1920x1080.'
-[[ -z "$scale" || "$scale" =~ ^[1-4]$ ]] || fail 2 'Render scale must be between 1 and 4.'
+[[ -z "$scale" || "$scale" == auto || "$scale" =~ ^[1-4]$ ]] || fail 2 'Choose auto or a render scale from 1 to 4.'
 case "$controller" in
     wheel-trace) controller=wheel; export PS2_WHEEL_FFB=trace ;;
     wheel-ffb) controller=wheel; export PS2_WHEEL_FFB=1 ;;
@@ -166,7 +166,12 @@ if [[ $serial == SCES-53247 && -z ${PS2_INTERP_RANGE:-} ]]; then
 fi
 export PS2_EE_CXX="${PS2_EE_CXX:-$CXX}" PS2_VU_CXX="${PS2_VU_CXX:-$CXX}"
 if [[ -n "$size" ]]; then export PS2_WINDOW_SIZE="$size"; fi
-if [[ -n "$scale" ]]; then export PS2_SCALE="$scale"; fi
+if [[ "$scale" == auto ]]; then
+    scale=2
+    export PS2_SCALE=2 PS2_AUTO_SCALE=1
+elif [[ -n "$scale" ]]; then
+    export PS2_SCALE="$scale" PS2_AUTO_SCALE=0
+fi
 if [[ -n "$controller" ]]; then export PS2_PAD_PROFILE="$controller"; fi
 args=(--disc "$disc" --game-dir "$data" --no-record)
 if [[ "$video" == PAL ]]; then args+=(--pal); else args+=(--ntsc); fi

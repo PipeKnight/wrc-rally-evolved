@@ -1,0 +1,232 @@
+diff --git a/host/auto_scale.hpp b/host/auto_scale.hpp
+new file mode 100644
+--- /dev/null
++++ b/host/auto_scale.hpp
+@@ -0,0 +1,31 @@
++#pragma once
++#include <algorithm>
++#include <array>
++#include <cmath>
++
++// Use independent one-second windows. Ignore loading stalls and pauses.
++// A single downward step per launch avoids repeated VRAM reallocations.
++class AutoScale {
++    std::array<double, 256> samples{};
++    unsigned count = 0, slow = 0;
++    double elapsed = 0;
++public:
++    bool enabled = false;
++    bool observe(double ms, bool pal) {
++        if (!enabled) return false;
++        if (!(ms > 0 && ms <= 100) || count == samples.size()) {
++            elapsed = count = slow = 0;
++            return false;
++        }
++        samples[count++] = ms;
++        elapsed += ms;
++        if (elapsed < 1000) return false;
++        std::sort(samples.begin(), samples.begin() + count);
++        const double median = (samples[(count - 1) / 2] + samples[count / 2]) * 0.5;
++        slow = median > 1030.0 / (pal ? 50 : 60) ? slow + 1 : 0;
++        elapsed = count = 0;
++        if (slow < 2) return false;
++        enabled = false;
++        return true;
++    }
++};
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1,3 +1,4 @@
++#include "auto_scale.hpp"
+ #include "window.hpp"
+ #include "big_stack_thread.hpp"
+ #include "stick_map.hpp"
+@@ -156,6 +157,9 @@
+ int g_stick_step[2] = {};  // the left stick moving the highlight: -1 up, 1 down, 0 near the middle
+ // The inner resolution (PS2_SCALE): the one of this run, and the one keys.ini holds for the next start (the menu changes that one).
+ int g_scale_now = 1, g_scale_next = 1;
++AutoScale g_auto_scale;
++bool g_scale_transient = false;
++int g_menu_scale = 0;
+ bool g_scale_locked = false;  // PS2_SCALE was set before the start: keys.ini does not count
+ // The filter of upscaled 2D art (PS2_SHARP_2D: 0 soft, 1 sharp, 2 sharpest), the same way: this run's and keys.ini's for the next start.
+ int g_sharp_now = 1, g_sharp_next = 1;
+@@ -917,7 +921,7 @@
+         quickmenu::Values v;
+         v.look = keymap::look_name(g_look);
+         v.scale_now = g_scale_now;
+-        v.scale_next = g_scale_next;
++        v.scale_next = g_menu_scale ? g_menu_scale : g_scale_next;
+         v.scale_locked = false;
+         v.sharp_now = g_sharp_now;
+         v.sharp_next = g_sharp_next;
+@@ -999,6 +1003,16 @@
+ 
+ void close_menu(const char *why) {
+     if (!g_menu.is_open()) return;
++    // Apply just the final choice. Intermediate F1 values can each trigger a shader build.
++    if (g_menu_scale) {
++        g_auto_scale.enabled = g_scale_transient = false;
++        g_keys.scale = g_scale_now = g_scale_next = g_menu_scale;
++        g_menu_scale = 0;
++        if (static_cast<int>(ps2::video_scale()) != g_scale_next)
++            ps2::set_video_scale(static_cast<std::uint32_t>(g_scale_next));
++        rewrite_keys_file([](const std::string &t) { return keymap::with_scale(t, g_scale_next); }, "resolution");
++        std::fprintf(stderr, "[menu] applied final resolution %dx\n", g_scale_next);
++    }
+     g_menu.close();
+     g_block_input[0] = g_block_input[1] = true;
+     menu_paint();  // takes the panel away (shown at once, before the game's next picture)
+@@ -1099,12 +1113,9 @@
+         return;
+     case Command::look: cycle_look(step); break;
+     case Command::scale:
+-        g_scale_now = g_scale_next = (static_cast<int>(ps2::video_scale()) - 1 + step + 4) % 4 + 1;
+-        ps2::set_video_scale(static_cast<std::uint32_t>(g_scale_next));
+-        g_keys.scale = g_scale_next;
+-        rewrite_keys_file([](const std::string &t) { return keymap::with_scale(t, g_scale_next); }, "resolution");
+-        set_notice("Resolution " + std::to_string(g_scale_next) + "x" + (g_scale_locked ? " (PS2_SCALE still sets the next start)" : ""));
+-        std::fprintf(stderr, "[menu] resolution switched live to %dx\n", g_scale_next);
++        g_menu_scale = ((g_menu_scale ? g_menu_scale : static_cast<int>(ps2::video_scale())) - 1 + step + 4) % 4 + 1;
++        set_notice("Resolution " + std::to_string(g_menu_scale) + "x on menu close" +
++                   (g_scale_locked ? " (launch settings still apply next time)" : ""));
+         break;
+     case Command::sharp_2d:
+         if (g_sharp_locked) {
+@@ -1542,7 +1553,19 @@
+     static double cpu_start = 0.0, gpu_start = 0.0;
+     const std::uint64_t now = SDL_GetPerformanceCounter();
+     const int cur_scale = static_cast<int>(ps2::video_scale());
+-    if (cur_scale != g_scale_now) {
++    static std::uint64_t previous = 0;
++    if (g_auto_scale.enabled && cur_scale == 2 && g_gpu_present) {
++        const double dt = previous && !g_menu.is_open() ? (now - previous) * 1000.0 / SDL_GetPerformanceFrequency() : 0;
++        previous = now;
++        if (g_auto_scale.observe(dt, ps2::g_options.pal)) {
++            g_scale_transient = true;
++            ps2::set_video_scale(1);
++            std::fprintf(stderr, "[video] Auto scale requested 1x after sustained slow refreshes\n");
++        }
++    }
++    if (cur_scale != g_scale_now && g_scale_transient) {
++        g_scale_now = g_scale_next = cur_scale;
++    } else if (cur_scale != g_scale_now) {
+         g_scale_now = g_scale_next = g_keys.scale = cur_scale;
+         rewrite_keys_file([cur_scale](const std::string &t) { return keymap::with_scale(t, cur_scale); }, "resolution");
+     }
+@@ -1888,6 +1911,8 @@
+     }
+     g_scale_now = std::clamp(std::atoi(ps2::os::env("PS2_SCALE").c_str()), 1, 4);
+     g_scale_next = g_scale_now;
++    g_auto_scale.enabled = g_scale_now == 2 && ps2::os::env("PS2_AUTO_SCALE") == "1";
++    if (g_auto_scale.enabled) std::fprintf(stderr, "[video] Auto scale starts at 2x\n");
+     ps2::set_video_scale(static_cast<std::uint32_t>(g_scale_now));
+     // the 2D art filter the same way: PS2_SHARP_2D, else the 'sharp_2d' line of keys.ini, else sharp (gpu.cpp reads it at its start)
+     g_sharp_locked = !ps2::os::env("PS2_SHARP_2D").empty();
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -4855,7 +4855,42 @@
+     return true;
+ }
+ 
+-static bool compile_pipelines();
++static bool compile_pipelines(std::uint32_t scale);
++
++// Keep the fallback programs on the same device and pipeline layout.
++// Only Auto pays the additional compilation cost at initialization.
++struct NativePrograms {
++    WGPUComputePipeline plain[kPipelines]{};
++    WGPUComputePipeline native32[2]{}, triangles[2]{};
++    WGPUComputePipeline mip{}, strips{}, strips_mip{};
++    bool ready = false;
++    void exchange() {
++        if (g_raster_mip_thread) {
++            if (g_raster_mip_thread->joinable()) g_raster_mip_thread->join();
++            delete g_raster_mip_thread;
++            g_raster_mip_thread = nullptr;
++        }
++        g_raster_mip_ready.store(true, std::memory_order_release);
++        for (int i = 0; i < kPipelines; ++i) std::swap(plain[i], g_pipelines[i]);
++        for (int i = 0; i < 2; ++i) {
++            std::swap(native32[i], g_raster_native32[i]);
++            std::swap(triangles[i], g_raster_native_tri[i]);
++        }
++        std::swap(mip, g_raster_mip);
++        std::swap(strips, g_raster_strips);
++        std::swap(strips_mip, g_raster_strips_mip);
++    }
++    void clear() {
++        for (auto &p : plain) if (p) wgpuComputePipelineRelease(p);
++        for (auto &p : native32) if (p) wgpuComputePipelineRelease(p);
++        for (auto &p : triangles) if (p) wgpuComputePipelineRelease(p);
++        if (mip) wgpuComputePipelineRelease(mip);
++        if (strips) wgpuComputePipelineRelease(strips);
++        if (strips_mip) wgpuComputePipelineRelease(strips_mip);
++        *this = {};
++    }
++};
++static NativePrograms native_programs;
+ 
+ bool init(Mode m) {
+     if (m == Mode::off) return false;
+@@ -5020,7 +5055,15 @@
+     pld.bindGroupLayouts = &g_layout;
+     g_pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
+ 
+-    if (!compile_pipelines()) return false;
++    native_programs.clear();
++    if (g_scale == 2 && os::env("PS2_AUTO_SCALE") == "1" &&
++        !hw::enabled() && !g_bench.configured && os::env("PS2_GS_SHADER").empty()) {
++        native_programs.ready = compile_pipelines(1);
++        native_programs.exchange();
++        if (!native_programs.ready) native_programs.clear();
++        else std::fprintf(stderr, "[gpu] Auto scale prepared native programs\n");
++    }
++    if (!compile_pipelines(g_scale)) return false;
+     ensure_capacity();
+     if (hw::enabled() && !g_bench.configured && os::env("PS2_GPU_HW_LIVE") != "0") {  // PS2_GPU_HW=1 without the bench draws the running game's plain shapes on the card
+         hw::Context hc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_cache, g_layout, {}, kUpload, kLoadClut, kRaster, kDecode, kSnapshot, g_scale, nullptr, bytes_of_vram(), kGsShader};
+@@ -5031,7 +5074,7 @@
+     return true;
+ }
+ 
+-static bool compile_pipelines() {
++static bool compile_pipelines(std::uint32_t requested_scale) {
+     // PS2_GS_SHADER=<file>: use this WGSL text instead of the built-in one (shader experiments without a rebuild)
+     std::string shader_text;
+     if (const std::string path = os::env("PS2_GS_SHADER"); !path.empty()) {
+@@ -5086,7 +5129,7 @@
+     const bool has_strips = shader_text.empty() || shader_text.find("override STRIPS") != std::string::npos;
+     const bool has_split = shader_text.empty() || shader_text.find("override SPLIT") != std::string::npos;
+     const bool has_decode_tiles = shader_text.empty() || shader_text.find("override DECODE_TILES") != std::string::npos;
+-    const bool decode_tiles = g_intel_vulkan && g_scale == 1 && has_decode_tiles;
++    const bool decode_tiles = g_intel_vulkan && requested_scale == 1 && has_decode_tiles;
+     if (decode_tiles) std::fprintf(stderr, "[gpu] texture decode in 8 x 8 tiles\n");
+     if (g_split && !has_split) {  // a shader from a file without SPLIT: whole tiles
+         std::fprintf(stderr, "[gpu] the shader has no SPLIT, so every tile is drawn by one workgroup\n");
+@@ -5100,7 +5143,7 @@
+         g_strips = false;
+         tiles::configure(static_cast<int>(g_scale), g_tile, false);
+     }
+-    const int scale = static_cast<int>(g_scale), tile = g_tile;
++    const int scale = static_cast<int>(requested_scale), tile = g_tile;
+     const std::uint32_t sharp = g_sharp_2d;
+     const bool edges = g_scale_edges;
+     // `mip`: the draw program that reads mipmap levels (HAS_MIP in gs.wgsl); without it the program is the plain one. `strips`: the draw program for
+@@ -6274,7 +6317,13 @@
+         g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
+     }
+ 
+-    compile_pipelines();
++    if (g_scale == 1 && native_programs.ready) {
++        native_programs.exchange();
++        native_programs.clear();
++        std::fprintf(stderr, "[gpu] Auto scale reused native programs\n");
++    } else {
++        compile_pipelines(g_scale);
++    }
+ 
+     g_have_previous = false;
+     write_state(base_vram, 1, {});
