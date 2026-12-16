@@ -39,7 +39,8 @@
       "in": "args",
       "choices": [
         { "label": "4:3", "args": [] },
-        { "label": "Request 16:9", "args": ["--widescreen"] }
+        { "label": "Request 16:9", "args": ["--widescreen"] },
+        { "label": "Wide race camera (fit window)", "args": ["--wide-camera"] }
       ]
     },
     {

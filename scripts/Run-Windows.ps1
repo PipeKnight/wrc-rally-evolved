@@ -17,6 +17,7 @@ param(
     [switch]$Direct,
     [switch]$Fullscreen,
     [switch]$Widescreen,
+    [switch]$WideCamera,
     [switch]$Headless,
     [switch]$NoSave
 )
@@ -26,7 +27,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-19'
+$runnerRevision = 'gs-native32-20'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -136,7 +137,8 @@ try {
         'ps2-native-recomp-z-sample-spans.patch',
         'ps2-native-recomp-z-vram-scale.patch',
         'ps2-native-recomp-z-ee-interactive.patch', 'ps2-native-recomp-z-headless-exit.patch',
-        'ps2-native-recomp-z-wrc-cache-only.patch') {
+        'ps2-native-recomp-z-wrc-cache-only.patch',
+        'ps2-native-recomp-z-wrc-wide-camera.patch') {
         if ($Direct) { break }
         $patch = Join-Path $root "patches/$patchName"
         $reverseOptions = @('--check', '--reverse', '--no-index')
@@ -159,6 +161,12 @@ try {
             & $git -C $backend apply @reverseOptions $patch 2>$null
             $applied = $LASTEXITCODE -eq 0
             # The SDL change replaces one condition in the original window hook.
+            # The wide camera extends the cache-only draw hook.
+            if (!$applied -and $patchName -eq 'ps2-native-recomp-z-wrc-cache-only.patch') {
+                $widePatch = Join-Path $root 'patches/ps2-native-recomp-z-wrc-wide-camera.patch'
+                & $git -C $backend apply --check --reverse --no-index $widePatch 2>$null
+                $applied = $LASTEXITCODE -eq 0
+            }
             if (!$applied -and $patchName -eq 'ps2-native-recomp-z-auto-scale.patch') {
                 $presentPatch = Join-Path $root 'patches/ps2-native-recomp-z-sdl-auto-scale.patch'
                 & $git -C $backend apply --check --reverse --no-index $presentPatch 2>$null
@@ -306,10 +314,11 @@ try {
         if ($null -eq $env:PS2_GPU_SUBMIT_THREAD) { $env:PS2_GPU_SUBMIT_THREAD = '1' }
     }
     if ($WindowSize) { $env:PS2_WINDOW_SIZE = $WindowSize }
+    if ($WideCamera) { $env:PS2_WIDE_CAMERA = "1" }
     $runnerArgs = @('--disc', $discUnix, '--game-dir', $player, '--no-record')
     if (!$Headless) { $runnerArgs += '--window' }
     if ($Fullscreen) { $runnerArgs += '--fullscreen' }
-    if ($Widescreen) { $runnerArgs += '--widescreen' }
+    if ($Widescreen -or $WideCamera) { $runnerArgs += '--widescreen' }
     $runnerArgs += if ($identity.video -eq 'PAL') { '--pal' } else { '--ntsc' }
     if (!$NoSave) { $runnerArgs += '--memcard', (Join-Path $player ("wrc-" + $identity.serial.ToLowerInvariant() + '.ps2')) }
     if ($FrameLimit) { $runnerArgs += '--frames', $FrameLimit.ToString() }

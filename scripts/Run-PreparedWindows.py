@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
-RUNNER_REVISION = "gs-native32-19"
+RUNNER_REVISION = "gs-native32-20"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
 INSPECTOR = Path(__file__).with_name("Inspect-Disc.py")
 
@@ -36,7 +36,7 @@ def report_video(log_path, requested):
         fields["requested-scale"] = requested
     patterns = (
         ("window", rb"\[video\] requested [0-9]+x[0-9]+, SDL ([0-9]{1,5}x[0-9]{1,5}), .*"),
-        ("viewport", rb"\[video\] surface [0-9]+x[0-9]+, viewport ([0-9.]{3,10}x[0-9.]{3,10}) at [0-9.,-]+, aspect (4:3|16:9)"),
+        ("viewport", rb"\[video\] surface [0-9]+x[0-9]+, viewport ([0-9.]{3,10}x[0-9.]{3,10}) at [0-9.,-]+, aspect (4:3|16:9|wide-camera)"),
         ("render", rb"\[video\] render ([1-4]x) ([0-9]{1,5}x[0-9]{1,5})"),
         ("api", rb"\[gpu\] graphics API: (Vulkan|Direct3D 12|D3D12|DX12|Metal|OpenGL)(?: .*)?"),
         ("auto-start", rb"\[video\] Auto scale starts at (2x)"),
@@ -132,7 +132,9 @@ def launch(args, disc, backend, identity, slot):
         command.append("--window")
     if args.Fullscreen:
         command.append("--fullscreen")
-    if args.Widescreen:
+    if getattr(args, "WideCamera", False):
+        env["PS2_WIDE_CAMERA"] = "1"
+    if args.Widescreen or getattr(args, "WideCamera", False):
         command.append("--widescreen")
     if not args.NoSave:
         command.extend(("--memcard", str(player / f"wrc-{identity['serial'].lower()}.ps2")))
@@ -158,7 +160,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for path in ("Disc", "DataDirectory", "SetupDirectory"):
         parser.add_argument(f"-{path}", required=True, type=Path)
-    for flag in ("Fullscreen", "Widescreen", "Headless", "NoSave"):
+    for flag in ("Fullscreen", "Widescreen", "WideCamera", "Headless", "NoSave"):
         parser.add_argument(f"-{flag}", action="store_true")
     parser.add_argument("-WindowSize")
     parser.add_argument("-Presentation", type=str.lower, choices=("standard", "sdl"))

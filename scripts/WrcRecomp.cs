@@ -17,13 +17,13 @@ using System.Windows.Forms;
 
 internal static class WrcRecomp
 {
-    internal const string Version = "0.2.9";
+    internal const string Version = "0.2.10";
     private const string Backend = "ps2-native-recomp-157e1781de61c1b338986a8f6350024838c048f1.zip";
     private const string Help =
         "WRC: Rally Evolved Recomp\n\n" +
         "WrcRecomp.exe [--disc PATH] [--data-dir PATH] [--setup-dir PATH]\n" +
         "              [--prepare | --inspect-disc | --direct]\n" +
-        "              [--fullscreen | --windowed] [--widescreen]\n" +
+        "              [--fullscreen | --windowed] [--widescreen] [--wide-camera]\n" +
         "              [--presentation standard|sdl] [--vsync auto|on|off]\n" +
         "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4|auto]\n" +
         "              [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]\n" +
@@ -170,6 +170,7 @@ internal static class WrcRecomp
                 case "--direct": direct = true; break;
                 case "--fullscreen": fullscreen = true; break;
                 case "--windowed": fullscreen = false; break;
+                case "--wide-camera": options.Add("-WideCamera"); break;
                 case "--widescreen": options.Add("-Widescreen"); break;
                 case "--no-save": options.Add("-NoSave"); break;
                 case "--headless": options.Add("-Headless"); break;
