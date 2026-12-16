@@ -1,0 +1,17 @@
+--- a/host/stretch.cpp
++++ b/host/stretch.cpp
+@@ -220,3 +220,3 @@
+ 
+-constexpr double kTrimSeconds = 0.3;   // a level that is off is brought back over this long
++constexpr double kTrimSeconds = 0.9;   // correct the queue gradually across frame-sized bursts
+ constexpr double kLevelTau = 0.12;     // smoothing of the level the controller looks at (it climbs and falls by 13 ms with every burst)
+@@ -310,5 +310,6 @@
+     // A blocked frame is invisible to frame_gap_ until the producer returns.
+-    // Spend the remaining samples more slowly after one missed PAL refresh.
+-    // Normal cadence and a held game retain their existing behavior.
+-    if (last >= 0.0 && now - last > 0.022 && waiting_ms < config_.pace_ms) {
++    // Allow the observed frame interval plus 2 ms of jitter. A steady 40 FPS
++    // producer is on time at 25 ms. Never wait beyond two PAL frames.
++    const double overdue = std::clamp(gap + 0.002, 0.022, 0.040);
++    if (last >= 0.0 && now - last > overdue && waiting_ms < config_.pace_ms) {
+         const double usable = std::max(0.0, waiting_ms - kFloorMs);

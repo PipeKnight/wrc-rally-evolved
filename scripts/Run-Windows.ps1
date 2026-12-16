@@ -110,6 +110,7 @@ try {
         'ps2-native-recomp-wheel2-feedback.patch', 'ps2-native-recomp-wheel3-status.patch',
         'ps2-native-recomp-windows-zip-times.patch', 'ps2-native-recomp-z-audio-stall.patch',
         'ps2-native-recomp-z-audio-start.patch',
+        'ps2-native-recomp-z-audio-tempo.patch',
         'ps2-native-recomp-z-card-write.patch', 'ps2-native-recomp-z-picture-filters.patch',
         'ps2-native-recomp-z-sound-headroom.patch',
         'ps2-native-recomp-z-log-exit.patch',
@@ -145,6 +146,12 @@ try {
             $ErrorActionPreference = 'Continue'
             & $git -C $backend apply @reverseOptions $patch 2>$null
             $applied = $LASTEXITCODE -eq 0
+            # The tempo patch extends the stall guard on a reused backend.
+            if (!$applied -and $patchName -eq 'ps2-native-recomp-z-audio-stall.patch') {
+                $tempoPatch = Join-Path $root 'patches/ps2-native-recomp-z-audio-tempo.patch'
+                & $git -C $backend apply --check --reverse --no-index $tempoPatch 2>$null
+                $applied = $LASTEXITCODE -eq 0
+            }
             # The final headless exit patch extends only the host part of the VU drain.
             if (!$applied -and $patchName -eq 'ps2-native-recomp-vu1-setup-drain.patch') {
                 $exitPatch = Join-Path $root 'patches/ps2-native-recomp-z-headless-exit.patch'
