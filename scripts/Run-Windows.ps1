@@ -124,6 +124,7 @@ try {
         'ps2-native-recomp-z-intel-dx12-draw.patch',
         'ps2-native-recomp-z-parallel-draw.patch',
         'ps2-native-recomp-z-auto-scale.patch',
+        'ps2-native-recomp-z-sdl-auto-scale.patch',
         'ps2-native-recomp-z-ee-interactive.patch', 'ps2-native-recomp-z-headless-exit.patch',
         'ps2-native-recomp-z-wrc-cache-only.patch') {
         if ($Direct) { break }
@@ -147,6 +148,15 @@ try {
             $ErrorActionPreference = 'Continue'
             & $git -C $backend apply @reverseOptions $patch 2>$null
             $applied = $LASTEXITCODE -eq 0
+            # The SDL change replaces one condition in the original window hook.
+            if (!$applied -and $patchName -eq 'ps2-native-recomp-z-auto-scale.patch') {
+                $presentPatch = Join-Path $root 'patches/ps2-native-recomp-z-sdl-auto-scale.patch'
+                & $git -C $backend apply --check --reverse --no-index $presentPatch 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                    & $git -C $backend apply --check --reverse --no-index '--exclude=host/window.cpp' $patch 2>$null
+                    $applied = $LASTEXITCODE -eq 0
+                }
+            }
             # The tempo patch extends the stall guard on a reused backend.
             if (!$applied -and $patchName -eq 'ps2-native-recomp-z-audio-stall.patch') {
                 $tempoPatch = Join-Path $root 'patches/ps2-native-recomp-z-audio-tempo.patch'

@@ -103,6 +103,17 @@ if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; 
     [[ $direct == 0 ]] || fail 3 'Run --prepare with this disc before using --direct.'
     if [[ $mode == prepare ]]; then echo 'progress 0.15 Building the native runner'; fi
     for patch in "$support"/patches/*.patch; do
+        # The SDL condition supersedes the original window hook only.
+        if [[ ${patch##*/} == ps2-native-recomp-z-auto-scale.patch ]] &&
+            git -C "$backend" apply --reverse --check --no-index "$support/patches/ps2-native-recomp-z-sdl-auto-scale.patch" >/dev/null 2>&1 &&
+            git -C "$backend" apply --reverse --check --no-index --exclude=host/window.cpp "$patch" >/dev/null 2>&1; then
+            continue
+        fi
+        # The final tempo guard supersedes part of the original stall patch.
+        if [[ ${patch##*/} == ps2-native-recomp-z-audio-stall.patch ]] &&
+            git -C "$backend" apply --reverse --check --no-index "$support/patches/ps2-native-recomp-z-audio-tempo.patch" >/dev/null 2>&1; then
+            continue
+        fi
         # On repeat setup the status patch has changed the USB host header.
         case "${patch##*/}" in
             ps2-native-recomp-racing-triggers.patch|ps2-native-recomp-wheel.patch|ps2-native-recomp-wheel2-feedback.patch)

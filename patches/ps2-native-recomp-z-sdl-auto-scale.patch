@@ -1,0 +1,11 @@
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1594,5 +1594,7 @@
+     const int cur_scale = static_cast<int>(ps2::video_scale());
+     static std::uint64_t previous = 0;
+-    if (g_auto_scale.enabled && cur_scale == 2 && g_gpu_present) {
++    // SDL can present pictures rendered by the same scaled GPU backend.
++    if (g_auto_scale.enabled && cur_scale == 2 &&
++        (g_gpu_present || ps2::os::env("PS2_SDL_RENDERER") == "1")) {
+         const double dt = previous && !g_menu.is_open() ? (now - previous) * 1000.0 / SDL_GetPerformanceFrequency() : 0;
+         previous = now;
