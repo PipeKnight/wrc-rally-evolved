@@ -1,0 +1,25 @@
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -91,2 +91,4 @@
+ SDL_AudioDeviceID g_audio = 0;
++// Only the emulation thread counts completed presents after device setup.
++unsigned g_audio_start_frames = 0;
+ ps2sound::SoundPipe *g_pipe = nullptr;  // the game's sound: pushed by the emulation thread, played (and stretched) by the device thread, host/stretch.hpp
+@@ -1501,2 +1503,9 @@
+ void pace() {
++    // The first blocking readback can land after five frames. Keep the first
++    // samples queued until that present returns, then resume normal pacing.
++    // Always release before the queue can reach the clock pacing ceiling.
++    if (g_audio_start_frames && (--g_audio_start_frames == 0 || g_pipe->queued_ms() >= 135.0)) {
++        g_audio_start_frames = 0;
++        SDL_PauseAudioDevice(g_audio, 0);
++    }
+     if (no_limit()) return;
+@@ -2011,3 +2020,6 @@
+                                                           : "stretching is off: the sound is played as it comes, with silence where the game was too slow");
+-        SDL_PauseAudioDevice(g_audio, 0);
++        if (config.stretch && !audio_paced() && !no_limit() && ps2::os::env("PS2_AUDIO_WAIT_VIDEO") != "0")
++            g_audio_start_frames = 6;
++        else
++            SDL_PauseAudioDevice(g_audio, 0);
+         ps2::set_audio_sink(queue_audio);
