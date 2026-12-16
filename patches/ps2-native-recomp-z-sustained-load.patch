@@ -1,17 +1,50 @@
 --- a/host/window.cpp
 +++ b/host/window.cpp
-@@ -1599,5 +1599,13 @@
+@@ -1599,5 +1599,16 @@
          const double dt = previous && !g_menu.is_open() ? (now - previous) * 1000.0 / SDL_GetPerformanceFrequency() : 0;
          previous = now;
 -        if (g_auto_scale.observe(dt, ps2::g_options.pal)) {
 +        // The ordinary median ignores intervals over 100 ms as loading stalls.
 +        // Repeated very slow refreshes can empty the audio queue before it reacts.
-+        static unsigned severe = 0, overload = 0;
++        static unsigned severe = 0, overload = 0, extreme = 0;
 +        const double budget = 1000.0 / (ps2::g_options.pal ? 50 : 60);
 +        severe = dt >= 4 * budget && dt <= 250 ? severe + 1 : 0;
 +        // Fall back before two median windows when speed stays below half.
 +        overload = dt >= 2 * budget && dt <= 250 ? overload + 1 : 0;
-+        if (severe >= 5 || overload >= 12 || g_auto_scale.observe(dt, ps2::g_options.pal)) {
++        extreme = dt >= 6 * budget && dt <= 250 ? extreme + 1 : 0;
++        // Briefly cover the three in-flight readbacks while Auto Scale recovers.
++        if (extreme >= 2 && g_pipe) g_pipe->cover_scale_change(audio_seconds());
++        if (extreme >= 3 || severe >= 5 || overload >= 12 || g_auto_scale.observe(dt, ps2::g_options.pal)) {
 +            g_auto_scale.enabled = false;
              g_scale_transient = true;
              ps2::set_video_scale(1);
+@@ -2061,3 +2064,6 @@
+     if (const double limit = std::atof(stretch_max.c_str()); limit >= 1.5 && limit <= 20.0) config.max_ratio = limit;
++    const bool automatic = g_auto_scale.enabled && stretch_max.empty() && config.stretch;
++    if (automatic) config.max_ratio = 8.0;
+     static ps2sound::SoundPipe pipe(config);
++    if (automatic) pipe.enable_scale_recovery();
+     g_pipe = &pipe;
+--- a/host/stretch.hpp
++++ b/host/stretch.hpp
+@@ -124,2 +124,7 @@
+     const PipeConfig &config() const { return config_; }
++    void enable_scale_recovery() { scale_deadline_.store(0.0, std::memory_order_relaxed); }
++    void cover_scale_change(double now) {
++        if (scale_deadline_.load(std::memory_order_relaxed) >= 0.0)
++            scale_deadline_.store(now + 0.8, std::memory_order_relaxed);
++    }
+     // The sound the stretcher made (no silence added where it ran dry), and everything the speaker got (silence included).
+@@ -137,2 +142,3 @@
+     PipeConfig config_;
++    std::atomic<double> scale_deadline_{-1.0};
+     Stretcher stretcher_;
+--- a/host/stretch.cpp
++++ b/host/stretch.cpp
+@@ -305,3 +305,5 @@
+     const double rate = rate_.load(std::memory_order_relaxed), gap = frame_gap_.load(std::memory_order_relaxed);
+-    const double last = last_push_.load(std::memory_order_relaxed), s_min = 1.0 / config_.max_ratio;
++    const double last = last_push_.load(std::memory_order_relaxed);
++    const double deadline = scale_deadline_.load(std::memory_order_relaxed);
++    const double s_min = 1.0 / (deadline >= 0.0 && now >= deadline ? 5.0 : config_.max_ratio);
+     if (last >= 0.0 && now - last > kHeld) return 1.0;  // the game is held (a window dragged, a message box): what is left plays out at the plain speed
