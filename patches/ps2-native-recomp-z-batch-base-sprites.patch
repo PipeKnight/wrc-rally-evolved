@@ -1,0 +1,31 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -2932,9 +2932,5 @@
+             const auto written = [&](const Range &t) { return (!fb_untouched && t.overlaps(b.fb_range.lo, b.fb_range.hi)) || (b.zwrite && !z_untouched && t.overlaps(b.z_range.lo, b.z_range.hi)); };
+             int rect[4];
+-            if (written(tex) && cache.mip_top) {
+-                // The rectangle and word-set tests below know only the base level: a shape that reads other levels too is cut off whenever any level was drawn on.
+-                g_why = kWhyTexel;
+-                emit_all();
+-            } else if (written(tex)) {
++            if (written(tex)) {
+                 // The tests below are page and box tests. A sprite that reads the memory of the frame in another layout (indices of 8 bits read as the pixels of 32 bits, a
+                 // texture window with wrap mode 3) is cut off by them although it often touches no word that an earlier shape wrote: exact_clear looks at the words.
+@@ -2944,6 +2940,15 @@
+                     return exact_clear(rec, setup, minx, miny, maxx, maxy, reads) && !(b.zwrite && !z_untouched && reads.overlaps(b.z_range.lo, b.z_range.hi));
+                 };
+-                if (!texel_rect(setup, v, count, prim, fst, rect)) {
+-                    if (!exact_ok || !exact_join()) {
++                if (cache.mip_top || !texel_rect(setup, v, count, prim, fst, rect)) {
++                    // With fixed UVs the shader sets Q to 1. Negative TEX1 bias
++                    // then selects only level zero, even with mipmaps enabled.
++                    // Keep the original mip and snapshot data. Only relax the
++                    // batch boundary when the word and depth tests both pass.
++                    static const bool batch_base = os::env("PS2_BATCH_BASE_SPRITES") != "0";
++                    const bool base_only = !cache.mip_top ||
++                        (batch_base && g_scale == 1 && !g_live && !hw::enabled() &&
++                         fst && region_repeat(setup) && (cache.mip[0] & 0x08000000u) &&
++                         (flags & 16384u) && (cache.mip[0] & 16u));
++                    if (!exact_ok || !base_only || !exact_join()) {
+                         g_why = kWhyTexel;
+                         emit_all();
