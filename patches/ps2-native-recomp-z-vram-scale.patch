@@ -13,7 +13,7 @@
 +        os::env("PS2_GPU_SCALE_COPY") != "0") {
 +        WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
 +        if (wgpuAdapterGetInfo(g_adapter, &info) == WGPUStatus_Success) {
-+            on_device = info.backendType == WGPUBackendType_D3D12 &&
++            on_device = (info.backendType == WGPUBackendType_D3D12 || info.backendType == WGPUBackendType_Vulkan) &&
 +                        info.adapterType == WGPUAdapterType_IntegratedGPU;
 +            wgpuAdapterInfoFreeMembers(info);
 +        }
