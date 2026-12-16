@@ -1,0 +1,58 @@
+--- a/runtime/include/ps2/video.hpp
++++ b/runtime/include/ps2/video.hpp
+@@ -1,4 +1,28 @@
+ #pragma once
+ #include <cstdint>
++#include <atomic>
++#include <string>
++
++// Publish the last GPU display command as a single value across render and
++// window threads. A requested scale may still be pending or may have failed.
++namespace ps2::render_extent {
++inline std::atomic<std::uint64_t> current{0};
++
++inline void observe(std::uint32_t width, std::uint32_t height, std::uint32_t scale) {
++    if (!width || !height || !scale || width > 65535 || height > 65535) return;
++    const auto value = (std::uint64_t{scale} << 32) | (std::uint64_t{width} << 16) | height;
++    if (current.load(std::memory_order_relaxed) == value) return;
++    current.store(value, std::memory_order_relaxed);
++}
++
++inline std::string read() {
++    const auto value = current.load(std::memory_order_relaxed);
++    if (!value) return {};
++    const auto scale = value >> 32;
++    const auto width = (value >> 16) & 65535;
++    const auto height = value & 65535;
++    return std::to_string(scale) + "x " + std::to_string(width * scale) + "x" + std::to_string(height * scale);
++}
++}  // namespace ps2::render_extent
+ 
+ namespace ps2 {
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1679,4 +1679,16 @@
+                   (cpu - cpu_start) / seconds * 100.0, (gpu - gpu_start) / (seconds * 10.0), resident_mb(), queued, stretched);
+     g_speed_title = title;
++    const auto extent = ps2::render_extent::read();
++    if (!extent.empty()) {
++        g_speed_title += "  |  " + extent;
++        // Limit size changes in the log for games that alternate display modes.
++        static std::string previous_extent;
++        static unsigned changes = 0;
++        if (extent != previous_extent) {
++            if (changes++ < 16 || previous_extent.empty() || previous_extent.front() != extent.front())
++                std::fprintf(stderr, "[video] render %s\n", extent.c_str());
++            previous_extent = extent;
++        }
++    }
+     refresh_title();
+     start = now;
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -6425,4 +6425,5 @@
+ // The display kernel's work: the picture comes from a card target when one holds it current, else from memory (after what the card holds newer there is written back).
+ void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint32_t param) {
++    ps2::render_extent::observe(src.width, src.height, g_scale);
+     if (g_live) {
+         const DisplayOverlay &o = src.overlay;

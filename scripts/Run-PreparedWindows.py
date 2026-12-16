@@ -37,6 +37,7 @@ def report_video(log_path, requested):
     patterns = (
         ("window", rb"\[video\] requested [0-9]+x[0-9]+, SDL ([0-9]{1,5}x[0-9]{1,5}), .*"),
         ("viewport", rb"\[video\] surface [0-9]+x[0-9]+, viewport ([0-9.]{3,10}x[0-9.]{3,10}) at [0-9.,-]+, aspect (4:3|16:9)"),
+        ("render", rb"\[video\] render ([1-4]x) ([0-9]{1,5}x[0-9]{1,5})"),
         ("api", rb"\[gpu\] graphics API: (Vulkan|Direct3D 12|D3D12|DX12|Metal|OpenGL)(?: .*)?"),
         ("auto-start", rb"\[video\] Auto scale starts at (2x)"),
         ("observed-switch", rb"\[gpu\] resolution scale switched to ([1-4]x)"),
