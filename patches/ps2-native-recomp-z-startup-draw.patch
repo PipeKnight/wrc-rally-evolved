@@ -1,0 +1,28 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -2770,4 +2770,25 @@
+         hw::Context hc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_cache, g_layout, {}, kUpload, kLoadClut, kRaster, kDecode, kSnapshot, g_scale, nullptr, bytes_of_vram(), kGsShader};
+         g_live = hw::live_init(hc);
++#ifdef _WIN32
++    } else if (g_prime_startup_uploads && g_group && !hw::enabled() && os::env("PS2_GS_SHADER").empty() &&
++        os::env("PS2_GPU_PRIME_DRAW") != "0") {
++        // A zero tile count returns before any GS memory access.
++        const std::uint32_t empty[kParamStride / 4] = {};
++        wgpuQueueWriteBuffer(g_queue, g_params, 0, empty, sizeof(empty));
++        WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
++        WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(enc, nullptr);
++        const std::uint32_t off = 0;
++        wgpuComputePassEncoderSetBindGroup(pass, 0, g_group, 1, &off);
++        for (bool mip : {false, true}) {
++            wgpuComputePassEncoderSetPipeline(pass, pipeline_of({kRaster, 1, 1, 0, mip}));
++            wgpuComputePassEncoderDispatchWorkgroups(pass, 1, 1, 1);
++        }
++        wgpuComputePassEncoderEnd(pass);
++        wgpuComputePassEncoderRelease(pass);
++        WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
++        wgpuCommandEncoderRelease(enc);
++        wgpuQueueSubmit(g_queue, 1, &cmd);
++        wgpuCommandBufferRelease(cmd);
++#endif
+     }
+     g_mode = m;
