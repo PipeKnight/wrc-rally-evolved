@@ -97,7 +97,7 @@
 +        WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
 +        if (wgpuAdapterGetInfo(g_adapter, &info) == WGPUStatus_Success) {
 +            precise = info.vendorID == 0x8086 && info.adapterType == WGPUAdapterType_IntegratedGPU &&
-+                      info.backendType == WGPUBackendType_D3D12;
++                      (info.backendType == WGPUBackendType_D3D12 || info.backendType == WGPUBackendType_Vulkan);
 +            wgpuAdapterInfoFreeMembers(info);
 +        }
 +    }
