@@ -120,6 +120,7 @@ try {
         'ps2-native-recomp-z-log-exit.patch',
         'ps2-native-recomp-z-queue-start.patch',
         'ps2-native-recomp-z-startup-draw.patch',
+        'ps2-native-recomp-z-startup-arena.patch',
         'ps2-native-recomp-z-readback-limit.patch',
         'ps2-native-recomp-z-exact-gs-reads.patch',
         'ps2-native-recomp-z-batch-base-sprites.patch',

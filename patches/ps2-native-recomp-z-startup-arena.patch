@@ -1,0 +1,16 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -3482,4 +3482,13 @@
+         if (g_data) wgpuBufferRelease(g_data);
+         g_data_size = std::max<std::uint64_t>(g_data_size * 2, (data_bytes + (4u << 20) - 1) & ~((4ull << 20) - 1));
++#ifdef _WIN32
++        // At 2x a dense first frame can exceed the initial 4 MiB arena.
++        // Reserve one growth step before the first upload and bind group.
++        if (!g_data && g_prime_startup_uploads && g_scale == 2 && g_data_size < (8ull << 20) &&
++            !hw::enabled() && os::env("PS2_GS_SHADER").empty() && os::env("PS2_GPU_PRIME_ARENA") != "0") {
++            g_data_size = 8ull << 20;
++            std::fprintf(stderr, "[gpu] Reserved 8 MiB for 2x draw data (PS2_GPU_PRIME_ARENA=0 disables)\n");
++        }
++#endif
+         g_data = make_buffer(g_data_size, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+         changed = true;
