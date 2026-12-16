@@ -16,7 +16,7 @@ runner = runpy.run_path(str(Path(__file__).with_name("Run-PreparedWindows.py")))
 
 
 class CameraLauncherTests(unittest.TestCase):
-    def invoke(self, wide, legacy):
+    def invoke(self, wide, legacy, video="NTSC", scale="2"):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             build = root / "build" / "native-test"
@@ -29,14 +29,40 @@ class CameraLauncherTests(unittest.TestCase):
             args = SimpleNamespace(ToolsDirectory=None, SetupDirectory=root, DataDirectory=root / "player",
                                    WindowSize="3440x1440", Widescreen=legacy, WideCamera=wide,
                                    Fullscreen=False, Headless=False, NoSave=True, FrameLimit=0,
-                                   RenderScale="2", ControllerLayout=None, VSync="auto")
-            identity = dict(serial="TEST", version="1", video="NTSC")
+                                   RenderScale=scale, ControllerLayout=None, VSync="auto")
+            identity = dict(serial="TEST", version="1", video=video)
             with patch.dict(os.environ, {}, clear=True), patch.object(subprocess, "run") as process, \
                     patch.object(subprocess, "CREATE_NO_WINDOW", 0, create=True), \
                     contextlib.redirect_stdout(io.StringIO()):
                 process.return_value.returncode = 0
                 runner["launch"](args, root / "local.iso", root, identity, "test")
             return process.call_args.args[0], process.call_args.kwargs["env"]
+
+    def test_scale_does_not_change_guest_clock(self):
+        for video, timing in (("NTSC", "--ntsc"), ("PAL", "--pal")):
+            for option in ("1", "2", "3", "4", "auto"):
+                with self.subTest(video=video, option=option):
+                    cmd, env = self.invoke(True, False, video, option)
+                    self.assertIn(timing, cmd)
+                    self.assertNotIn("--pal" if timing == "--ntsc" else "--ntsc", cmd)
+                    self.assertEqual(env["PS2_SCALE"], "2" if option == "auto" else option)
+                    self.assertEqual(env["PS2_AUTO_SCALE"], "1" if option == "auto" else "0")
+
+    def test_refresh_samples_by_observed_scale(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "video.log"
+            log.write_bytes(b"[video] cadence 50Hz 2x 1024x1024 32.0\n"
+                            b"[video] cadence 50Hz 2x 1024x1024 30.0\n"
+                            b"[video] cadence 50Hz 2x 1024x1024 12.0\n"
+                            b"[video] cadence 50Hz 1x 512x448 11.0\n"
+                            b"[video] cadence 50Hz 1x 512x512 49.9\r\n"
+                            b"[video] cadence 50Hz 1x 512x512 0.1 private\n"
+                            b"[video] cadence 90Hz 4x 2048x2048 60.0\n")
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                runner["report_video"](log, "auto")
+            self.assertEqual(output.getvalue(), "[report] requested-scale=auto "
+                             "refresh-1x=512x512/49.9of50Hz/n=1 "
+                             "refresh-2x=1024x1024/30.0of50Hz/n=3\n")
 
     def test_expanded_camera_keeps_render_scale_independent(self):
         command, env = self.invoke(True, False)

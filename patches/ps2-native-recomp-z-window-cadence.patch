@@ -1,0 +1,29 @@
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1680,2 +1680,8 @@
+     }
++    // Sample guest refreshes, independent of how often the game changes its scene.
++    // Exclude the initial partial second, F1 and changes of render scale.
++    static bool mixed = true;
++    static int sample_scale = 0;
++    if (g_menu.is_open() || sample_scale != cur_scale) mixed = true;
++    sample_scale = cur_scale;
+     ++frames;
+@@ -1683,2 +1689,12 @@
+     if (seconds < 1.0) return;
++    const int target_hz = ps2::g_options.pal ? 50 : 60;
++    if (!mixed) {
++        const auto size = ps2::render_extent::read();
++        if (!size.empty() && size.front() == '0' + cur_scale) {
++            const int tenths = static_cast<int>(10.0 * frames / seconds + 0.5);
++            std::fprintf(stderr, "[video] cadence %dHz %s %d.%d\n",
++                         target_hz, size.c_str(), tenths / 10, tenths % 10);
++        }
++    }
++    mixed = false;
+     const double cpu = process_cpu_seconds(), gpu = ps2::gpu_busy_ms();
+@@ -1688,3 +1704,3 @@
+     if (g_pipe && g_pipe->tempo() < 0.995) std::snprintf(stretched, sizeof stretched, ", stretched x%.1f", 1.0 / g_pipe->tempo());
+-    std::snprintf(title, sizeof title, "ps2-native-recomp  %.1f fps  CPU %.0f%%  GPU %.0f%%  RAM %.0f MB  audio %.0f ms%s", static_cast<double>(frames) / seconds,
++    std::snprintf(title, sizeof title, "ps2-native-recomp  %.1f fps (target %d)  CPU %.0f%%  GPU %.0f%%  RAM %.0f MB  audio %.0f ms%s", static_cast<double>(frames) / seconds, target_hz,
+                   (cpu - cpu_start) / seconds * 100.0, (gpu - gpu_start) / (seconds * 10.0), resident_mb(), queued, stretched);

@@ -3,6 +3,7 @@
 import argparse
 import os
 import re
+import statistics
 import runpy
 import struct
 import subprocess
@@ -12,7 +13,7 @@ from pathlib import Path
 
 
 BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
-RUNNER_REVISION = "gs-native32-20"
+RUNNER_REVISION = "gs-native32-21"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
 INSPECTOR = Path(__file__).with_name("Inspect-Disc.py")
 
@@ -59,14 +60,28 @@ def report_video(log_path, requested):
                 first += stream.read(65536)
     except OSError:
         return
+    # Restrict the summary to one observed resolution per scale.
+    # Each entry describes sampled display updates, independent of animation FPS.
+    cadence = {}
     for line in first.splitlines():
         if not line.startswith((b"[video]", b"[gpu]", b"[audio]", b"[queue]")) or len(line) > 512:
+            continue
+        rate = re.fullmatch(
+            rb"\[video\] cadence (50|60)Hz ([1-4]x) ([1-9][0-9]{0,4}x[1-9][0-9]{0,4}) ([0-9]{1,3}\.[0-9])", line)
+        if rate:
+            hz, scale, size, observed = (item.decode("ascii") for item in rate.groups())
+            if scale not in cadence or cadence[scale][:2] != (hz, size):
+                cadence[scale] = (hz, size, [])
+            cadence[scale][2].append(float(observed))
             continue
         for key, pattern in patterns:
             match = re.fullmatch(pattern, line)
             if match:
                 fields[key] = "/".join(item.decode("ascii") for item in match.groups())
                 break
+    for scale, (hz, size, samples) in sorted(cadence.items()):
+        median = statistics.median(samples)
+        fields[f"refresh-{scale}"] = f"{size}/{median:.1f}of{hz}Hz/n={len(samples)}"
     if fields:
         try:
             print("[report] " + " ".join(f"{key}={value}" for key, value in fields.items()), flush=True)
