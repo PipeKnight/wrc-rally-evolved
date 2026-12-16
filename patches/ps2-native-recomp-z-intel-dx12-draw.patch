@@ -1,0 +1,24 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -5025,4 +5025,21 @@
+     if (const char *scale = std::getenv("PS2_SCALE")) g_scale = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(scale)), 1u, 4u);
+     ps2::set_video_scale(g_scale);
++#ifdef _WIN32
++    // Reuse the native-scale Vulkan kernels only on the tested DXC path.
++    // Adapter selection can fall back to another API or a discrete device.
++    if (g_scale == 1 && g_vendor_id == 0x8086 && g_dx12_compiler &&
++        std::strcmp(g_dx12_compiler, "DXC") == 0 && !hw::enabled() &&
++        os::env("PS2_GS_SHADER").empty() && os::env("PS2_GS_INTEL_DX12") != "0") {
++        WGPUAdapterInfo details = WGPU_ADAPTER_INFO_INIT;
++        if (wgpuAdapterGetInfo(g_adapter, &details) == WGPUStatus_Success) {
++            if (details.backendType == WGPUBackendType_D3D12 &&
++                details.adapterType == WGPUAdapterType_IntegratedGPU) {
++                g_intel_vulkan = true;
++                std::fprintf(stderr, "[gpu] Intel DX12 native-scale kernels (PS2_GS_INTEL_DX12=0 disables)\n");
++            }
++            wgpuAdapterInfoFreeMembers(details);
++        }
++    }
++#endif
+     // PS2_SHARP_2D: how upscaled 2D art (text, icons, menus) is filtered, see SHARP in gs.wgsl: 0 plain bilinear, 1 sharp (the
+     // default), 2 sharpest
