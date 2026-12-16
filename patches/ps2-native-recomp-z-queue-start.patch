@@ -22,20 +22,28 @@
 +    wgpuDevicePoll(g_device, true, nullptr);
 +    const double ms = std::chrono::duration<double, std::milli>(
 +        std::chrono::steady_clock::now() - start).count();
-+    std::fprintf(stderr, "[gpu] Intel Vulkan startup uploads drained in %.3f ms\n", ms);
++    std::fprintf(stderr, "[gpu] Intel GPU startup uploads drained in %.3f ms\n", ms);
 +}
 +#endif
  WGPUBuffer g_vram = nullptr, g_tables = nullptr, g_params = nullptr, g_data = nullptr, g_clut = nullptr, g_scratch = nullptr, g_readback = nullptr, g_decoded = nullptr;
  std::uint32_t g_decoded_used = 0;
-@@ -4851,4 +4868,7 @@
+@@ -4851,4 +4868,15 @@
      }
      g_adapter = adapter;
 +#ifdef _WIN32
-+    g_prime_startup_uploads = g_intel_vulkan && os::env("PS2_GPU_PRIME_UPLOAD") != "0";
++    bool integrated = g_intel_vulkan;
++    if (selected_dx12 && g_vendor_id == 0x8086) {
++        WGPUAdapterInfo details = WGPU_ADAPTER_INFO_INIT;
++        if (wgpuAdapterGetInfo(adapter, &details) == WGPUStatus_Success) {
++            integrated = details.adapterType == WGPUAdapterType_IntegratedGPU;
++            wgpuAdapterInfoFreeMembers(details);
++        }
++    }
++    g_prime_startup_uploads = integrated && os::env("PS2_GPU_PRIME_UPLOAD") != "0";
 +#endif
      // The requested backend mask may include DX12 even when wgpu selects Metal or Vulkan.
      g_dx12_compiler = selected_dx12 ? (dxc_dll.empty() ? "FXC" : "DXC") : nullptr;
-@@ -5071,4 +5091,7 @@
+@@ -5071,4 +5099,7 @@
      }
      g_mode = m;
 +#ifdef _WIN32
@@ -43,7 +51,7 @@
 +#endif
      g_current_mode = m;
      return true;
-@@ -6128,4 +6151,7 @@
+@@ -6128,4 +6159,7 @@
      bd.entries = be;
      g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
 +#ifdef _WIN32
