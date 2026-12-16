@@ -28,6 +28,51 @@ def identify(backend, disc):
     return identity, inspector["runner_slot"](backend, identity, elf)
 
 
+def report_video(log_path, requested):
+    """Emit only known fields to launchers that collect console output."""
+    # Do not forward arbitrary log lines, arguments, file paths or environment values.
+    fields = {}
+    if requested in ("1", "2", "3", "4", "auto"):
+        fields["requested-scale"] = requested
+    patterns = (
+        ("window", rb"\[video\] requested [0-9]+x[0-9]+, SDL ([0-9]{1,5}x[0-9]{1,5}), .*"),
+        ("viewport", rb"\[video\] surface [0-9]+x[0-9]+, viewport ([0-9.]{3,10}x[0-9.]{3,10}) at [0-9.,-]+, aspect (4:3|16:9)"),
+        ("api", rb"\[gpu\] graphics API: (Vulkan|Direct3D 12|D3D12|DX12|Metal|OpenGL)(?: .*)?"),
+        ("auto-start", rb"\[video\] Auto scale starts at (2x)"),
+        ("observed-switch", rb"\[gpu\] resolution scale switched to ([1-4]x)"),
+        ("queue-error", rb"\[queue\] Startup (failed)\. Free some memory and restart the game\."),
+        ("audio-dry", rb"\[audio\] the device got .*? the queue ran dry ([0-9]{1,9}) times? .*"),
+    )
+    try:
+        # Keep post-run I/O bounded even for long sessions and verbose diagnostics.
+        with log_path.open("rb") as stream:
+            first = stream.read(65536)
+            if len(first) == 65536:
+                size = stream.seek(0, 2)
+                stream.seek(max(65536, size - 65536))
+                if size > 131072:
+                    first = first.rpartition(b"\n")[0] + b"\n"
+                    stream.seek(-1, 1)
+                    if stream.read(1) != b"\n":
+                        stream.readline(65536)
+                first += stream.read(65536)
+    except OSError:
+        return
+    for line in first.splitlines():
+        if not line.startswith((b"[video]", b"[gpu]", b"[audio]", b"[queue]")) or len(line) > 512:
+            continue
+        for key, pattern in patterns:
+            match = re.fullmatch(pattern, line)
+            if match:
+                fields[key] = "/".join(item.decode("ascii") for item in match.groups())
+                break
+    if fields:
+        try:
+            print("[report] " + " ".join(f"{key}={value}" for key, value in fields.items()), flush=True)
+        except OSError:
+            pass  # A closed launcher console must not change the runner status.
+
+
 def launch(args, disc, backend, identity, slot):
     runner_dir = backend / "build" / f"native-{slot}"
     runner = runner_dir / "ps2run.exe"
@@ -97,10 +142,11 @@ def launch(args, disc, backend, identity, slot):
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     stderr_path = logs / f"runner-{stamp}.stderr.log"
     print(f"WRC: Rally Evolved {identity['serial']} {identity['version']} ({identity['video']})")
-    print(f"Runner log: {stderr_path}", flush=True)
+    print(f"Runner log: logs/{stderr_path.name}", flush=True)
     with stderr_path.open("wb") as errors, (logs / f"runner-{stamp}.stdout.log").open("wb") as output:
         status = subprocess.run(command, cwd=player, env=env, stdout=output, stderr=errors,
                                 creationflags=subprocess.CREATE_NO_WINDOW, check=False).returncode
+    report_video(stderr_path, args.RenderScale)
     if status:
         print(f"The runner stopped with exit code {status}. See {stderr_path}.", file=sys.stderr)
         return 3
