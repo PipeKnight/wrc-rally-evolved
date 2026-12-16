@@ -34,7 +34,7 @@
 +#endif
  };
  Copy g_copies[3];
-@@ -6692,4 +6706,20 @@
+@@ -6692,4 +6706,29 @@
  #else
      wgpuDevicePoll(g_device, false, nullptr);
 +#ifdef _WIN32
@@ -42,20 +42,29 @@
 +    // copies can leave SDL showing an old picture while the game advances.
 +    // Wait for just the oldest copy. Waiting for all work causes bursts.
 +    if (g_limit_readback) {
++        // Limit Auto Scale startup through its longest rapid test (12 intervals),
++        // with four frames of pipeline fill and eight more for native recovery.
++        // Leave fixed scales and steady-state throughput unchanged.
++        static const bool short_queue = os::env("PS2_GPU_AUTO_READBACK") != "0";
++        static bool auto_start = false;
++        if (!g_copy_order) auto_start = short_queue && g_scale == 2 && native_programs.ready;
++        const bool single = auto_start && g_copy_order < 24 && g_scale <= 2;
++        if (single && !g_copy_order)
++            std::fprintf(stderr, "[gpu] Single pending readback for first 24 Auto Scale pictures (PS2_GPU_AUTO_READBACK=0 disables)\n");
 +        Copy *oldest = nullptr;
 +        for (Copy &c : g_copies) {
-+            if (!c.busy || c.ready) {
++            if (c.ready || (!single && !c.busy)) {
 +                oldest = nullptr;
 +                break;
 +            }
-+            if (!oldest || c.order < oldest->order) oldest = &c;
++            if (c.busy && (!oldest || c.order < oldest->order)) oldest = &c;
 +        }
 +        if (oldest) wgpuDevicePoll(g_device, true, &oldest->submitted);
 +    }
 +#endif
  #endif
      Copy *newest = nullptr;
-@@ -6729,5 +6759,10 @@
+@@ -6729,5 +6768,10 @@
          wgpuCommandEncoderCopyBufferToBuffer(enc, g_scratch, 0, slot->buffer, 0, bytes);
          WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
 -        wgpuQueueSubmit(g_queue, 1, &cmd);
