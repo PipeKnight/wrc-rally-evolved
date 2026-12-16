@@ -36,14 +36,23 @@
 +    }
      finish_tiles(false);
      drop_stream();
-@@ -6412,5 +6437,5 @@
+@@ -6412,5 +6437,14 @@
  
      if (g_vram) wgpuBufferRelease(g_vram);
 -    if (g_scratch) wgpuBufferRelease(g_scratch);
 +    if (g_scratch && !on_device) wgpuBufferRelease(g_scratch);
++    // Releasing active 2x programs here can block the first native frame.
++    // Park one set after draining submissions. The prepared native set
++    // replaces the empty slots below. A later manual change releases it.
++    static NativePrograms retired;
++    retired.clear();
++    if (on_device && os::env("PS2_GPU_KEEP_PROGRAMS") != "0") {
++        retired.exchange();
++        std::fprintf(stderr, "[gpu] Auto scale retained previous programs\n");
++    }
      if (g_readback) wgpuBufferRelease(g_readback);
      g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
-@@ -6444,5 +6469,15 @@
+@@ -6444,5 +6478,15 @@
  
      g_have_previous = false;
 -    write_state(base_vram, 1, {});
@@ -60,7 +69,7 @@
 +    }
      if (g_last_src.width > 0 && g_last_src.height > 0 && g_blit_params) {
          const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
-@@ -6457,5 +6492,5 @@
+@@ -6457,5 +6501,5 @@
          g_have_previous = true;
          submit();
 -        wait_idle();
