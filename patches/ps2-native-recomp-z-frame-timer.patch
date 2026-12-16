@@ -1,0 +1,53 @@
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1489,4 +1489,42 @@
+
+-// Waits until the performance counter reaches `target`: sleeps while more than 2 ms are left, then spins, for a frame edge within
+-// a few microseconds (SDL_Delay alone wakes up to a millisecond late, which is the unevenness this is meant to remove).
++#if defined(_WIN32) && defined(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)
++// Keep the guest clock and audio correction unchanged. Sleep most of the
++// remaining interval and let the existing loop handle the final fraction.
++static bool wait_for_frame_timer(double left_ms) {
++    if (left_ms < 1.05 || left_ms > 25.0) return false;
++    struct Timer {
++        HANDLE handle = ps2::os::env("PS2_FRAME_TIMER") == "0" ? nullptr :
++            CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
++                                   TIMER_MODIFY_STATE | SYNCHRONIZE);
++        unsigned timeouts = 0;
++        Timer() {
++            if (handle) std::fprintf(stderr, "[window] High resolution frame timer (PS2_FRAME_TIMER=0 disables)\n");
++        }
++        void disable() {
++            if (handle) CloseHandle(handle);
++            handle = nullptr;
++        }
++        ~Timer() { disable(); }
++    };
++    static thread_local Timer timer;
++    if (!timer.handle) return false;
++    LARGE_INTEGER due{};
++    due.QuadPart = -static_cast<LONGLONG>((left_ms - 0.80) * 10000.0);
++    if (!SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE)) {
++        timer.disable();
++        return false;
++    }
++    const DWORD status = WaitForSingleObject(timer.handle, static_cast<DWORD>(left_ms + 2.0));
++    if (status == WAIT_OBJECT_0) {
++        timer.timeouts = 0;
++    } else if (status != WAIT_TIMEOUT || ++timer.timeouts >= 3) {
++        std::fprintf(stderr, "[window] Frame timer unavailable, using SDL waits\n");
++        timer.disable();
++    }
++    // Even on timeout the clock advanced. Recompute the remaining interval.
++    return true;
++}
++#endif
++// Always check the performance counter again. Keep the original coarse
++// sleep and yield loop when no high resolution timer is available.
+ void wait_until(std::uint64_t target) {
+@@ -1497,2 +1535,5 @@
+         const double left_ms = static_cast<double>(target - now) * 1000.0 / static_cast<double>(frequency);
++#if defined(_WIN32) && defined(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)
++        if (wait_for_frame_timer(left_ms)) continue;
++#endif
+         if (left_ms > 2.0) SDL_Delay(static_cast<Uint32>(left_ms - 1.5));
