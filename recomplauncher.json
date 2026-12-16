@@ -56,6 +56,52 @@
       ]
     },
     {
+      "id": "presentation",
+      "label": "Window presentation",
+      "in": "args",
+      "choices": [
+        {
+          "label": "Standard",
+          "args": []
+        },
+        {
+          "label": "SDL compatibility",
+          "args": [
+            "--presentation",
+            "sdl"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "in": "args",
+      "choices": [
+        {
+          "label": "Auto",
+          "args": [
+            "--vsync",
+            "auto"
+          ]
+        },
+        {
+          "label": "On",
+          "args": [
+            "--vsync",
+            "on"
+          ]
+        },
+        {
+          "label": "Off",
+          "args": [
+            "--vsync",
+            "off"
+          ]
+        }
+      ]
+    },
+    {
       "id": "controller-layout",
       "label": "Controller layout",
       "in": "args",

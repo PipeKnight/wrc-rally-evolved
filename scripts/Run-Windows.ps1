@@ -7,6 +7,8 @@ param(
     [string]$BackendArchive,
     [ValidateRange(1, 16)][int]$Jobs = 8,
     [ValidateRange(0, 100000)][int]$FrameLimit = 0,
+    [ValidateSet('Standard','SDL')][string]$Presentation,
+    [ValidateSet('Auto','On','Off')][string]$VSync = 'Auto',
     [ValidateSet('1', '2', '3', '4', 'auto')][string]$RenderScale,
     [ValidateSet('classic', 'racing-triggers', 'wheel')][string]$ControllerLayout,
     [ValidatePattern('^[0-9]{3,4}x[0-9]{3,4}$')][string]$WindowSize,
@@ -24,7 +26,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-18'
+$runnerRevision = 'gs-native32-19'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -277,6 +279,17 @@ try {
         $env:PS2_INTERP_RANGE = '00257220,00257600'
     }
     if (!$env:PS2_LANGUAGE) { $env:PS2_LANGUAGE = '1' }
+    if (!$Headless -and $Presentation -eq 'SDL') {
+        $env:PS2_SDL_RENDERER = '1'
+        if ($VSync -ne 'Auto') {
+            $env:SDL_RENDER_VSYNC = if ($VSync -eq 'On') { '1' } else { '0' }
+        }
+    } elseif ($Presentation -eq 'Standard') {
+        $env:PS2_SDL_RENDERER = $null
+    }
+    if (!$Headless -and $VSync -ne 'Auto') {
+        $env:PS2_PRESENT_MODE = if ($VSync -eq 'On') { 'fifo' } else { 'immediate' }
+    }
     if ($RenderScale) {
         $env:PS2_AUTO_SCALE = if ($RenderScale -eq 'auto') { '1' } else { '0' }
         $env:PS2_SCALE = if ($RenderScale -eq 'auto') { '2' } else { $RenderScale }

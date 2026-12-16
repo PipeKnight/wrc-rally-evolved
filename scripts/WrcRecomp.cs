@@ -24,6 +24,7 @@ internal static class WrcRecomp
         "WrcRecomp.exe [--disc PATH] [--data-dir PATH] [--setup-dir PATH]\n" +
         "              [--prepare | --inspect-disc | --direct]\n" +
         "              [--fullscreen | --windowed] [--widescreen]\n" +
+        "              [--presentation standard|sdl] [--vsync auto|on|off]\n" +
         "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4|auto]\n" +
         "              [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]\n" +
         "              [--frame-limit N] [--headless] [--no-save]\n\n" +
@@ -173,6 +174,18 @@ internal static class WrcRecomp
                 case "--no-save": options.Add("-NoSave"); break;
                 case "--headless": options.Add("-Headless"); break;
                 case "--frame-limit": AddOption(options, "-FrameLimit", Value(args, ref i)); break;
+                case "--presentation":
+                    string presentation = Value(args, ref i).ToLowerInvariant();
+                    if (presentation != "standard" && presentation != "sdl")
+                        throw new ArgumentException("Presentation must be standard or sdl.");
+                    AddOption(options, "-Presentation", presentation);
+                    break;
+                case "--vsync":
+                    string sync = Value(args, ref i).ToLowerInvariant();
+                    if (sync != "auto" && sync != "on" && sync != "off")
+                        throw new ArgumentException("VSync must be auto, on or off.");
+                    AddOption(options, "-VSync", sync);
+                    break;
                 case "--render-scale": AddOption(options, "-RenderScale", Value(args, ref i)); break;
                 case "--controller-layout":
                     string layout = Value(args, ref i);

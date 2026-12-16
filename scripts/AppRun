@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=gs-native32-18
+runner_revision=gs-native32-19
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -16,6 +16,7 @@ WRC: Rally Evolved Recomp
 AppRun --disc PATH [--data-dir PATH] [--setup-dir PATH]
        [--prepare | --inspect-disc | --direct]
        [--fullscreen | --windowed] [--widescreen]
+              [--presentation standard|sdl] [--vsync auto|on|off]
        [--window-size WIDTHxHEIGHT] [--render-scale 1..4|auto]
        [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]
 
@@ -24,16 +25,18 @@ HELP
 }
 
 disc= data=${RECOMPLAUNCHER_DATA:-} setup= mode=play direct=0
-fullscreen=0 widescreen=0 headless=0 save=1 frames=0 size= scale= controller=
+fullscreen=0 widescreen=0 headless=0 save=1 frames=0 size= scale= presentation= vsync=auto controller=
 while (($#)); do
     case "$1" in
         --version) echo "WRC: Rally Evolved Recomp $version"; exit ;;
         --help) usage; exit ;;
-        --disc|--data-dir|--setup-dir|--window-size|--render-scale|--frame-limit|--controller-layout)
+        --disc|--data-dir|--setup-dir|--window-size|--render-scale|--presentation|--vsync|--frame-limit|--controller-layout)
             [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail 2 "Missing value for $1."
             case "$1" in
                 --disc) disc=$2 ;; --data-dir) data=$2 ;; --setup-dir) setup=$2 ;;
                 --window-size) size=$2 ;; --render-scale) scale=$2 ;; --frame-limit) frames=$2 ;;
+                --vsync) vsync=$2 ;;
+                --presentation) presentation=$2 ;;
                 --controller-layout) controller=$2 ;;
             esac
             shift ;;
@@ -48,6 +51,8 @@ done
 
 [[ $direct == 0 || $mode == play ]] || fail 2 '--direct is a play option.'
 [[ -z "$size" || "$size" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || fail 2 'Use a window size such as 1920x1080.'
+[[ -z "$presentation" || "$presentation" == standard || "$presentation" == sdl ]] || fail 2 'Choose standard or sdl for presentation.'
+[[ "$vsync" =~ ^(auto|on|off)$ ]] || fail 2 'Choose auto, on or off for VSync.'
 [[ -z "$scale" || "$scale" == auto || "$scale" =~ ^[1-4]$ ]] || fail 2 'Choose auto or a render scale from 1 to 4.'
 case "$controller" in
     wheel-trace) controller=wheel; export PS2_WHEEL_FFB=trace ;;
@@ -195,6 +200,19 @@ if [[ $serial == SCES-53247 && -z ${PS2_INTERP_RANGE:-} ]]; then
 fi
 export PS2_EE_CXX="${PS2_EE_CXX:-$CXX}" PS2_VU_CXX="${PS2_VU_CXX:-$CXX}"
 if [[ -n "$size" ]]; then export PS2_WINDOW_SIZE="$size"; fi
+if [[ "$presentation" == sdl && "$headless" == 0 ]]; then
+    export PS2_SDL_RENDERER=1
+    case "$vsync" in
+        on) export SDL_RENDER_VSYNC=1 ;;
+        off) export SDL_RENDER_VSYNC=0 ;;
+    esac
+elif [[ "$presentation" == standard ]]; then
+    unset PS2_SDL_RENDERER
+fi
+case "$vsync" in
+    on) export PS2_PRESENT_MODE=fifo ;;
+    off) export PS2_PRESENT_MODE=immediate ;;
+esac
 if [[ "$scale" == auto ]]; then
     scale=2
     export PS2_SCALE=2 PS2_AUTO_SCALE=1
