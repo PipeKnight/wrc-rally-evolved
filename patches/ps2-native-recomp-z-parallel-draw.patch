@@ -1,0 +1,49 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -5283,9 +5283,31 @@
+     }
+ #endif
+-    for (int i = 0; i < kPipelines; ++i) {
+-        g_pipelines[i] = make_pipeline(i, false);
+-        if (!g_pipelines[i]) return false;
+-    }
+-    if (strips && !(g_raster_strips = make_pipeline(kRaster, false, true))) return false;
++    // The base and specialized programs share an immutable shader module.
++    // Keep the existing mip worker and add at most one more compiler thread.
++    const auto build_base = [&]() {
++        for (int i = 0; i < kPipelines; ++i) {
++            g_pipelines[i] = make_pipeline(i, false);
++            if (!g_pipelines[i]) return false;
++        }
++        if (strips && !(g_raster_strips = make_pipeline(kRaster, false, true))) return false;
++        return true;
++    };
++    bool base_ok = false;
++    std::thread base_worker;
++#ifdef _WIN32
++    if (g_intel_vulkan && scale == 1 && g_dx12_compiler &&
++        std::thread::hardware_concurrency() >= 6 && os::env("PS2_GS_NATIVE32") != "0" &&
++        os::env("PS2_GS_PARALLEL") != "0") {
++        try {
++            base_worker = std::thread([&] { base_ok = build_base(); });
++        } catch (const std::system_error &) {
++            std::fprintf(stderr, "[gpu] compiler thread unavailable, building sequentially\n");
++        }
++    }
++#endif
++    if (!base_worker.joinable() && !(base_ok = build_base())) {
++        release_module();
++        return false;
++    }
+     if (g_intel_vulkan && scale == 1 && os::env("PS2_GS_NATIVE32") != "0" &&
+         (shader_text.empty() || shader_text.find("override NATIVE32") != std::string::npos)) {
+@@ -5313,4 +5335,9 @@
+             }
+         }
++    }
++    if (base_worker.joinable()) base_worker.join();
++    if (!base_ok) {
++        release_module();
++        return false;
+     }
+     std::fprintf(stderr, "[gpu] %d shaders compiled in %.0f ms\n", kPipelines, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count());
