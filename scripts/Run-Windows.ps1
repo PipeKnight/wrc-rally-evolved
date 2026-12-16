@@ -115,6 +115,7 @@ try {
         'ps2-native-recomp-z-audio-tempo.patch',
         'ps2-native-recomp-z-audio-video-start.patch',
         'ps2-native-recomp-z-frame-timer.patch',
+        'ps2-native-recomp-z-queue-memory.patch',
         'ps2-native-recomp-z-card-write.patch', 'ps2-native-recomp-z-picture-filters.patch',
         'ps2-native-recomp-z-sound-headroom.patch',
         'ps2-native-recomp-z-log-exit.patch',

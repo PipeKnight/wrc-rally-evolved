@@ -1,0 +1,59 @@
+--- a/runtime/src/gs/queue.cpp
++++ b/runtime/src/gs/queue.cpp
+@@ -8,6 +8,7 @@
+ #include <cstring>
+ #include <cstdio>
+ #include <cstdlib>
++#include <new>
+ #include <chrono>
+ #include <ctime>
+ 
+@@ -152,7 +153,33 @@
+ 
+ void Ring::start(std::size_t capacity) {
+     while (capacity & (capacity - 1)) capacity &= capacity - 1;   // a power of two (8 MiB for the drawing thread, 32 MiB for the vector-unit thread), so a position is a mask away
+-    buffer_ = std::make_unique<std::uint8_t[]>(capacity);
++    // Never publish the ring layout until its storage exists.
++    const std::size_t requested = capacity;
++    for (unsigned attempt = 0; ; ++attempt) {
++        buffer_.reset(new (std::nothrow) std::uint8_t[capacity]());
++        if (buffer_) break;
++        std::fprintf(stderr, "[queue] Could not allocate %zu bytes for the command ring (attempt %u/4)\n",
++                     capacity, attempt + 1);
++#ifdef _WIN32
++        MEMORYSTATUSEX memory{};
++        memory.dwLength = sizeof(memory);
++        if (GlobalMemoryStatusEx(&memory))
++            std::fprintf(stderr, "[queue] Available physical %llu MiB, available commit %llu MiB\n",
++                         memory.ullAvailPhys >> 20, memory.ullAvailPageFile >> 20);
++#endif
++        if (attempt == 3) {
++            std::fprintf(stderr, "[queue] Startup failed. Free some memory and restart the game.\n");
++            std::fflush(stderr);
++            std::_Exit(EXIT_FAILURE);
++        }
++        // Oversized messages use post_spilled(). Keep a power of two for mask_.
++        if (capacity > (4u << 20)) capacity /= 2;
++#ifdef _WIN32
++        Sleep(25u << attempt);
++#endif
++    }
++    if (capacity != requested)
++        std::fprintf(stderr, "[queue] Reduced command ring from %zu to %zu bytes\n", requested, capacity);
+     capacity_ = capacity;
+     mask_ = capacity - 1;
+     spill_above_ = capacity / 4;
+@@ -218,7 +245,12 @@
+ // vu ring, which the emulation thread wrote; copying them into the drawing ring was most of that thread's hand-over copy (Silent Hill 2:
+ // 70 % of the bytes it hands on). The drawing thread reads the same bytes, in the same order, from the other place.
+ void Ring::lend_into(Ring &out) {
+-    loans_ = std::make_unique<Loan[]>(kLoans);
++    loans_.reset(new (std::nothrow) Loan[kLoans]());
++    if (!loans_) {
++        // post() already copies messages when no lender has been connected.
++        std::fprintf(stderr, "[queue] No space for loan records, copying messages instead\n");
++        return;
++    }
+     borrower_ = &out;
+     out.lender_ = this;
+ }
