@@ -125,6 +125,8 @@ try {
         'ps2-native-recomp-z-parallel-draw.patch',
         'ps2-native-recomp-z-auto-scale.patch',
         'ps2-native-recomp-z-sdl-auto-scale.patch',
+        'ps2-native-recomp-z-sustained-load.patch',
+        'ps2-native-recomp-z-vram-scale.patch',
         'ps2-native-recomp-z-ee-interactive.patch', 'ps2-native-recomp-z-headless-exit.patch',
         'ps2-native-recomp-z-wrc-cache-only.patch') {
         if ($Direct) { break }

@@ -1,0 +1,69 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -6397,7 +6397,32 @@
+     }
+     if (g_pending.busy) finish_download(g_pending.serial);
+-    std::vector<std::uint32_t> base_vram(kMemorySize / 4);
+-    download(reinterpret_cast<std::uint8_t *>(base_vram.data()), 0, kMemorySize);
+-    wait_idle();
++    bool on_device = false;
++#ifdef _WIN32
++    if (new_scale == 1 && g_scale == 2 && native_programs.ready && g_vendor_id == 0x8086 &&
++        !stat::g_on && !g_tex_overrides_enabled && !g_tex_dump_enabled &&
++        os::env("PS2_GPU_SCALE_COPY") != "0") {
++        WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
++        if (wgpuAdapterGetInfo(g_adapter, &info) == WGPUStatus_Success) {
++            on_device = info.backendType == WGPUBackendType_D3D12 &&
++                        info.adapterType == WGPUAdapterType_IntegratedGPU;
++            wgpuAdapterInfoFreeMembers(info);
++        }
++    }
++#endif
++    std::vector<std::uint32_t> base_vram;
++    WGPUBuffer resolved = nullptr;
++    if (on_device) {
++        // Resolve exactly as download() would. Retain the old scratch buffer
++        // until its contents have been queued for the new native VRAM.
++        flush_all();
++        dispatch_linear(kResolve, kMemorySize / 4, push_params({0}));
++        submit();
++        post::drain();
++        resolved = g_scratch;
++    } else {
++        base_vram.resize(kMemorySize / 4);
++        download(reinterpret_cast<std::uint8_t *>(base_vram.data()), 0, kMemorySize);
++        wait_idle();
++    }
+     finish_tiles(false);
+     drop_stream();
+@@ -6412,5 +6437,5 @@
+ 
+     if (g_vram) wgpuBufferRelease(g_vram);
+-    if (g_scratch) wgpuBufferRelease(g_scratch);
++    if (g_scratch && !on_device) wgpuBufferRelease(g_scratch);
+     if (g_readback) wgpuBufferRelease(g_readback);
+     g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
+@@ -6444,5 +6469,15 @@
+ 
+     g_have_previous = false;
+-    write_state(base_vram, 1, {});
++    if (on_device) {
++        copy_buffer(resolved, 0, g_vram, 0, kMemorySize);
++        wgpuBufferRelease(resolved);
++        // Same invalidation as write_state() for a native image with no CLUT change.
++        ++g_picture_epoch;
++        dec_reset();
++        std::fill(std::begin(g_rendered), std::end(g_rendered), false);
++        std::fprintf(stderr, "[gpu] Auto scale resolved VRAM on device\n");
++    } else {
++        write_state(base_vram, 1, {});
++    }
+     if (g_last_src.width > 0 && g_last_src.height > 0 && g_blit_params) {
+         const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
+@@ -6457,5 +6492,5 @@
+         g_have_previous = true;
+         submit();
+-        wait_idle();
++        if (!on_device) wait_idle();
+     }
+     std::fprintf(stderr, "[gpu] resolution scale switched to %ux\n", g_scale);

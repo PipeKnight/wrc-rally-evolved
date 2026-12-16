@@ -1,0 +1,15 @@
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1599,5 +1599,11 @@
+         const double dt = previous && !g_menu.is_open() ? (now - previous) * 1000.0 / SDL_GetPerformanceFrequency() : 0;
+         previous = now;
+-        if (g_auto_scale.observe(dt, ps2::g_options.pal)) {
++        // The ordinary median ignores intervals over 100 ms as loading stalls.
++        // Repeated very slow refreshes can empty the audio queue before it reacts.
++        static unsigned severe = 0;
++        const double budget = 1000.0 / (ps2::g_options.pal ? 50 : 60);
++        severe = dt >= 4 * budget && dt <= 250 ? severe + 1 : 0;
++        if (severe >= 5 || g_auto_scale.observe(dt, ps2::g_options.pal)) {
++            g_auto_scale.enabled = false;
+             g_scale_transient = true;
+             ps2::set_video_scale(1);
