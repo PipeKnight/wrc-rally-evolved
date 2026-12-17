@@ -1,0 +1,53 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -6747,4 +6747,13 @@
+     g_last_src = src;
+     apply_pending_scale();
++#ifdef _WIN32
++    // Large D3D12 copies can fill all three slots. Keep submitting pictures
++    // by waiting for the oldest copy only. A discrete scale change drains
++    // outstanding work before replacing the scratch buffer.
++    if (g_dx12_compiler && g_vendor_id == 0x10de) {
++        static const bool bound = os::env("PS2_GPU_LIMIT_READBACK") != "0";
++        g_limit_readback = bound && g_scale >= 3;
++    }
++#endif
+ #ifdef __EMSCRIPTEN__
+     wgpuInstanceProcessEvents(g_instance);
+@@ -6780,4 +6789,14 @@
+     for (Copy &c : g_copies)
+         if (c.ready && (!newest || c.order > newest->order)) newest = &c;
++    // A ready buffer guarantees a slot for this picture. Let the GPU start it
++    // while the CPU reads the previous picture, without mapping any buffer twice.
++    const auto draw_picture = [&]() {
++        flush_all();
++        const std::uint32_t param = display_params(src, 0);
++        push_display(src, 0, param);
++        submit();
++    };
++    const bool overlap = newest && g_scale >= 3 && post::enabled();
++    if (overlap) draw_picture();
+     if (newest) {
+         const std::uint64_t bytes = static_cast<std::uint64_t>(newest->width) * newest->height * 4;
+@@ -6789,4 +6808,7 @@
+             height = newest->height;
+         }
++        // Device polling on the submit thread can complete another mapping.
++        // Join it before inspecting the ring. This does not wait for GPU idle.
++        if (overlap) post::drain();
+         for (Copy &c : g_copies)
+             if (c.ready && c.order <= newest->order) {
+@@ -6806,8 +6828,9 @@
+             slot->buffer = make_buffer(bytes, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
+         }
+-        flush_all();
+-        const std::uint32_t param = display_params(src, 0);
+-        push_display(src, 0, param);
+-        submit();
++        if (!overlap) {
++            draw_picture();
++            // The producer may be on the submit thread. Queue the copy after it.
++            post::drain();
++        }
+         WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
+         wgpuCommandEncoderCopyBufferToBuffer(enc, g_scratch, 0, slot->buffer, 0, bytes);
