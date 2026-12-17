@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=gs-native32-24
+runner_revision=gs-native32-25
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -108,6 +108,10 @@ ready="$runner_dir/.wrc-ready"
 if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; then
     [[ $direct == 0 ]] || fail 3 'Run --prepare with this disc before using --direct.'
     if [[ $mode == prepare ]]; then echo 'progress 0.15 Building the native runner'; fi
+    migration="$support/patches/vu1-migration.diff"
+    if git -C "$backend" apply --check --no-index "$migration" 2>/dev/null; then
+        git -C "$backend" apply --no-index "$migration"
+    fi
     for patch in "$support"/patches/*.patch; do
         # Check the superseding GPU hunks and retain the other extent checks.
         case "${patch##*/}" in
