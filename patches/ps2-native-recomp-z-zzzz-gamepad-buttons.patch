@@ -195,6 +195,13 @@
 +}
  
  SDL_Window *g_window = nullptr;
+@@ -376,5 +376,5 @@
+     // the game controller layer maps a trigger's whole joystick range onto 0..32767, so a trigger at rest is the joystick minimum
+     if (control == SDL_CONTROLLER_AXIS_TRIGGERLEFT || control == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)
+-        return static_cast<Sint16>(std::clamp(value * 2 - 32768, -32768, 32767));
++        return static_cast<Sint16>(value >= 32767 ? 32767 : std::max(value, 0) * 2 - 32768);
+     return static_cast<Sint16>(std::clamp(value, -32768, 32767));
+ }
 @@ -794,6 +806,5 @@
      if (port == 0) read_keyboard(pressed, lx, ly, rx, ry);
      if (pad) {
@@ -203,6 +210,13 @@
 +        pressed |= gamepad_buttons(pad, g_keys.pad);
          // Select, then Start opens the quick menu, and the game must get neither. So the game gets this Select late: once it has been
          // held for 300 ms without Start, or as a short press when it is let go without Start. (Start first and then Select would
+@@ -821,5 +821,5 @@
+             if (v <= 2000 || (pressed & bit)) return;
+             pressed |= bit;
+-            pressure = static_cast<std::uint8_t>(std::max(1, v * 255 / 32767));
++            pressure = static_cast<std::uint8_t>((v * 255 + 16383) / 32767);
+         };
+         trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, left_trigger, l2);
 @@ -936,5 +947,17 @@
          if (g_menu.on_keys_page()) {
              for (int a = 0; a < keymap::kChangeableCount; ++a) v.key_rows.push_back({keymap::action_label(a), keymap::keys_text(g_keys, a)});
@@ -243,7 +257,14 @@
          std::vector<int> changed;
 --- a/host/pad_test.cpp
 +++ b/host/pad_test.cpp
-@@ -371,4 +371,47 @@
+@@ -141,5 +141,5 @@
+ 
+ // a trigger value as the game controller layer gives it (0..32767) set on the virtual joystick's whole range
+-void trigger(int n, SDL_GameControllerAxis a, int value) { axis(n, a, std::min(value * 2 - 32768, 32767)); }
++void trigger(int n, SDL_GameControllerAxis a, int value) { axis(n, a, value >= 32767 ? 32767 : std::max(value, 0) * 2 - 32768); }
+ 
+ struct Expect {
+@@ -371,4 +371,57 @@
  
      std::printf("sticks\n");
 +    // Use fixed physical menu controls even after swapping both confirm and back in the game.
@@ -279,6 +300,16 @@
 +    swapped = poll_state(0);
 +    check(std::abs(swapped[racing ? 15 : 20] - 127) <= 2, "analog pressure resumes after swapped button release");
 +    trigger(0, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 0);
++    for (auto side : {SDL_CONTROLLER_AXIS_TRIGGERLEFT, SDL_CONTROLLER_AXIS_TRIGGERRIGHT}) {
++        const bool right = side == SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
++        const int byte = racing ? (right ? 15 : 16) : (right ? 20 : 19);
++        for (int raw : {32766, 32767}) {
++            axis(0, side, raw);
++            check(poll_state(0)[byte] == 255, "full trigger reaches 255 after a button swap");
++        }
++        trigger(0, side, 0);
++        check(poll_state(0)[byte] == 0, "released trigger returns to zero after a button swap");
++    }
 +    edit_pad();
 +    tap(SDL_CONTROLLER_BUTTON_DPAD_UP);
 +    tap(SDL_CONTROLLER_BUTTON_DPAD_UP);
