@@ -27,7 +27,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-23'
+$runnerRevision = 'gs-native32-24'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -155,7 +155,8 @@ try {
         'ps2-native-recomp-z-wrc-cache-only.patch',
         'ps2-native-recomp-z-wrc-wide-camera.patch',
         'ps2-native-recomp-z-window-cadence.patch',
-        'ps2-native-recomp-z-zz-display-queue.patch') {
+        'ps2-native-recomp-z-zz-display-queue.patch',
+        'ps2-native-recomp-z-zzz-vector-and-fields.patch') {
         if ($Direct) { break }
         $patch = Join-Path $root "patches/$patchName"
         $reverseOptions = @('--check', '--reverse', '--no-index')
@@ -177,6 +178,18 @@ try {
             $ErrorActionPreference = 'Continue'
             & $git -C $backend apply @reverseOptions $patch 2>$null
             $applied = $LASTEXITCODE -eq 0
+            # The compact display path extends three older GPU hunks. Check
+            # the full successor and any remaining files before skipping them.
+            if (!$applied -and $patchName -in @('ps2-native-recomp-z-render-extent.patch',
+                    'ps2-native-recomp-z-readback-limit.patch', 'ps2-native-recomp-z-zz-display-queue.patch')) {
+                $fieldsPatch = Join-Path $root 'patches/ps2-native-recomp-z-zzz-vector-and-fields.patch'
+                & $git -C $backend apply --check --reverse --no-index $fieldsPatch 2>$null
+                $applied = $LASTEXITCODE -eq 0
+                if ($applied -and $patchName -eq 'ps2-native-recomp-z-render-extent.patch') {
+                    & $git -C $backend apply --check --reverse --no-index '--exclude=runtime/src/gs/gpu/gpu.cpp' $patch 2>$null
+                    $applied = $LASTEXITCODE -eq 0
+                }
+            }
             # The SDL change replaces one condition in the original window hook.
             # The wide camera extends the cache-only draw hook.
             if (!$applied -and $patchName -eq 'ps2-native-recomp-z-wrc-cache-only.patch') {

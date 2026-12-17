@@ -1,0 +1,211 @@
+--- a/recomp/vurecomp_gen.cpp
++++ b/recomp/vurecomp_gen.cpp
+@@ -1,2 +1,3 @@
++#include <bit>
+ #include "vurecomp_gen.hpp"
+
+@@ -195,10 +196,11 @@
+     // MUL and MSUB, vu_ops.hpp), without three separate 4-byte stores that the next 16-byte read of the register waits for.
+     const bool outer = kind == Opmula || kind == Opmsub;
+-    const bool vector = !exact && (kind == Add || kind == Sub || kind == Mul || kind == Madd || kind == Msub || kind == Max || kind == Min || kind == Abs || kind == Ftoi || kind == Itof || outer);
++    const bool exact_mul = exact && (kind == Mul || kind == Opmula) && std::popcount(d) >= 3;
++    const bool vector = exact_mul || (!exact && (kind == Add || kind == Sub || kind == Mul || kind == Madd || kind == Msub || kind == Max || kind == Min || kind == Abs || kind == Ftoi || kind == Itof || outer));
+     const bool arithmetic = kind == Add || kind == Sub || kind == Mul || kind == Madd || kind == Msub || outer;
+     if (target != 0) {
+         u.target = target;
+         u.mask = d;
+-        u.normalized = vector && arithmetic;
++        u.normalized = vector && arithmetic && !exact;
+     }
+     if (arithmetic && !exact) {
+@@ -263,4 +265,6 @@
+         std::string e;
+         switch (kind) {
++        case Mul: e = std::format("vmul_exact({}, {})", vs, vb); break;
++        case Opmula: e = std::format("vmul_exact(vswz<1, 2, 0, 3>({}), vswz<2, 0, 1, 3>({}))", vs, vb); break;
+         case Max: e = std::format("vmax({}, {})", vs, vb); break;
+         case Min: e = std::format("vmin({}, {})", vs, vb); break;
+--- a/runtime/include/ps2/vu_ops.hpp
++++ b/runtime/include/ps2/vu_ops.hpp
+@@ -768,4 +768,29 @@
+ PS2_VU_INLINE v4u vsplat(std::uint32_t x) { return v4u{x, x, x, x}; }
+ PS2_VU_INLINE v4u vsel(v4u old, v4u now, v4u mask) { return (now & mask) | (old & ~mask); }
++
++// Four bit-exact VU0 products. Keep the low mantissa bits until normalization.
++// Host floating-point multiplication rounds and treats exponent 255 as special.
++PS2_VU_INLINE v4u vmul_exact(v4u a, v4u b) {
++#if defined(__SSE2__)
++    const v4u sign = (a ^ b) & vsplat(0x80000000u);
++    const v4u ea = (a >> 23) & vsplat(255u), eb = (b >> 23) & vsplat(255u);
++    const v4u ma = (a & vsplat(0x7FFFFFu)) | vsplat(0x800000u);
++    const v4u mb = (b & vsplat(0x7FFFFFu)) | vsplat(0x800000u);
++    const __m128i x = (__m128i)ma, y = (__m128i)mb;
++    const __m128i even = _mm_mul_epu32(x, y);
++    const __m128i odd = _mm_mul_epu32(_mm_srli_epi64(x, 32), _mm_srli_epi64(y, 32));
++    const v4u p = (v4u)_mm_srli_epi64(even, 23) |
++                  (v4u)_mm_slli_epi64(_mm_srli_epi64(odd, 23), 32);
++    const v4u carry = p >> 24;
++    const v4u mant = vsel(p, p >> 1, vsplat(0) - carry);
++    const v4i e = (v4i)(ea + eb + carry) - (v4i)vsplat(127);
++    const v4u value = ((v4u)e << 23) | (mant & vsplat(0x7FFFFFu));
++    const v4u valid = (v4u)(e > 0) & (v4u)(ea != 0u) & (v4u)(eb != 0u);
++    return sign | (valid & vsel(value, vsplat(0x7FFFFFFFu), (v4u)(e > 255)));
++#else
++    return v4u{fp::mul(a[0], b[0]), fp::mul(a[1], b[1]), fp::mul(a[2], b[2]), fp::mul(a[3], b[3])};
++#endif
++}
++
+ // The lanes of `v` in the order A, B, C, D (OPMULA and OPMSUB of the compiled programs turn their operands with it).
+ template <int A, int B, int C, int D>
+--- a/runtime/src/gs/gs.cpp
++++ b/runtime/src/gs/gs.cpp
+@@ -1909,4 +1909,6 @@
+ bool copy_frame(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
+     static std::vector<std::uint32_t> previous;
++    static std::uint32_t previous_stride = 0;
++    bool paired = false;
+     bool got = false;
+ #ifdef PS2_GPU
+@@ -1920,19 +1922,50 @@
+         const gpu::DisplaySource src{(static_cast<std::uint32_t>(fb) & 0x1FFu) * 32, static_cast<std::uint32_t>(fb >> 9) & 0x3Fu, static_cast<std::uint32_t>(fb >> 15) & 0x1Fu,
+                                      static_cast<std::uint32_t>(fb >> 32) & 0x7FFu, static_cast<std::uint32_t>(fb >> 43) & 0x7FFu, w, h, (r.smode2 & 3u) == 3u, display_overlay(r.pmode, r.smode2, r.dispfb[0], r.display[0], r.display[1])};
+-        got = gpu::display_async(src, rgba, width, height);
++        got = gpu::display_async(src, rgba, width, height, paired);
+     } else
+ #endif
+         got = display(r, rgba, width, height);
+     if (!got) return false;
+-    if (previous.size() != rgba.size()) {
++    static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
++    const bool blend = (r.smode2 & 3u) == 3u && !weave_off;
++    const bool same_size = previous.size() == rgba.size();
++    // Compact frames hold one row per pair in the first half. Expand backwards
++    // so the output cannot overwrite any unread rows. Keep raw history for weaving.
++    const auto expand = [](auto &pixels, std::size_t stride) {
++        for (std::size_t end = pixels.size() / 2; end; end -= stride) {
++            const auto *src = pixels.data() + end - stride;
++            auto *dst = pixels.data() + 2 * (end - stride);
++            std::memcpy(dst + stride, src, stride * 4);
++            if (dst != src) std::memcpy(dst, src, stride * 4);
++        }
++    };
++    if (paired && (!same_size || !blend || previous_stride == width)) {
++        previous.resize(rgba.size());
++        for (std::size_t i = 0; i < rgba.size() / 2; ++i) {
++            const std::uint32_t c = rgba[i];
++            if (same_size && blend) rgba[i] = (c & previous[i]) + (((c ^ previous[i]) & 0xFEFEFEFEu) >> 1);
++            previous[i] = c;
++        }
++        previous_stride = width;
++        expand(rgba, width);
++        return true;
++    }
++    if (same_size && previous_stride) expand(previous, previous_stride);
++    previous_stride = 0;
++    if (paired) expand(rgba, width);
++    if (!same_size) {
+         previous = rgba;
+         return true;
+     }
+-    static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
+-    const bool blend = (r.smode2 & 3u) == 3u && !weave_off;
+     for (std::size_t i = 0; i < rgba.size(); ++i) {
+         const std::uint32_t c = rgba[i];
+         if (blend) rgba[i] = (c & previous[i]) + (((c ^ previous[i]) & 0xFEFEFEFEu) >> 1);
+         previous[i] = c;
++    }
++    // The first field following a full picture needed both rows of old history.
++    if (paired) {
++        for (std::size_t i = width; i < previous.size() / 2; i += width)
++            std::memcpy(previous.data() + i, previous.data() + 2 * i, width * 4);
++        previous_stride = width;
+     }
+     return true;
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -6267,5 +6267,5 @@
+ // rectangle of the second read circuit that goes over it (all zero when there is none).
+ // The display kernel's work: the picture comes from a card target when one holds it current, else from memory (after what the card holds newer there is written back).
+-void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint32_t param) {
++void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint32_t param, std::uint32_t dispatch_height = 0) {
+     ps2::render_extent::observe(src.width, src.height, g_scale);
+     if (g_live) {
+@@ -6284,5 +6284,5 @@
+         }
+     }
+-    g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
++    g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, ((dispatch_height ? dispatch_height : src.height) * g_scale + 7) / 8, param});
+ }
+
+@@ -6735,5 +6735,5 @@
+     std::uint64_t size = 0, order = 0;
+     std::uint32_t width = 0, height = 0;
+-    bool busy = false, ready = false;
++    bool busy = false, ready = false, paired = false;
+ #ifdef _WIN32
+     WGPUSubmissionIndex submitted = 0;
+@@ -6743,5 +6743,5 @@
+ std::uint64_t g_copy_order = 0;
+
+-bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
++bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height, bool &paired_rows) {
+     post::drain();
+     g_last_src = src;
+@@ -6791,8 +6791,18 @@
+     // A ready buffer guarantees a slot for this picture. Let the GPU start it
+     // while the CPU reads the previous picture, without mapping any buffer twice.
++    // A single interlaced circuit samples floor(y / 2) in the display shader.
++    // Send each unique row once. Preserve logical dimensions for diagnostics.
++    static const bool compact = os::env("PS2_GPU_PAIRED_ROWS") != "0";
++    const bool paired = compact && g_scale >= 3 && !g_live && src.halved &&
++                        !src.overlay.active && src.height % 2 == 0;
++    DisplaySource read = src;
++    if (paired) {
++        read.halved = false;
++        read.height /= 2;
++    }
+     const auto draw_picture = [&]() {
+         flush_all();
+-        const std::uint32_t param = display_params(src, 0);
+-        push_display(src, 0, param);
++        const std::uint32_t param = display_params(read, 0);
++        push_display(src, 0, param, read.height);
+         submit();
+     };
+@@ -6803,8 +6813,10 @@
+         const void *mapped = wgpuBufferGetConstMappedRange(newest->buffer, 0, bytes);
+         if (mapped) {
+-            rgba.resize(static_cast<std::size_t>(newest->width) * newest->height);
++            rgba.resize(static_cast<std::size_t>(newest->width) * newest->height * (newest->paired ? 2 : 1));
++            // Slots can straddle a mode or scale switch. Use the submitted layout.
++            paired_rows = newest->paired;
+             std::memcpy(rgba.data(), mapped, bytes);
+             width = newest->width;
+-            height = newest->height;
++            height = newest->height * (newest->paired ? 2 : 1);
+         }
+         // Device polling on the submit thread can complete another mapping.
+@@ -6822,5 +6834,5 @@
+         if (!c.busy) slot = &c;
+     if (slot) {
+-        const std::uint64_t bytes = static_cast<std::uint64_t>(src.width) * src.height * g_scale * g_scale * 4;
++        const std::uint64_t bytes = static_cast<std::uint64_t>(src.width) * read.height * g_scale * g_scale * 4;
+         if (slot->size < bytes) {
+             if (slot->buffer) wgpuBufferRelease(slot->buffer);
+@@ -6847,5 +6859,6 @@
+         slot->order = ++g_copy_order;
+         slot->width = src.width * g_scale;
+-        slot->height = src.height * g_scale;
++        slot->height = read.height * g_scale;
++        slot->paired = paired;
+         WGPUBufferMapCallbackInfo cb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+         cb.mode = WGPUCallbackMode_AllowProcessEvents;
+--- a/runtime/src/gs/gpu/gpu.hpp
++++ b/runtime/src/gs/gpu/gpu.hpp
+@@ -50,5 +50,5 @@
+ void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, const std::vector<std::uint32_t> &clut);
+ bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
+-bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
++bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height, bool &paired_rows);
+ bool attach_surface(const SurfaceTarget &target);
+ void resize_surface(std::uint32_t width, std::uint32_t height);

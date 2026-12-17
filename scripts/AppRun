@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=gs-native32-23
+runner_revision=gs-native32-24
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -109,6 +109,17 @@ if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; 
     [[ $direct == 0 ]] || fail 3 'Run --prepare with this disc before using --direct.'
     if [[ $mode == prepare ]]; then echo 'progress 0.15 Building the native runner'; fi
     for patch in "$support"/patches/*.patch; do
+        # Check the superseding GPU hunks and retain the other extent checks.
+        case "${patch##*/}" in
+            ps2-native-recomp-z-render-extent.patch|ps2-native-recomp-z-readback-limit.patch|ps2-native-recomp-z-zz-display-queue.patch)
+                if git -C "$backend" apply --reverse --check --no-index "$support/patches/ps2-native-recomp-z-zzz-vector-and-fields.patch" >/dev/null 2>&1; then
+                    if [[ ${patch##*/} != ps2-native-recomp-z-render-extent.patch ]] ||
+                        git -C "$backend" apply --reverse --check --no-index --exclude=runtime/src/gs/gpu/gpu.cpp "$patch" >/dev/null 2>&1; then
+                        continue
+                    fi
+                fi
+                ;;
+        esac
         # The camera patch extends the cache-only draw hook.
         if [[ ${patch##*/} == ps2-native-recomp-z-wrc-cache-only.patch ]] &&
             git -C "$backend" apply --reverse --check --no-index "$support/patches/ps2-native-recomp-z-wrc-wide-camera.patch" >/dev/null 2>&1; then
