@@ -32,7 +32,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-25'
+$runnerRevision = 'gs-native32-26'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -65,7 +65,52 @@ try {
     if ($Mode -eq 'Prepare') { Write-Output 'progress 0.05 Preparing the local tools' }
     $env:TEMP = [IO.Directory]::CreateDirectory((Join-Path $setup 'temp')).FullName
     $env:TMP = $env:TEMP
-    if (!(Test-Path -LiteralPath (Join-Path $backend 'scripts/port.sh') -PathType Leaf)) {
+    # Never publish a partial extraction. Older installers extracted directly into the cache.
+    function Test-BackendFiles([string]$Folder) {
+        foreach ($file in 'scripts/port.sh','scripts/portable.ps1','CMakeLists.txt','host/window.cpp','runtime/src/system.cpp') {
+            if (![IO.File]::Exists((Join-Path $Folder $file))) { return $false }
+        }
+        return $true
+    }
+    function Install-VerifiedBackend([string]$Zip, [string]$Target) {
+        $parent = [IO.Path]::GetDirectoryName($Target)
+        $stage = Join-Path $parent ([IO.Path]::GetRandomFileName())
+        [void][IO.Directory]::CreateDirectory($stage)
+        try {
+            $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+            $name = [IO.Path]::GetFileName($Target)
+            $candidate = Join-Path $stage $name
+            $complete = $false
+            if ([IO.File]::Exists($tar)) {
+                try {
+                    & $tar -xmf $Zip -C $stage
+                    $complete = $LASTEXITCODE -eq 0 -and (Test-BackendFiles $candidate)
+                } catch {
+                    Write-Warning $_.Exception.Message
+                }
+            }
+            if (!$complete) {
+                Write-Warning 'Retrying the verified backend ZIP with .NET.'
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                $retry = Join-Path $stage 'zip'
+                [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $retry)
+                $candidate = Join-Path $retry $name
+                if (!(Test-BackendFiles $candidate)) { throw 'The extracted backend is incomplete.' }
+            }
+            if ([IO.Directory]::Exists($Target)) {
+                $saved = Join-Path $parent ('incomplete-' + [IO.Path]::GetRandomFileName())
+                [IO.Directory]::Move($Target, $saved)
+                Write-Warning "Preserved the incomplete backend in $saved"
+            }
+            [IO.Directory]::Move($candidate, $Target)
+        } finally {
+            # Only this invocation's private staging directory is disposable.
+            if ([IO.Directory]::Exists($stage) -and [IO.Path]::GetDirectoryName($stage) -eq $parent) {
+                [IO.Directory]::Delete($stage, $true)
+            }
+        }
+    }
+    if (!(Test-BackendFiles $backend)) {
         if ($Direct) { throw 'Run Prepare before launching this disc.' }
         if (!(Test-Path -LiteralPath $archive -PathType Leaf)) {
             $ProgressPreference = 'SilentlyContinue'
@@ -78,8 +123,7 @@ try {
         if ((Get-FileHash -LiteralPath $archive).Hash -ne $archiveHash) {
             throw 'The local backend archive does not match the pinned snapshot.'
         }
-        tar.exe -xmf $archive -C $setup
-        if ($LASTEXITCODE) { throw 'Extracting the backend failed.' }
+        Install-VerifiedBackend $archive $backend
     }
     $environment = Join-Path $toolchain 'env.ps1'
     if (!(Test-Path -LiteralPath $environment -PathType Leaf) -or
@@ -175,7 +219,8 @@ try {
         'ps2-native-recomp-z-wrc-wide-camera.patch',
         'ps2-native-recomp-z-window-cadence.patch',
         'ps2-native-recomp-z-zz-display-queue.patch',
-        'ps2-native-recomp-z-zzz-vector-and-fields.patch') {
+        'ps2-native-recomp-z-zzz-vector-and-fields.patch',
+        'ps2-native-recomp-z-zzzz-gamepad-buttons.patch') {
         if ($Direct) { break }
         $patch = Join-Path $root "patches/$patchName"
         $reverseOptions = @('--check', '--reverse', '--no-index')

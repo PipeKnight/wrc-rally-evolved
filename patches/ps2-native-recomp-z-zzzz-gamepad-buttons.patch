@@ -1,0 +1,293 @@
+--- a/host/keymap.hpp
++++ b/host/keymap.hpp
+@@ -4,4 +4,5 @@
+ // controller, the key file the player can edit (keys.ini), and the key card (the quick menu's Keys entry) made from what is in force.
+ 
++#include <array>
+ #include <string>
+ #include <vector>
+@@ -28,5 +29,17 @@
+ constexpr int kWheelUp = 1010, kWheelDown = 1011;
+ 
++// Slots are the four face positions, the two shoulders and the two stick clicks.
++struct PadButtons {
++    static constexpr int count = 8;
++    static constexpr const char *physical[count] = {
++        "Bottom (A)", "Right (B)", "Left (X)", "Top (Y)", "Left shoulder", "Right shoulder", "Left click", "Right click"};
++    static constexpr const char *target[count] = {"Cross", "Circle", "Square", "Triangle", "L1", "R1", "L3", "R3"};
++    std::array<int, count> assignment{0, 1, 2, 3, 4, 5, 6, 7};
++    bool parse(const std::string &value);
++    std::string save(const std::string &text) const;
++};
++
+ struct Config {
++    PadButtons pad;
+     std::vector<int> inputs[ActionCount];
+     int mouse_stick = 0;       // 0 the mouse moves no stick, 1 it pushes the left stick, 2 the right stick
+--- a/host/keymap.cpp
++++ b/host/keymap.cpp
+@@ -223,4 +223,32 @@
+ }
+ 
++bool PadButtons::parse(const std::string &value) {
++    auto next = assignment;
++    bool seen[count]{};
++    std::size_t start = 0;
++    for (int &slot : next) {
++        const auto end = value.find(',', start);
++        const auto word = squash(value.substr(start, end - start));
++        int index = 0;
++        while (index < count && word != squash(target[index])) ++index;
++        if (index == count || seen[index]) return false;
++        seen[index] = true;
++        slot = index;
++        start = end == std::string::npos ? value.size() : end + 1;
++    }
++    if (start != value.size() || value.back() == ',') return false;
++    assignment = next;
++    return true;
++}
++
++std::string PadButtons::save(const std::string &text) const {
++    std::string list;
++    for (int slot : assignment) {
++        if (!list.empty()) list += ", ";
++        list += target[slot];
++    }
++    return with_line(text, "padbuttons", "pad_buttons = " + list);
++}
++
+ void parse(const std::string &text, Config &config, std::vector<std::string> &problems) {
+     std::map<std::string, int> actions;
+@@ -249,4 +277,8 @@
+         for (char c : trim(line.substr(0, eq))) name_with_underscore += c == ' ' || c == '-' ? '_' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+         const std::string value = trim(line.substr(eq + 1));
++        if (name == "padbuttons") {
++            if (!config.pad.parse(value)) bad("pad_buttons needs each face, shoulder and stick button exactly once, ignored");
++            continue;
++        }
+         if (name == "mousestick") {
+             const std::string v = squash(value);
+--- a/host/quickmenu.hpp
++++ b/host/quickmenu.hpp
+@@ -17,4 +17,5 @@
+     change_keys,   // the main menu's entry that opens the keys page (the menu switches page by itself)
+     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
++    pad_swap, pad_defaults,
+     key_defaults   // keys page: put back the default keys (asked once, like Quit)
+ };
+@@ -56,7 +57,11 @@
+     // --- the keys page (Change keys): the same panel, one line per button ---
+     bool on_keys_page() const { return page_ == Page::keys; }
+-    void set_key_rows(int count) { key_rows_ = count; }  // how many lines the page has (the window knows)
++    bool on_pad_page() const { return on_keys_page() && pad_page_; }
++    int pad_first() const { return first_; }
++    int pad_second() const { return selected_; }
++    void finish_swap() { first_ = -1; }
++    void set_key_rows(int count) { key_rows_ = count + 1; }  // how many lines the page has (the window knows)
+     bool capturing() const { return capturing_; }        // a line waits for the next key or mouse button
+-    int key_row() const { return selected_; }            // the highlighted line (a button of the controller, in the order of keys.ini)
++    int key_row() const { return selected_ - 1; }            // the highlighted line (a button of the controller, in the order of keys.ini)
+     void stop_capture() { capturing_ = false; }
+     bool back();                                         // from the keys page to the main page; false when already there              // the mouse: highlight the entry under the pointer (window pixels); false when none is
+@@ -73,4 +78,6 @@
+     int key_rows_ = 0, top_ = 0;  // keys page: number of lines, first line shown
+     int keys_shown_ = 0;       // lines the last drawing showed
++    bool pad_page_ = false;
++    int first_ = -1;
+     bool capturing_ = false;
+     bool defaults_armed_ = false;  // "Put back the default keys" was chosen once
+--- a/host/quickmenu.cpp
++++ b/host/quickmenu.cpp
+@@ -182,4 +182,14 @@
+ bool Menu::back() {
+     if (page_ != Page::keys) return false;
++    if (pad_page_) {
++        if (first_ >= 0) {
++            finish_swap();
++        } else {
++            pad_page_ = false;
++            top_ = selected_ = 0;
++        }
++        defaults_armed_ = false;
++        return true;
++    }
+     page_ = Page::main;
+     selected_ = main_selected_;
+@@ -191,4 +201,6 @@
+ void Menu::open() {
+     open_ = true;
++    pad_page_ = false;
++    finish_swap();
+     quit_armed_ = false;
+     page_ = Page::main;
+@@ -210,8 +222,19 @@
+     if (page_ == Page::keys) {
+         if (selected_ < key_rows_) {
++            if (pad_page_) {
++                if (first_ < 0) first_ = selected_;
++                else if (first_ == selected_) finish_swap();
++                else return Command::pad_swap;
++                return Command::none;
++            }
++            if (selected_ == 0) {
++                pad_page_ = true;
++                return Command::change_keys;
++            }
+             capturing_ = true;
+             return Command::key_edit;
+         }
+         if (selected_ == key_rows_) {
++            finish_swap();
+             if (!defaults_armed_) {
+                 defaults_armed_ = true;  // asks once
+@@ -219,5 +242,5 @@
+             }
+             defaults_armed_ = false;
+-            return Command::key_defaults;
++            return pad_page_ ? Command::pad_defaults : Command::key_defaults;
+         }
+         back();
+@@ -293,5 +316,5 @@
+     const int text_x = (pad + bar_pad) * s, inner_w = out.width - 2 * pad * s;
+     int y = pad * s;
+-    c.text(text_x, y, s, kTitleText, kTitle);
++    c.text(text_x, y, s, pad_page_ ? "Gamepad buttons - both players" : kTitleText, kTitle);
+     if (n > shown) {
+         const std::string where = std::to_string(top_ + 1) + "-" + std::to_string(top_ + shown) + " of " + std::to_string(n);
+@@ -321,6 +344,8 @@
+     y += 3 * s;
+     footer_y_ = out.y + y;
+-    line(n, defaults_armed_ ? "Really put back the default keys?  Enter / Cross again" : "Put back the default keys", "");
+-    line(n + 1, "Back", "");
++    if (pad_page_)
++        line(n, defaults_armed_ ? "Restore gamepad buttons?  Enter / Cross again" : "Restore gamepad buttons", "");
++    else line(n, defaults_armed_ ? "Really put back the default keys?  Enter / Cross again" : "Put back the default keys", "");
++    line(n + 1, first_ >= 0 ? "Cancel swap" : "Back", "");
+     y += 5 * s;
+     c.fill(pad * s, y, inner_w, std::max(1, s / 2), kFrame);
+@@ -328,7 +353,7 @@
+     c.text(text_x, y, s, fit_text(values.key_note, kKeysPageChars), kTitle);
+     y += 12 * s;
+-    c.text(text_x, y, s, kHint, kDim);
++    c.text(text_x, y, s, pad_page_ ? "Enter / Cross: select two rows to swap    Esc: back" : kHint, kDim);
+     y += 12 * s;
+-    c.text(text_x, y, s, kFixed, kDim);
++    c.text(text_x, y, s, pad_page_ ? "Triggers and menu controls stay the same." : kFixed, kDim);
+ }
+ 
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -85,4 +85,16 @@
+     {SDL_CONTROLLER_BUTTON_DPAD_LEFT, kLeft},   {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, kRight},
+ };
++
++// Do not remap Start, Select, D-pad or trigger axes. The menu uses raw SDL events.
++std::uint16_t gamepad_buttons(SDL_GameController *pad, const keymap::PadButtons &layout) {
++    std::uint16_t bits = 0;
++    for (int i = 0; i < static_cast<int>(std::size(kPadButtons)); ++i) {
++        const auto button = kPadButtons[i].button;
++        if (button == SDL_CONTROLLER_BUTTON_BACK || !SDL_GameControllerGetButton(pad, button)) continue;
++        const int mapped = i < keymap::PadButtons::count ? layout.assignment[i] : i;
++        bits |= kPadButtons[mapped].mask;
++    }
++    return bits;
++}
+ 
+ SDL_Window *g_window = nullptr;
+@@ -794,6 +806,5 @@
+     if (port == 0) read_keyboard(pressed, lx, ly, rx, ry);
+     if (pad) {
+-        for (const PadBinding &b : kPadButtons)
+-            if (b.button != SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
++        pressed |= gamepad_buttons(pad, g_keys.pad);
+         // Select, then Start opens the quick menu, and the game must get neither. So the game gets this Select late: once it has been
+         // held for 300 ms without Start, or as a short press when it is let go without Start. (Start first and then Select would
+@@ -936,5 +947,17 @@
+         if (g_menu.on_keys_page()) {
+             for (int a = 0; a < keymap::kChangeableCount; ++a) v.key_rows.push_back({keymap::action_label(a), keymap::keys_text(g_keys, a)});
+-            v.key_note = g_key_note;
++            if (g_menu.on_pad_page()) {
++                v.key_rows.clear();
++                const auto &pad = g_keys.pad;
++                const int first = g_menu.pad_first();
++                for (int i = 0; i < pad.count; ++i) {
++                    const std::string mark = i == first ? "* " : "";
++                    v.key_rows.push_back({mark + pad.physical[i], pad.target[pad.assignment[i]]});
++                }
++                v.key_note = first < 0 ? g_key_note : std::string("Swap ") + pad.physical[first] + " with... (Circle cancels)";
++            } else {
++                v.key_rows.insert(v.key_rows.begin(), quickmenu::Values::KeyRow{"Gamepad buttons", "Open to swap buttons"});
++                v.key_note = g_key_note;
++            }
+         }
+         g_menu.draw(w, h, v, g_menu_picture);
+@@ -1165,4 +1188,18 @@
+     case Command::change_keys: g_key_note.clear(); break;  // (the menu has switched to its keys page)
+     case Command::key_edit: g_key_note.clear(); break;     // (the highlighted line waits for a key now)
++    case Command::pad_swap:
++    case Command::pad_defaults: {
++        auto &pad = g_keys.pad;
++        if (c == Command::pad_swap) {
++            std::swap(pad.assignment[g_menu.pad_first()], pad.assignment[g_menu.pad_second()]);
++            g_menu.finish_swap();
++            g_key_note = "Buttons swapped.";
++        } else {
++            pad = {};
++            g_key_note = "Gamepad buttons restored.";
++        }
++        rewrite_keys_file([&](const std::string &text) { return pad.save(text); }, "gamepad layout");
++        break;
++    }
+     case Command::key_defaults: {
+         std::vector<int> changed;
+--- a/host/pad_test.cpp
++++ b/host/pad_test.cpp
+@@ -371,4 +371,47 @@
+ 
+     std::printf("sticks\n");
++    // Use fixed physical menu controls even after swapping both confirm and back in the game.
++    const auto tap = [](SDL_GameControllerButton id) {
++        button(0, id, true);
++        button(0, id, false);
++    };
++    const auto edit_pad = [&]() {
++        SDL_Event open{};
++        open.type = SDL_KEYDOWN;
++        open.key.keysym.scancode = SDL_SCANCODE_F1;
++        SDL_PushEvent(&open);
++        pump();
++        tap(SDL_CONTROLLER_BUTTON_DPAD_UP);  // Quit
++        tap(SDL_CONTROLLER_BUTTON_DPAD_UP);  // Change keys
++        tap(SDL_CONTROLLER_BUTTON_A);
++        tap(SDL_CONTROLLER_BUTTON_A);        // Gamepad buttons
++    };
++    edit_pad();
++    tap(SDL_CONTROLLER_BUTTON_A);
++    tap(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
++    tap(SDL_CONTROLLER_BUTTON_A);
++    tap(SDL_CONTROLLER_BUTTON_START);
++    button(0, SDL_CONTROLLER_BUTTON_A, true);
++    check(buttons(poll_state(0)) == (1 << 13), "bottom button now sends Circle");
++    button(0, SDL_CONTROLLER_BUTTON_A, false);
++    trigger(0, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 16384);
++    button(0, SDL_CONTROLLER_BUTTON_B, true);
++    auto swapped = poll_state(0);
++    check(swapped[15] == 255 && (racing ? swapped[20] == 0 : std::abs(swapped[20] - 127) <= 2),
++          "swapped digital Cross with partial right trigger");
++    button(0, SDL_CONTROLLER_BUTTON_B, false);
++    swapped = poll_state(0);
++    check(std::abs(swapped[racing ? 15 : 20] - 127) <= 2, "analog pressure resumes after swapped button release");
++    trigger(0, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 0);
++    edit_pad();
++    tap(SDL_CONTROLLER_BUTTON_DPAD_UP);
++    tap(SDL_CONTROLLER_BUTTON_DPAD_UP);
++    tap(SDL_CONTROLLER_BUTTON_A);
++    tap(SDL_CONTROLLER_BUTTON_A);
++    tap(SDL_CONTROLLER_BUTTON_START);
++    button(0, SDL_CONTROLLER_BUTTON_A, true);
++    check(buttons(poll_state(0)) == (1 << 14), "gamepad reset restores Cross");
++    button(0, SDL_CONTROLLER_BUTTON_A, false);
++
+     struct StickCase {
+         SDL_GameControllerAxis sdl;
