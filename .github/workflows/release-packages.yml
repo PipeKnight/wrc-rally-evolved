@@ -118,3 +118,41 @@ jobs:
             build/ci/release/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
+
+  macos:
+    if: github.event_name == 'workflow_dispatch'
+    needs: linux
+    runs-on: macos-15
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-release
+          path: build/input
+      - name: Install native build dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_UPGRADE: '1'
+        run: |
+          brew install bash coreutils gnu-sed ninja sdl2 pkgconf
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+      - name: Build, sign and mount the Apple Silicon disk image
+        run: /opt/homebrew/bin/bash scripts/Package-macOS.sh build/input/*.tar.gz WrcRecomp
+      - name: Attest the disk image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: build/mac/*.dmg
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: macos-release
+          path: |
+            build/mac/*.dmg
+            build/mac/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
