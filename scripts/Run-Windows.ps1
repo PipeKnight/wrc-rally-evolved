@@ -27,7 +27,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-21'
+$runnerRevision = 'gs-native32-22'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -144,6 +144,8 @@ try {
         'ps2-native-recomp-v0.0.5-gs-upload-cache-overlap.patch',
         'ps2-native-recomp-z-intel-dx12-draw.patch',
         'ps2-native-recomp-z-parallel-draw.patch',
+        'ps2-native-recomp-racing-key-card.patch',
+        'ps2-native-recomp-z-quick-menu-audio.patch',
         'ps2-native-recomp-z-auto-scale.patch',
         'ps2-native-recomp-z-sdl-auto-scale.patch',
         'ps2-native-recomp-z-sustained-load.patch',

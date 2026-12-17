@@ -55,14 +55,16 @@ static int update(SDL_HapticEffect *fx) {
 int main(int argc, char **argv) {
     namespace usb = ps2::wheel_usb;
     ps2::os::set_env("PS2_PAD_PROFILE", "wheel");
-    if (argc == 2) {
+    const bool low = argc == 2 && std::string(argv[1]) == "1";
+    if (argc == 2 && !low) {
         ps2::os::set_env("PS2_WHEEL_FFB", argv[1]);
         const auto text = wheel_force::status();
         check(text.find(std::string(argv[1]) == "trace" ? "USB trace" : "Input only") != std::string::npos);
         check(!opens && !runs);
         return 0;
     }
-    ps2::os::set_env("PS2_WHEEL_FFB", "5");
+    ps2::os::set_env("PS2_WHEEL_FFB", low ? "1" : "5");
+    const int peak = low ? 327 : 1638;
     ps2::os::set_env("PS2_WHEEL_FFB_INVERT", "0");
     auto &m = wheel_force::motor;
     auto *handle = reinterpret_cast<SDL_Joystick *>(&opens);
@@ -82,14 +84,14 @@ int main(int argc, char **argv) {
     check(!runs);
     usb::output = usb::sample(t + 5, 127);
     m.drive(t + 5);
-    check(runs == 1 && level == 1638);
+    check(runs == 1 && level == peak);
     m.drive(t + 20);
     check(runs == 1);
     m.drive(t + 41);
     check(runs == 2 && updates == 1);
     usb::output = usb::sample(t + 43, -127);
     m.drive(t + 43);
-    check(runs == 3 && level == -1638);
+    check(runs == 3 && level == -peak);
     m.drive(t + 244);
     check(stops == 1 && !m.last);
     usb::silence();
@@ -119,9 +121,15 @@ int main(int argc, char **argv) {
     check(wheel_force::event(e, focus, true) && !m.device);
     check(wheel_force::event(e, focus, false) && m.device);
     check(wheel_force::status().find("waiting for effect") != std::string::npos);
+    usb::output = usb::sample(m.started, 127);
+    m.drive(m.started + 1);
+    check(runs == 3 && !m.last);
+    usb::output = usb::sample(m.started + 1, 0);
+    m.drive(m.started + 1);
+    check(runs == 3 && !m.last);
     usb::output = usb::sample(m.started + 1, 60);
     m.drive(m.started + 2);
-    check(runs == 4 && level > 0);
+    check(runs == 4 && level == (low ? 154 : 774));
     SDL_Event lost{};
     lost.type = SDL_WINDOWEVENT;
     lost.window.event = SDL_WINDOWEVENT_FOCUS_LOST;

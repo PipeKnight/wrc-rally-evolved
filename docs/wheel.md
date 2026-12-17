@@ -153,7 +153,13 @@ clang++ -std=c++20 "-I$b/runtime/include" "-I$b/runtime/src/iop" scripts/Test-Wh
 .\local\test-feedback.exe
 clang++ -std=c++20 "-I$b/runtime/include" "-I$b/host" "-I$b/third_party/sdl2/include/SDL2" scripts/Test-WheelMotor.cpp -o local/test-motor.exe
 .\local\test-motor.exe
+.\local\test-motor.exe 1
 ```
+
+The second motor run checks the launcher's 1% setting. It tests a simulated
+driver, including the F7 safety checks, a stale packet, zero demand and a fresh
+effect. At this setting full positive demand sends 327 on the SDL signed
+16-bit scale. The test cannot measure physical torque at the rim.
 
 ### Virtual driving check
 

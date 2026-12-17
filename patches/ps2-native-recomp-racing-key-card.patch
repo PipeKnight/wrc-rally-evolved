@@ -1,0 +1,67 @@
+--- a/host/keymap.cpp
++++ b/host/keymap.cpp
+@@ -22,13 +22,13 @@
+ // One row for every Action, in the order of the enum.
+ constexpr Info kInfo[ActionCount] = {
+-    {"dpad_up", "D-pad: the menus, and whatever the game does with it"},
++    {"dpad_up", "D-pad directions"},
+     {"dpad_down", ""},
+     {"dpad_left", ""},
+     {"dpad_right", ""},
+-    {"left_up", "left stick (walking): all the way in one direction; two keys make a diagonal"},
++    {"left_up", "left stick directions (left and right steer in the standard racing layout)"},
+     {"left_down", ""},
+     {"left_left", ""},
+     {"left_right", ""},
+-    {"right_up", "right stick (God of War II: the evade roll; most games: the camera)"},
++    {"right_up", "right stick directions"},
+     {"right_down", ""},
+     {"right_left", ""},
+@@ -46,6 +46,6 @@
+     {"start", "Start and Select"},
+     {"select", ""},
+-    {"roll", "roll: while it is held, the walk keys push the right stick as well, which is God of War's evade roll"},
+-    {"rage", "one key that presses L3 and R3 together (God of War's rage)"},
++    {"roll", "hold to also send the left stick direction to the right stick"},
++    {"rage", "press both stick buttons together"},
+     {"help", "a key that shows the key card at once (none by default: F1 opens the quick menu, whose Keys entry shows the card)"},
+     {"menu", "another key for the quick menu (none by default: F1 opens it; on a controller: hold Select, then press Start, or press the Guide button)"},
+@@ -406,18 +406,19 @@
+     std::string t = "The game window must be in front.\n\n";
+     const auto line = [&](const std::string &label, const std::string &keys) { t += label + ":  " + keys + "\n"; };
+-    line("Walk (up, left, down, right)", list(c, LeftUp) + ", " + list(c, LeftLeft) + ", " + list(c, LeftDown) + ", " + list(c, LeftRight));
++    line("Left stick (up, left, down, right)", list(c, LeftUp) + ", " + list(c, LeftLeft) + ", " + list(c, LeftDown) + ", " + list(c, LeftRight));
++    line("Right stick (up, left, down, right)", list(c, RightUp) + ", " + list(c, RightLeft) + ", " + list(c, RightDown) + ", " + list(c, RightRight));
+     std::string roll;
+     for (int input : c.inputs[Roll]) roll += (roll.empty() ? "" : " or ") + input_name(input);
+-    line("Roll (evade)", roll.empty() ? "none" : "hold " + roll + " and press a walk key");
+-    line("Cross (jump, confirm)", list(c, Cross));
+-    line("Square (light attack)", list(c, Square));
+-    line("Triangle (heavy attack, back)", list(c, Triangle));
+-    line("Circle (grab)", list(c, Circle));
+-    line("L1 (block)", list(c, L1));
+-    line("R1 (use, open, climb)", list(c, R1));
+-    line("L2 (magic)", list(c, L2));
+-    line("R2 (sub-weapon)", list(c, R2));
+-    line("Rage (L3 and R3 together)", list(c, Rage));
+-    line("Start (pause, press start)", list(c, Start));
++    line("Mirror to right stick", roll.empty() ? "none" : "hold " + roll + " and press a left stick key");
++    line("Cross", list(c, Cross));
++    line("Square", list(c, Square));
++    line("Triangle", list(c, Triangle));
++    line("Circle", list(c, Circle));
++    line("L1", list(c, L1));
++    line("R1", list(c, R1));
++    line("L2", list(c, L2));
++    line("R2", list(c, R2));
++    line("L3 + R3", list(c, Rage));
++    line("Start", list(c, Start));
+     line("Select", list(c, Select));
+     line("D-pad (menus)", list(c, DpadUp) + ", " + list(c, DpadDown) + ", " + list(c, DpadLeft) + ", " + list(c, DpadRight));
+@@ -437,5 +438,5 @@
+         "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Left stick Up", "Left stick Down", "Left stick Left", "Left stick Right",
+         "Right stick Up", "Right stick Down", "Right stick Left", "Right stick Right", "Cross", "Circle", "Square", "Triangle",
+-        "L1", "R1", "L2", "R2", "L3", "R3", "Start", "Select", "Roll", "Rage (L3 + R3)"};
++        "L1", "R1", "L2", "R2", "L3", "R3", "Start", "Select", "Mirror to right stick", "L3 + R3"};
+     return action >= 0 && action < kChangeableCount ? labels[action] : action_name(action);
+ }

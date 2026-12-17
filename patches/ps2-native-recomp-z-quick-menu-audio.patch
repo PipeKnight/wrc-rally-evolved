@@ -1,0 +1,49 @@
+--- a/host/stretch.hpp
++++ b/host/stretch.hpp
+@@ -116,2 +116,4 @@
+     double tempo() const { return tempo_.load(std::memory_order_relaxed); }
++    // Stop consuming queued samples only while the producer waits for the menu.
++    void hold_menu_audio(bool held) { menu_hold_.store(held, std::memory_order_release); }
+     // Drop what is waiting (a state was loaded); the device thread does it before its next block.
+@@ -128,2 +130,3 @@
+ private:
++    std::atomic<bool> menu_hold_{false};
+     double choose_tempo(double now, double waiting_ms);
+--- a/host/stretch.cpp
++++ b/host/stretch.cpp
+@@ -330,2 +330,19 @@
+     }
++    if (menu_hold_.load(std::memory_order_acquire)) {
++        // Preserve the queue, playback position and genuine starvation counters.
++        // Leave the device and UI tones running and keep the heard tap in time.
++        std::fill_n(out, frames * 2, std::int16_t{0});
++        if (last_live_) {
++            const auto count = std::min(frames, kFade);
++            for (std::size_t i = 0; i < count; ++i)
++                for (int ch = 0; ch < 2; ++ch)
++                    out[2 * i + ch] = static_cast<std::int16_t>(last_[ch] * (1.0 - (i + 1.0) / count));
++            last_live_ = false;
++        }
++        if (playing_) fade_in_ = true;
++        last_render_ = now;
++        if (overlay) overlay(out, frames);
++        if (playing_) heard_tap.add(out, frames);
++        return;
++    }
+     const double waiting_ms = stretcher_.waiting() / (kRate / 1000.0);
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1640,2 +1640,3 @@
+         const double since = audio_seconds();
++        if (g_pipe) g_pipe->hold_menu_audio(true);
+         while (g_menu.is_open()) {
+@@ -1644,2 +1645,3 @@
+         }
++        if (g_pipe) g_pipe->hold_menu_audio(false);
+         if (g_pipe) g_pipe->note_wait(audio_seconds() - since);  // the wait is no slowness of the game: no stretched sound after it
+@@ -1653,3 +1655,5 @@
+     const double since = audio_seconds();
++    if (g_pipe) g_pipe->hold_menu_audio(true);
+     while (g_menu_hold.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(2));
++    if (g_pipe) g_pipe->hold_menu_audio(false);
+     if (g_pipe) g_pipe->note_wait(audio_seconds() - since);  // the wait is no slowness of the game: no stretched sound after it
