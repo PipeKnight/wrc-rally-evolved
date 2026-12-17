@@ -31,6 +31,9 @@ except BlockingIOError:
 PY
 chmod +x "$res/tools/flock"
 bash -n "$res/AppRun"
+test -x /opt/homebrew/bin/bash
+test -x /opt/homebrew/opt/gnu-sed/libexec/gnubin/sed
+test -x /opt/homebrew/opt/coreutils/libexec/gnubin/sha256sum
 python3 - "$res" "$base" "$version" <<'PY'
 import json, plistlib, sys
 from pathlib import Path
@@ -52,7 +55,7 @@ hdiutil create -quiet -volname "$base" -srcfolder "$stage/distribution" -format 
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$stage/mount" "$dmg"
 trap 'hdiutil detach -quiet "$stage/mount"' EXIT
 exe="$stage/mount/$base.app/Contents/MacOS/$base"
-lipo -verify_arch arm64 "$exe"
+lipo "$exe" -verify_arch arm64
 "$exe" --version | grep -F " $version"
 "$exe" --help | grep -i 'disc'
 hdiutil detach -quiet "$stage/mount"
