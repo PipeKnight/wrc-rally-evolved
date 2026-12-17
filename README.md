@@ -1,5 +1,11 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.15
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.15)
+
+Choose **Low Spec (1x, fewer workers)** or **Low Spec (1x, single core)** under Internal resolution. On Windows and Linux you can also use `--render-scale low-spec` or `--render-scale low-spec-single`. Both limit background work and default to a 640 x 480 window unless you choose another size or fullscreen. Game effects and timing stay enabled. Compare with Native 1x on the same course. The Windows disc picker now offers both presets. On a short Monte Carlo test with two logical processors sharing one core, the single-core preset improved average throughput from 38.1 to 42.4 FPS. With two separate cores it was slower (41.8 vs 49.6 FPS).
+
 ## Changes in v0.2.14
 
 Choose **Low Spec** in the Windows disc picker or **Internal resolution → Low Spec** in the launcher settings. The command line equivalent is `--render-scale low-spec` on Windows and Linux. It fixes the starting scale at 1x, uses a 640×480 window unless you select another size or fullscreen, runs VU work inline and limits compiler jobs. The game keeps its effects and timing. Switch back to Native PS2 (1x) for comparison. Low Spec targets CPU contention and may be slower on larger systems.
@@ -178,6 +184,6 @@ Run Easy Setup after updating the runner. For SCES-53247 the launcher checks the
 
 If preparation failed or no EE modules loaded, the original compilation path remains available. To compare behavior for a bug report, set `PS2_EE_INTERACTIVE=0` for one run and include the runner log. This can cause long pauses.
 
-## Low Spec in development builds
+## Low Spec settings
 
 See [Low Spec and single-core settings](docs/low-spec.md) for the two optional CPU profiles and a comparison procedure.
