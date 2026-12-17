@@ -17,7 +17,7 @@ using System.Windows.Forms;
 
 internal static class WrcRecomp
 {
-    internal const string Version = "0.2.13";
+    internal const string Version = "0.2.14";
     private const string Backend = "ps2-native-recomp-157e1781de61c1b338986a8f6350024838c048f1.zip";
     private const string Help =
         "WRC: Rally Evolved Recomp\n\n" +
@@ -25,7 +25,7 @@ internal static class WrcRecomp
         "              [--prepare | --inspect-disc | --direct]\n" +
         "              [--fullscreen | --windowed] [--widescreen] [--wide-camera]\n" +
         "              [--presentation standard|sdl] [--vsync auto|on|off]\n" +
-        "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4|auto]\n" +
+        "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4|auto|low-spec]\n" +
         "              [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]\n" +
         "              [--frame-limit N] [--headless] [--no-save]\n\n" +
         "Choose a retail PlayStation 2 ISO. The launcher builds the runner locally.\n" +
@@ -62,9 +62,10 @@ internal static class WrcRecomp
 
     // Only the interactive portable launcher asks. Automation and Easy Setup
     // keep their explicit layout and never open a controls dialog.
-    private static string PickDisc(string previous, bool chooseLayout, out string selectedLayout)
+    private static string PickDisc(string previous, bool chooseLayout, out string selectedLayout, out bool lowSpec, bool allowPreset)
     {
         selectedLayout = null;
+        lowSpec = false;
         Application.EnableVisualStyles();
         using (var form = new Form())
         {
@@ -94,6 +95,8 @@ internal static class WrcRecomp
             panel.Controls.Add(new Label { Text = chooseLayout
                 ? "Paste a path or browse, then choose controls to play."
                 : "Paste a path or browse, then press Play.", AutoSize = true });
+            var low = new CheckBox { Text = "Low Spec (1x, fewer background jobs)", AutoSize = true };
+            if (allowPreset) panel.Controls.Add(low);
             string[] labels = { "Classic controller / keyboard", "Racing triggers",
                                 "Wheel and pedals (input only)", "Wheel and pedals + USB trace (no force)",
                                 "Wheel + force feedback (1%, F7 to arm)" };
@@ -118,6 +121,7 @@ internal static class WrcRecomp
             }
             panel.Controls.Add(new Label { Text = "F6 calibrates. For force, choose the F7 option and arm in a stage.", AutoSize = true });
             if (form.ShowDialog() != DialogResult.OK || form.Tag == null) return null;
+            lowSpec = low.Checked;
             if (chooseLayout) selectedLayout = InteractiveLayout((int)form.Tag);
             return path.Text.Trim().Trim('"');
         }
@@ -147,6 +151,23 @@ internal static class WrcRecomp
             case 4: return "wheel";
             default: throw new ArgumentOutOfRangeException("selection");
         }
+    }
+
+    // Some tools treat brackets in build paths as glob expressions.
+    // Move only disposable build files. A direct launch can still use a
+    // working installation prepared by an earlier release.
+    internal static string BuildDirectory(string original, string local, bool direct)
+    {
+        if (original.IndexOfAny(new[] { '[', ']' }) < 0 || String.IsNullOrEmpty(local)
+            || local.IndexOfAny(new[] { '[', ']' }) >= 0) return original;
+        string key;
+        using (var hash = System.Security.Cryptography.SHA256.Create())
+            key = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(original.ToUpperInvariant())))
+                .Replace("-", "").Substring(0, 24);
+        string safe = Path.Combine(local, "WrcRecomp", "build", key);
+        if (direct && !File.Exists(Path.Combine(safe, "portable", "python", "python.exe"))
+            && File.Exists(Path.Combine(original, "portable", "python", "python.exe"))) return original;
+        return safe;
     }
 
     private static int Run(string[] args)
@@ -210,6 +231,9 @@ internal static class WrcRecomp
         data = Path.GetFullPath(String.IsNullOrEmpty(data)
             ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WrcRecompData") : data);
         setup = Path.GetFullPath(String.IsNullOrEmpty(setup) ? Path.Combine(data, "cache", "setup") : setup);
+        string build = BuildDirectory(setup, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), direct);
+        if (build != setup) Console.WriteLine("Using a local build cache because the setup path contains brackets.");
+        setup = build;
         string lastDisc = Path.Combine(data, "disc.txt");
         bool interactive = disc == null && !direct && mode == "Play";
         if (interactive)
@@ -217,7 +241,9 @@ internal static class WrcRecomp
             string previous = File.Exists(lastDisc) ? File.ReadAllText(lastDisc).Trim() : "";
             bool chooseLayout = args.Length == 0 && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PS2_PAD_PROFILE"));
             string selected;
-            disc = PickDisc(previous, chooseLayout, out selected);
+            bool lowSpec;
+            disc = PickDisc(previous, chooseLayout, out selected, out lowSpec, !options.Contains("-RenderScale"));
+            if (lowSpec) AddOption(options, "-RenderScale", "low-spec");
             if (disc == null) return 0;
             if (selected != null) AddOption(options, "-ControllerLayout", selected);
         }

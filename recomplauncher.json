@@ -51,6 +51,7 @@
         { "label": "Automatic", "args": [] },
         { "label": "Auto (2x to 1x)", "args": ["--render-scale", "auto"] },
         { "label": "Native PS2 (1x)", "args": ["--render-scale", "1"] },
+        { "label": "Low Spec (1x, fewer workers)", "args": ["--render-scale", "low-spec"] },
         { "label": "2x", "args": ["--render-scale", "2"] },
         { "label": "3x", "args": ["--render-scale", "3"] },
         { "label": "4x", "args": ["--render-scale", "4"] }

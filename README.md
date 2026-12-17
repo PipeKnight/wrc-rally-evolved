@@ -1,5 +1,17 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.14
+
+Choose **Low Spec** in the Windows disc picker or **Internal resolution → Low Spec** in the launcher settings. The command line equivalent is `--render-scale low-spec` on Windows and Linux. It fixes the starting scale at 1x, uses a 640×480 window unless you select another size or fullscreen, runs VU work inline and limits compiler jobs. The game keeps its effects and timing. Switch back to Native PS2 (1x) for comparison. Low Spec targets CPU contention and may be slower on larger systems.
+
+On Windows, setup paths with square brackets now use a separate build cache in `%LOCALAPPDATA%\WrcRecomp\build`. Saves stay in the original data folder. Run setup again if a previous build failed.
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.14)
+
+Download the Windows portable EXE or Easy Setup ZIP, Linux x64 AppImage or tarball, or the new macOS 15+ Apple Silicon DMG. Each package prepares the game from your own PS2 ISO.
+
+Linux packages target x86-64. SteamOS gameplay is unverified. On macOS, install the Xcode command line tools and Homebrew under /opt/homebrew, then run `brew install bash coreutils gnu-sed cmake ninja sdl2 pkgconf python`. The app uses ad hoc signing without Apple notarization. CI checks the mounted app and launcher. A full race and save reload on a Mac still need testing.
+
 ## Changes in v0.2.13
 
 Fix a VU1 compiler error in the previous release. Ordinary vector multiplies could emit two results with the same variable name, forcing the runtime to interpret the program. The exact SIMD path now runs only for instructions that request it. Install this build and let setup finish before playing.

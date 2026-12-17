@@ -13,11 +13,11 @@ launch = runpy.run_path(str(Path(__file__).with_name("Run-PreparedWindows.py")))
 
 
 class InteractiveCacheTests(unittest.TestCase):
-    def run_profile(self, marker=None, override=None, serial="SCES-53247", headless=False, drain=None):
+    def run_profile(self, marker=None, override=None, serial="SCES-53247", headless=False, drain=None, scale="auto", size=None, fullscreen=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            args = SimpleNamespace(SetupDirectory=root, DataDirectory=root, RenderScale="auto",
-                                   ControllerLayout=None, WindowSize=None, Fullscreen=False,
+            args = SimpleNamespace(SetupDirectory=root, DataDirectory=root, RenderScale=scale,
+                                   ControllerLayout=None, WindowSize=size, Fullscreen=fullscreen,
                                    Widescreen=False, Headless=headless, NoSave=True, FrameLimit=0)
             slot = "local-runner"
             build = root / "build" / f"native-{slot}"
@@ -41,6 +41,17 @@ class InteractiveCacheTests(unittest.TestCase):
                 self.assertEqual(launch["launch"](args, root / "game.iso", root, identity, slot), 0)
                 self.env = run.call_args.kwargs["env"]
                 return self.env.get("PS2_EE_INTERACTIVE")
+
+    def test_low_spec_limits_and_window_precedence(self):
+        for size, fullscreen, expected in [(None, False, "640x480"), ("960x720", False, "960x720"), (None, True, None)]:
+            self.run_profile("2.00", scale="low-spec", size=size, fullscreen=fullscreen)
+            self.assertEqual(self.env.get("PS2_WINDOW_SIZE"), expected)
+            self.assertEqual(self.env["PS2_AUTO_SCALE"], "0")
+            self.assertEqual(self.env["PS2_HW_CHECK_THREADS"], "0")
+            for key in ("PS2_SCALE", "PS2_NO_VU_THREAD", "PS2_VU_LIVE_JOBS", "PS2_EE_LIVE_JOBS"):
+                self.assertEqual(self.env[key], "1")
+        self.run_profile(scale="1")
+        self.assertNotIn("PS2_HW_CHECK_THREADS", self.env)
 
     def test_only_prepared_headless_runs_wait_for_last_batch(self):
         for marker, headless, override, expected in (
