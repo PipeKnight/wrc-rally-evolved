@@ -17,7 +17,7 @@ AppRun --disc PATH [--data-dir PATH] [--setup-dir PATH]
        [--prepare | --inspect-disc | --direct]
        [--fullscreen | --windowed] [--widescreen] [--wide-camera]
               [--presentation standard|sdl] [--vsync auto|on|off]
-       [--window-size WIDTHxHEIGHT] [--render-scale 1..4|auto|low-spec]
+       [--window-size WIDTHxHEIGHT] [--render-scale 1..4|auto|low-spec|low-spec-single]
        [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]
 
 Supply a retail PlayStation 2 DVD ISO. The launcher builds the runner locally.
@@ -54,12 +54,13 @@ done
 [[ -z "$size" || "$size" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || fail 2 'Use a window size such as 1920x1080.'
 [[ -z "$presentation" || "$presentation" == standard || "$presentation" == sdl ]] || fail 2 'Choose standard or sdl for presentation.'
 [[ "$vsync" =~ ^(auto|on|off)$ ]] || fail 2 'Choose auto, on or off for VSync.'
-if [[ "$scale" == low-spec ]]; then
+if [[ "$scale" == low-spec || "$scale" == low-spec-single ]]; then
+    if [[ "$scale" == low-spec-single && "$headless" == 0 ]]; then export PS2_ONE_THREAD=1; fi
     scale=1
     export PS2_JOBS=2 PS2_HW_CHECK_THREADS=0 PS2_NO_VU_THREAD=1 PS2_EE_LIVE_JOBS=1 PS2_VU_LIVE_JOBS=1
     if [[ -z "$size" && "$fullscreen" == 0 && "$headless" == 0 ]]; then size=640x480; fi
 fi
-[[ -z "$scale" || "$scale" == auto || "$scale" =~ ^[1-4]$ ]] || fail 2 'Choose low-spec, auto or a render scale from 1 to 4.'
+[[ -z "$scale" || "$scale" == auto || "$scale" =~ ^[1-4]$ ]] || fail 2 'Choose low-spec, low-spec-single, auto or a render scale from 1 to 4.'
 case "$controller" in
     wheel-trace) controller=wheel; export PS2_WHEEL_FFB=trace ;;
     wheel-ffb) controller=wheel; export PS2_WHEEL_FFB=1 ;;

@@ -177,3 +177,7 @@ Auto Scale changes rendering cost. Initial EE translation and VU compilation sti
 Run Easy Setup after updating the runner. For SCES-53247 the launcher checks the Monte Carlo preparation marker for the detected disc version. Once the runner loads native EE modules, it reuses matching code and interprets uncached entries instead of waiting for another library build. The diagnostic log reports `using prepared EE code` and lists the first 16 fallback entries. VU compilation is independent. Prepared headless checks allow up to 90 seconds to finish the last VU compiler batch and report an error if it fails or times out. Windowed play keeps its existing exit behavior. On Windows, the headless runner flushes the card and log before leaving the process. Easy Setup waits for a successful exit before publishing the cache. If closing takes time, include the final compiler batch duration and the time until the setup process exits in your report.
 
 If preparation failed or no EE modules loaded, the original compilation path remains available. To compare behavior for a bug report, set `PS2_EE_INTERACTIVE=0` for one run and include the runner log. This can cause long pauses.
+
+## Low Spec in development builds
+
+See [Low Spec and single-core settings](docs/low-spec.md) for the two optional CPU profiles and a comparison procedure.

@@ -9,7 +9,7 @@ param(
     [ValidateRange(0, 100000)][int]$FrameLimit = 0,
     [ValidateSet('Standard','SDL')][string]$Presentation,
     [ValidateSet('Auto','On','Off')][string]$VSync = 'Auto',
-    [ValidateSet('1', '2', '3', '4', 'auto', 'low-spec')][string]$RenderScale,
+    [ValidateSet('1', '2', '3', '4', 'auto', 'low-spec', 'low-spec-single')][string]$RenderScale,
     [ValidateSet('classic', 'racing-triggers', 'wheel')][string]$ControllerLayout,
     [ValidatePattern('^[0-9]{3,4}x[0-9]{3,4}$')][string]$WindowSize,
     [int[]]$CaptureFrame,
@@ -25,7 +25,7 @@ param(
 $ErrorActionPreference = 'Stop'
 # Limit peak compiler memory on small machines even if Easy Setup runs
 # before the launcher sends the player's display settings.
-if ($RenderScale -eq 'low-spec' -or ([Environment]::ProcessorCount -le 2 -and !$PSBoundParameters.ContainsKey('Jobs'))) {
+if ($RenderScale -in @('low-spec', 'low-spec-single') -or ([Environment]::ProcessorCount -le 2 -and !$PSBoundParameters.ContainsKey('Jobs'))) {
     $Jobs = [Math]::Min(2, $Jobs)
 }
 $root = Split-Path -Parent $PSScriptRoot
@@ -380,7 +380,8 @@ try {
     if (!$Headless -and $VSync -ne 'Auto') {
         $env:PS2_PRESENT_MODE = if ($VSync -eq 'On') { 'fifo' } else { 'immediate' }
     }
-    if ($RenderScale -eq 'low-spec') {
+    if ($RenderScale -in @('low-spec', 'low-spec-single')) {
+        if ($RenderScale -eq 'low-spec-single' -and !$Headless) { $env:PS2_ONE_THREAD = '1' }
         $RenderScale = '1'
         $env:PS2_HW_CHECK_THREADS = '0'
         $env:PS2_NO_VU_THREAD = '1'

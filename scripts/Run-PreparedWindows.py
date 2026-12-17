@@ -33,7 +33,7 @@ def report_video(log_path, requested):
     """Emit only known fields to launchers that collect console output."""
     # Do not forward arbitrary log lines, arguments, file paths or environment values.
     fields = {}
-    if requested in ("1", "2", "3", "4", "auto", "low-spec"):
+    if requested in ("1", "2", "3", "4", "auto", "low-spec", "low-spec-single"):
         fields["requested-scale"] = requested
     patterns = (
         ("window", rb"\[video\] requested [0-9]+x[0-9]+, SDL ([0-9]{1,5}x[0-9]{1,5}), .*"),
@@ -128,7 +128,9 @@ def launch(args, disc, backend, identity, slot):
         env.pop("PS2_SDL_RENDERER", None)
     if not args.Headless and getattr(args, "VSync", "auto") != "auto":
         env["PS2_PRESENT_MODE"] = "fifo" if args.VSync == "on" else "immediate"
-    if args.RenderScale == "low-spec":
+    if args.RenderScale in ("low-spec", "low-spec-single"):
+        if args.RenderScale == "low-spec-single" and not args.Headless:
+            env["PS2_ONE_THREAD"] = "1"
         env.update(PS2_AUTO_SCALE="0", PS2_SCALE="1", PS2_HW_CHECK_THREADS="0", PS2_NO_VU_THREAD="1",
                    PS2_VU_LIVE_JOBS="1", PS2_EE_LIVE_JOBS="1")
         if not (args.WindowSize or args.Fullscreen or args.Headless):
@@ -185,7 +187,7 @@ def main():
     parser.add_argument("-WindowSize")
     parser.add_argument("-Presentation", type=str.lower, choices=("standard", "sdl"))
     parser.add_argument("-VSync", type=str.lower, choices=("auto", "on", "off"), default="auto")
-    parser.add_argument("-RenderScale", choices=("1", "2", "3", "4", "auto", "low-spec"))
+    parser.add_argument("-RenderScale", choices=("1", "2", "3", "4", "auto", "low-spec", "low-spec-single"))
     parser.add_argument("-ControllerLayout", choices=("classic", "racing-triggers", "wheel"))
     parser.add_argument("-FrameLimit", type=int, default=0)
     args = parser.parse_args()
