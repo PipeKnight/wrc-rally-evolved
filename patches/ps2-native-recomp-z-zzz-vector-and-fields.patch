@@ -21,8 +21,8 @@
 @@ -263,4 +265,6 @@
          std::string e;
          switch (kind) {
-+        case Mul: e = std::format("vmul_exact({}, {})", vs, vb); break;
-+        case Opmula: e = std::format("vmul_exact(vswz<1, 2, 0, 3>({}), vswz<2, 0, 1, 3>({}))", vs, vb); break;
++        case Mul: if (exact_mul) e = std::format("vmul_exact({}, {})", vs, vb); break;
++        case Opmula: if (exact_mul) e = std::format("vmul_exact(vswz<1, 2, 0, 3>({}), vswz<2, 0, 1, 3>({}))", vs, vb); break;
          case Max: e = std::format("vmax({}, {})", vs, vb); break;
          case Min: e = std::format("vmin({}, {})", vs, vb); break;
 --- a/runtime/include/ps2/vu_ops.hpp
