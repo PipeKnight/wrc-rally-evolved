@@ -1,0 +1,612 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -763,2 +763,3 @@
+         target_sources(ps2run PRIVATE host/window.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp)
++        include(host/ra.cmake)
+         target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -16,2 +16,3 @@
+ #include <SDL.h>
++#include "ra_ui.hpp"
+ #include <SDL_syswm.h>
+@@ -728,2 +729,3 @@
+ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, std::uint8_t &rx, std::uint8_t &ry) {
++    if (ra::editing()) return;
+     static const std::uint16_t kDpad[] = {kUp, kDown, kLeft, kRight};
+@@ -1407,2 +1409,3 @@
+         const EventTimer event_timer{e.type};
++        if (ra::event(e, g_menu.is_open() || wheel::step >= 0)) continue;
+         if (wheel_force::event(e, g_window, g_menu.is_open())) continue;
+@@ -1461,2 +1464,10 @@
+     show_notice();
++    if (!g_menu.is_open()) {
++        auto msg = ra::notice();
++        if (!msg.empty()) {
++            g_note_text = std::move(msg);
++            g_note_until = SDL_GetTicks() + (ra::editing() ? 61000 : 4000);
++            menu_paint(false);
++        }
++    }
+     if (g_menu_redraw) menu_show_again();
+@@ -2299,3 +2310,3 @@
+     if (!threads) {
+-        ps2::g_options.on_vblank = on_vblank;
++        ps2::g_options.on_vblank = []() { ra::tick(); on_vblank(); };
+         // The game runs on this thread, so while it waits for a live translation (15 to 35 s) it must still take the window's messages, or
+@@ -2311,2 +2322,3 @@
+     ps2::g_options.on_vblank = [] {
++        ra::tick();
+         const auto t0 = WaitLog::Clock::now();
+--- a/runtime/include/ps2/system.hpp
++++ b/runtime/include/ps2/system.hpp
+@@ -128,2 +128,3 @@
+ bool save_state(const std::string &path);
++inline bool achievements_restored = false;
+ bool load_state(const std::string &path);
+--- a/runtime/src/system.cpp
++++ b/runtime/src/system.cpp
+@@ -661,2 +661,3 @@
+         machine_state(r);
++        achievements_restored = true;
+         program_after_load();
+diff --git a/host/ra.cmake b/host/ra.cmake
+new file mode 100644
+--- /dev/null
++++ b/host/ra.cmake
+@@ -0,0 +1,42 @@
++# Keep local setup usable when the optional dependency cannot be downloaded.
++enable_language(C)
++function(recomp_achievements)
++    set(pin 1376722fa59c223a7e7e79edc978e1c5fb6f74aa)
++    set(expected 524d416f11a89d48db38ae719d0e3cf430a58bc985ef6c07dc2014f690d76b47)
++    set(bundle "${CMAKE_BINARY_DIR}/rcheevos.zip")
++    if(DEFINED ENV{RECOMP_RC_ARCHIVE})
++        set(bundle "$ENV{RECOMP_RC_ARCHIVE}")
++    elseif(NOT EXISTS "${bundle}")
++        file(DOWNLOAD "https://codeload.github.com/RetroAchievements/rcheevos/zip/${pin}"
++             "${bundle}.tmp" STATUS result TLS_VERIFY ON TIMEOUT 45 INACTIVITY_TIMEOUT 12)
++        list(GET result 0 status)
++        if(status EQUAL 0)
++            file(SHA256 "${bundle}.tmp" actual)
++            if(actual STREQUAL expected)
++                file(RENAME "${bundle}.tmp" "${bundle}")
++            endif()
++        endif()
++        file(REMOVE "${bundle}.tmp")
++    endif()
++    if(EXISTS "${bundle}")
++        file(SHA256 "${bundle}" actual)
++    endif()
++    if(NOT actual STREQUAL expected)
++        message(WARNING "RetroAchievements is unavailable. Reconfigure with the verified rcheevos archive to enable it.")
++        return()
++    endif()
++    set(src "${CMAKE_BINARY_DIR}/rcheevos-${pin}")
++    file(ARCHIVE_EXTRACT INPUT "${bundle}" DESTINATION "${CMAKE_BINARY_DIR}")
++    file(GLOB files "${src}/src/api/*.c" "${src}/src/client/*.c" "${src}/src/runtime/*.c"
++                    "${src}/src/util/*.c" "${src}/src/hash/*.c")
++    list(FILTER files EXCLUDE REGEX "(rc_client_external|rc_client_raintegration)\\.c$")
++    add_library(recomp_rc STATIC ${files})
++    target_include_directories(recomp_rc PUBLIC "${src}/include")
++    target_compile_definitions(recomp_rc PUBLIC RC_CLIENT_SUPPORTS_HASH PRIVATE _FILE_OFFSET_BITS=64 _LARGEFILE64_SOURCE)
++    target_compile_definitions(ps2run PRIVATE RECOMP_WITH_RA)
++    target_link_libraries(ps2run PRIVATE recomp_rc ${CMAKE_DL_LIBS})
++    if(WIN32)
++        target_link_libraries(ps2run PRIVATE winhttp "$<$<BOOL:${MINGW}>:pthread>")
++    endif()
++endfunction()
++recomp_achievements()
+diff --git a/host/ra_http.hpp b/host/ra_http.hpp
+new file mode 100644
+--- /dev/null
++++ b/host/ra_http.hpp
+@@ -0,0 +1,101 @@
++#pragma once
++#include <string>
++#include <string_view>
++#ifdef _WIN32
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#include <winhttp.h>
++#else
++#include <dlfcn.h>
++#endif
++
++namespace ra {
++struct Response {
++    int code = 0;
++    std::string body;
++};
++constexpr size_t max_body = 16u * 1024 * 1024;
++inline bool official(std::string_view url) {
++    return url.starts_with("https://retroachievements.org/") &&
++           url.find_first_of("\r\n\\") == std::string_view::npos;
++}
++#ifdef _WIN32
++struct Internet {
++    HINTERNET handle;
++    ~Internet() { if (handle) WinHttpCloseHandle(handle); }
++};
++inline Response request(const std::string& url, const std::string& form, const std::string& agent) {
++    if (!official(url)) return {};
++    std::wstring name(agent.begin(), agent.end());
++    Internet session{WinHttpOpen(name.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
++    if (!session.handle || !WinHttpSetTimeouts(session.handle, 6000, 6000, 8000, 12000)) return {};
++    Internet server{WinHttpConnect(session.handle, L"retroachievements.org", INTERNET_DEFAULT_HTTPS_PORT, 0)};
++    if (!server.handle) return {};
++    std::wstring path(url.begin()+url.find('/', 8), url.end());
++    Internet call{WinHttpOpenRequest(server.handle, form.empty() ? L"GET" : L"POST",
++                                     path.c_str(), nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE)};
++    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
++    if (!call.handle || !WinHttpSetOption(call.handle, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect))) return {};
++    const auto size = static_cast<DWORD>(form.size());
++    if (!WinHttpSendRequest(call.handle, L"Content-Type: application/x-www-form-urlencoded\r\n", -1L,
++                            size ? const_cast<char*>(form.data()) : nullptr, size, size, 0) ||
++        !WinHttpReceiveResponse(call.handle, nullptr)) return {};
++    DWORD status = 0, bytes = sizeof(status);
++    if (!WinHttpQueryHeaders(call.handle, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
++                             nullptr, &status, &bytes, nullptr)) return {};
++    Response result{static_cast<int>(status), {}};
++    for (;;) {
++        char part[8192];
++        DWORD n = 0;
++        if (!WinHttpReadData(call.handle, part, sizeof(part), &n) || result.body.size()+n > max_body) return {};
++        if (!n) return result;
++        result.body.append(part, n);
++    }
++}
++#else
++// Load the system library at runtime. The portable Linux toolchain has no curl headers.
++// Stable option IDs from curl/curl.h. Keep certificate and host checks at their defaults.
++struct Curl {
++#ifdef __APPLE__
++    void* lib = dlopen("/usr/lib/libcurl.4.dylib", RTLD_NOW | RTLD_LOCAL);
++#else
++    void* lib = dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
++#endif
++    template<class T> T symbol(const char* key) { return lib ? reinterpret_cast<T>(dlsym(lib, key)) : nullptr; }
++    int (*init)(long) = symbol<decltype(init)>("curl_global_init");
++    void* (*open)() = symbol<decltype(open)>("curl_easy_init");
++    void (*close)(void*) = symbol<decltype(close)>("curl_easy_cleanup");
++    int (*set)(void*,int,...) = symbol<decltype(set)>("curl_easy_setopt");
++    int (*info)(void*,int,...) = symbol<decltype(info)>("curl_easy_getinfo");
++    int (*perform)(void*) = symbol<decltype(perform)>("curl_easy_perform");
++    bool ready = init && open && close && set && info && perform && !init(3L);
++};
++inline size_t append(char* bytes, size_t unit, size_t count, void* context) {
++    auto& out = *static_cast<std::string*>(context);
++    if (!unit || count > (max_body-out.size())/unit) return 0;
++    out.append(bytes, unit*count);
++    return unit*count;
++}
++inline Response request(const std::string& url, const std::string& form, const std::string& agent) {
++    if (!official(url)) return {};
++    static Curl curl;
++    void* h = curl.ready ? curl.open() : nullptr;
++    if (!h) return {};
++    constexpr int url_id=10002, user_agent=10018, post=10015, write_fn=20011, write_data=10001;
++    constexpr int no_signal=99, timeout_sec=13, response_code=0x200002;
++    Response result;
++    long status=0;
++    if (!curl.set(h,url_id,url.c_str()) && !curl.set(h,user_agent,agent.c_str()) &&
++        !curl.set(h,timeout_sec,16L) && !curl.set(h,no_signal,1L) &&
++        !curl.set(h,write_fn,&append) && !curl.set(h,write_data,&result.body) &&
++        (form.empty() || !curl.set(h,post,form.c_str())) &&
++        !curl.perform(h) && !curl.info(h,response_code,&status))
++        result.code=static_cast<int>(status);
++    curl.close(h);
++    if (!result.code) return {};
++    return result;
++}
++#endif
++} // namespace ra
+diff --git a/host/ra_ui.hpp b/host/ra_ui.hpp
+new file mode 100644
+--- /dev/null
++++ b/host/ra_ui.hpp
+@@ -0,0 +1,111 @@
++#pragma once
++#include <string>
++#include <utility>
++#ifdef RECOMP_WITH_RA
++#include "ra_client.hpp"
++#endif
++
++namespace ra {
++inline std::string message;
++#ifdef RECOMP_WITH_RA
++// Editing and drawing run on the window thread. Never send text input to the
++// guest pad, quick keys, game config or controller recording.
++inline int field = 0;
++inline std::string user, secret;
++inline bool restore_input = false;
++inline Uint32 last_edit = 0, last_note = 0;
++inline bool editing() { return field != 0; }
++inline void close_editor() {
++    wipe(secret);
++    user.clear();
++    field = 0;
++    if (!restore_input) SDL_StopTextInput();
++}
++inline void prompt() {
++    last_edit = SDL_GetTicks();
++    message = field == 1 ? "RetroAchievements  Username  " + user :
++        "RA Casual  Password  " + std::string(std::min<size_t>(secret.size(), 20), '*');
++}
++inline bool event(const SDL_Event& e, bool busy) {
++    if (!editing()) {
++        if (busy || e.type != SDL_KEYDOWN || e.key.keysym.scancode != SDL_SCANCODE_F10) return false;
++        if (e.key.repeat) return true;
++        const bool logout = (e.key.keysym.mod & KMOD_SHIFT) != 0;
++        if (session.active) session.command(logout);
++        else if (!logout) {
++            restore_input = SDL_IsTextInputActive() == SDL_TRUE;
++            SDL_StartTextInput();
++            secret.reserve(256);
++            field = 1;
++            prompt();
++        }
++        return true;
++    }
++    const bool lost = e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST;
++    if (busy || lost || e.type == SDL_QUIT) {
++        close_editor();
++        message = "RA  Sign-in cancelled";
++        return false;
++    }
++    auto& value = field == 1 ? user : secret;
++    if (e.type == SDL_TEXTINPUT) {
++        std::string_view text(e.text.text);
++        if (value.size() + text.size() <= (field == 1 ? 32u : 255u)) value += text;
++        prompt();
++        return true;
++    }
++    if (e.type != SDL_KEYDOWN) return e.type == SDL_KEYUP || e.type == SDL_TEXTEDITING;
++    auto key = e.key.keysym.scancode;
++    if (key == SDL_SCANCODE_ESCAPE) {
++        close_editor();
++        message = "RA  Sign-in cancelled";
++    } else if (key == SDL_SCANCODE_BACKSPACE && !value.empty()) {
++        auto i = value.size() - 1;
++        while (i && (value[i] & 0xC0) == 0x80) --i;
++        for (auto j = i; j < value.size(); ++j) value[j] = 0;
++        value.resize(i);
++        prompt();
++    } else if (!e.key.repeat && (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER) && !value.empty()) {
++        if (field == 1) {
++            field = 2;
++            prompt();
++        } else {
++            session.begin(user, secret);
++            close_editor();
++            message = "RA  Signing in for this session";
++            last_note = SDL_GetTicks() - 2500;
++        }
++    }
++    return true;
++}
++inline void tick() {
++    if (session.active)
++        session.frame(ps2::g_options.disc_path, ps2::achievements_restored || !ps2::g_options.load_state_path.empty());
++}
++inline std::string notice() {
++    const auto now = SDL_GetTicks();
++    if (editing() && now - last_edit > 60000) {
++        close_editor();
++        message = "RA  Sign-in timed out";
++    }
++    if (!editing() && message.empty() && now - last_note >= 3000) {
++        std::lock_guard guard(session.lock);
++        if (!session.notices.empty()) {
++            message = std::move(session.notices.front());
++            session.notices.pop_front();
++            last_note = now;
++        }
++    }
++    return std::exchange(message, "").substr(0, 68);
++}
++#else
++inline bool editing() { return false; }
++inline void tick() {}
++inline bool event(const SDL_Event& e, bool busy) {
++    if (busy || e.type != SDL_KEYDOWN || e.key.keysym.scancode != SDL_SCANCODE_F10) return false;
++    message = "RA  Optional client missing. Rebuild with rcheevos.";
++    return true;
++}
++inline std::string notice() { return std::exchange(message, ""); }
++#endif
++} // namespace ra
+diff --git a/host/ra_client.hpp b/host/ra_client.hpp
+new file mode 100644
+--- /dev/null
++++ b/host/ra_client.hpp
+@@ -0,0 +1,228 @@
++#pragma once
++#include "achievements_memory.hpp"
++#include "ra_http.hpp"
++#include <rc_client.h>
++#include <rc_hash.h>
++#include <rc_consoles.h>
++#include <rc_api_runtime.h>
++#include <rc_error.h>
++#include <atomic>
++#include <deque>
++#include <future>
++#include <list>
++#include <mutex>
++#include <utility>
++
++namespace ra {
++inline void wipe(std::string& value) {
++    volatile char* bytes = value.data();
++    for (size_t i = 0; i < value.size(); ++i) bytes[i] = 0;
++    value.clear();
++}
++inline std::string identify(const std::string& disc) {
++    if (disc.empty()) return {};
++    rc_hash_iterator_t h{};
++    char hash[33]{};
++    rc_hash_initialize_iterator(&h, disc.c_str(), nullptr, 0);
++    const int ok = rc_hash_generate(hash, RC_CONSOLE_PLAYSTATION_2, &h);
++    rc_hash_destroy_iterator(&h);
++    return ok ? hash : "";
++}
++
++#ifdef _WIN32
++constexpr auto agent = "WrcRallyEvolvedRecomp/1.0 (Windows x64) rcheevos/12.5.0";
++#elif defined(__APPLE__)
++constexpr auto agent = "WrcRallyEvolvedRecomp/1.0 (macOS arm64) rcheevos/12.5.0";
++#else
++constexpr auto agent = "WrcRallyEvolvedRecomp/1.0 (Linux x64) rcheevos/12.5.0";
++#endif
++
++// Check the server's game before rc_client can start a session. Different PS2
++// games can boot the same loader. Never substitute a different disc's hash.
++inline bool matches(const rc_api_fetch_game_sets_response_t& game) {
++    if (game.console_id != RC_CONSOLE_PLAYSTATION_2 || !game.title) return false;
++    std::string name;
++    for (unsigned char c : std::string_view(game.title)) {
++        if (c >= 'A' && c <= 'Z') c += 32;
++        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) name += char(c);
++    }
++    return game.id == 19283;
++}
++
++struct Job {
++    rc_client_server_callback_t callback;
++    void* data;
++    bool sets;
++    std::future<Response> result;
++};
++
++// Only the frame thread owns the client, callbacks and guest memory. Worker
++// threads see a copy of the HTTP request or the path to the local disc.
++struct Session {
++    rc_client_t* client = nullptr;
++    bool playing = false, stopping = false, mismatch = false, offline = false;
++    std::string hash;
++    std::future<std::string> scan;
++    std::list<Job> jobs;
++    std::atomic<bool> active{false};
++    std::mutex lock;
++    bool stop = false, progress = false;
++    std::string username, password;
++    std::deque<std::string> notices;
++
++    void note(std::string text) {
++        std::lock_guard guard(lock);
++        if (notices.size() < 12) notices.push_back(std::move(text));
++    }
++    void end(std::string text) {
++        stopping = true;
++        playing = false;
++        wipe(password);
++        note(std::move(text));
++    }
++    void summary() {
++        rc_client_user_game_summary_t stats{};
++        rc_client_get_user_game_summary(client, &stats);
++        note("RA Casual  " + std::to_string(stats.num_unlocked_achievements) + "/" +
++            std::to_string(stats.num_promoted_achievements) + "   Shift+F10 sign out");
++    }
++    void begin(const std::string& user, const std::string& secret) {
++        std::lock_guard guard(lock);
++        if (active) return;
++        username = user;
++        password = secret;
++        notices.clear();
++        active = true;
++    }
++    void command(bool sign_out) {
++        std::lock_guard guard(lock);
++        if (sign_out) stop = true;
++        else progress = true;
++    }
++    void frame(const std::string& disc, bool restored);
++};
++inline Session session;
++
++inline void server(const rc_api_request_t* req, rc_client_server_callback_t callback,
++                   void* data, rc_client_t*) {
++    const std::string_view form = req->post_data ? req->post_data : "";
++    auto& job = session.jobs.emplace_back(Job{callback, data, form.starts_with("r=achievementsets&"), {}});
++    if (session.stopping) return;
++    try {
++        job.result = std::async(std::launch::async,
++            [url=std::string(req->url), body=std::string(form)]() mutable {
++                auto reply = request(url, body, agent);
++                wipe(body);
++                return reply;
++            });
++    } catch (...) {} // An invalid future is completed as a transport failure.
++}
++inline void event_handler(const rc_client_event_t* e, rc_client_t*) {
++    if (session.stopping) return;
++    switch (e->type) {
++        case RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED:
++            session.note("RA +" + std::to_string(e->achievement->points) + "  " + e->achievement->title);
++            break;
++        case RC_CLIENT_EVENT_GAME_COMPLETED: session.note("RA  All achievements earned"); break;
++        case RC_CLIENT_EVENT_DISCONNECTED: session.note("RA  Offline, retrying. Keep playing."); break;
++        case RC_CLIENT_EVENT_RECONNECTED: session.note("RA  Back online"); break;
++        case RC_CLIENT_EVENT_SERVER_ERROR: session.note("RA  Server error. Check progress online."); break;
++    }
++}
++inline void loaded(int code, const char*, rc_client_t* client, void*) {
++    if (session.stopping) return;
++    if (session.mismatch) return session.end("RA  Disc matched another game. Disabled.");
++    if (session.offline) return session.end("RA  Network error. F10 to retry.");
++    if (code == RC_NO_GAME_LOADED) return session.end("RA  Unsupported disc version");
++    if (code != RC_OK || rc_client_get_hardcore_enabled(client))
++        return session.end("RA  Could not load achievements. F10 to retry.");
++    rc_client_user_game_summary_t stats{};
++    rc_client_get_user_game_summary(client, &stats);
++    if (!stats.num_promoted_achievements) return session.end("RA  No published achievements");
++    session.playing = true;
++    session.summary();
++}
++inline void logged_in(int code, const char*, rc_client_t* client, void*) {
++    if (session.stopping) return;
++    if (code != RC_OK) return session.end(session.offline ?
++        "RA  Network error. F10 to retry." : "RA  Sign-in failed. F10 to retry.");
++    rc_client_begin_load_game(client, session.hash.c_str(), loaded, nullptr);
++}
++inline void Session::frame(const std::string& disc, bool restored) {
++    if (!active) return;
++    bool cancel, report;
++    {
++        std::lock_guard guard(lock);
++        cancel = std::exchange(stop, false);
++        report = std::exchange(progress, false);
++    }
++    if (!stopping && (restored || cancel))
++        end(restored ? "RA  Restart without a save state" : "RA  Signed out");
++    if (!stopping && !client && !scan.valid()) {
++        try {
++            scan = std::async(std::launch::async, identify, disc);
++        } catch (...) { end("RA  Disc check unavailable"); }
++    }
++    if (scan.valid()) {
++        if (scan.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
++        try { hash = scan.get(); } catch (...) { hash.clear(); }
++        if (!stopping) {
++            if (hash.empty()) end("RA  Could not identify the disc");
++            else {
++                client = rc_client_create([](uint32_t addr, uint8_t* out, uint32_t size, rc_client_t*) {
++                    return achievements::read(addr, out, size);
++                }, server);
++                if (!client) end("RA  Client unavailable");
++                else {
++                    rc_client_set_hardcore_enabled(client, 0);
++                    rc_client_set_event_handler(client, event_handler);
++                    rc_client_begin_login_with_password(client, username.c_str(), password.c_str(), logged_in, nullptr);
++                    wipe(password);
++                }
++            }
++        }
++    }
++    for (auto it = jobs.begin(); it != jobs.end();) {
++        if (it->result.valid() && it->result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
++            ++it;
++            continue;
++        }
++        auto job = std::move(*it);
++        it = jobs.erase(it);
++        Response reply;
++        if (job.result.valid()) {
++            try { reply = job.result.get(); } catch (...) {}
++        }
++        offline = !reply.code;
++        rc_api_server_response_t res{reply.body.c_str(), reply.body.size(),
++            offline ? RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR : reply.code};
++        if (job.sets && reply.code == 200 && !stopping) {
++            rc_api_fetch_game_sets_response_t game{};
++            if (rc_api_process_fetch_game_sets_server_response(&game, &res) == RC_OK &&
++                game.response.succeeded && game.id && !matches(game)) mismatch = true;
++            rc_api_destroy_fetch_game_sets_response(&game);
++        }
++        if (mismatch || stopping) res = {"", 0, RC_API_SERVER_RESPONSE_CLIENT_ERROR};
++        job.callback(&res, job.data);
++        wipe(reply.body);
++    }
++    if (stopping) {
++        if (jobs.empty()) {
++            if (client) rc_client_destroy(client);
++            client = nullptr;
++            username.clear();
++            stopping = mismatch = offline = false;
++            std::lock_guard guard(lock);
++            stop = progress = false;
++            active = false;
++        }
++        return;
++    }
++    if (report) {
++        if (playing) summary();
++        else note("RA  Signing in");
++    }
++    if (playing) rc_client_do_frame(client);
++    else rc_client_idle(client);
++}
++} // namespace ra
+diff --git a/host/achievements_memory.hpp b/host/achievements_memory.hpp
+new file mode 100644
+--- /dev/null
++++ b/host/achievements_memory.hpp
+@@ -0,0 +1,27 @@
++#pragma once
++
++#include "ps2/memory.hpp"
++
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++
++namespace achievements {
++// Call on the guest thread at a frame boundary. Only the two flat RAM
++// regions are visible. Never forward a client address to a guest MMIO read.
++// https://github.com/RetroAchievements/rcheevos/blob/master/src/rcheevos/consoleinfo.c
++inline std::uint32_t read(std::uint32_t address, std::uint8_t* out, std::uint32_t count) {
++    static_assert(ps2::kRamSize == 0x02000000 && ps2::kScratchpadSize == 0x4000);
++    static_assert(ps2::kScratchpadBase == 0x70000000);
++    constexpr auto end = ps2::kRamSize + ps2::kScratchpadSize;
++    if (!out || !count || address >= end) return 0;
++    const auto length = std::min(count, end - address);
++    const auto main = address < ps2::kRamSize ? std::min(length, ps2::kRamSize - address) : 0u;
++    if (main) std::memcpy(out, ps2::g_ram + address, main);
++    if (main < length) {
++        const auto offset = address + main - ps2::kRamSize;
++        std::memcpy(out + main, ps2::g_spr + offset, length - main);
++    }
++    return length;
++}
++}  // namespace achievements
+diff --git a/host/rcheevos-LICENSE.txt b/host/rcheevos-LICENSE.txt
+new file mode 100644
+--- /dev/null
++++ b/host/rcheevos-LICENSE.txt
+@@ -0,0 +1,21 @@
++MIT License
++
++Copyright (c) 2018 RetroAchievements.org
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.

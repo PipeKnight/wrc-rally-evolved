@@ -1,0 +1,25 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -5436,4 +5436,15 @@
+ #ifdef __EMSCRIPTEN__
+     if (has_mip) build_mip();  // the browser build has no threads
++#else
++    // A resumed race can need mipmaps on the first frame. Keep the wait out
++    // of live audio. Ordinary menu boots can overlap compilation with the intro.
++    const auto warm_mip = os::env("PS2_GS_WAIT_MIP");
++    if (has_mip && warm_mip != "0" &&
++        (warm_mip == "1" || !g_options.load_state_path.empty() || os::env("PS2_NO_VU_THREAD") == "1") &&
++        g_raster_mip_thread && g_raster_mip_thread->joinable()) {
++        g_raster_mip_thread->join();
++        g_raster_mip_ready.store(true, std::memory_order_release);
++        std::fprintf(stderr, "[gpu] mipmap compilation finished before gameplay\n");
++    }
+ #endif
+     release_module();
+--- a/host/main.cpp
++++ b/host/main.cpp
+@@ -875,3 +875,3 @@
+         }
+-        else if (a == "--load-state" && i + 1 < argc) load_path = argv[++i];
++        else if (a == "--load-state" && i + 1 < argc) ps2::g_options.load_state_path = load_path = argv[++i];
+         else if (a == "--record" && i + 1 < argc) ps2::g_options.record_path = argv[++i];

@@ -213,3 +213,5 @@ The four face buttons, both shoulders and both stick clicks share one layout acr
 ### Windows setup recovery
 
 Setup checks the pinned backend archive before unpacking it in a temporary directory. If Windows tar fails, setup retries with .NET. A previously interrupted backend missing required files is moved aside as `incomplete-*` in the same setup folder once the replacement is ready. This recovery leaves your game image and saves in place.
+
+[RetroAchievements sign-in and race startup in source builds](docs/retroachievements.md)
