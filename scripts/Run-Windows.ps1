@@ -509,10 +509,35 @@ try {
     $log = Join-Path $logs "runner-$started.stderr.log"
     $argLine = $runnerArgs | ForEach-Object { '"' + ($_ -replace '(\\+)$', '$1$1') + '"' }
     Write-Host "Runner log: $log"
-    $process = Start-Process -FilePath $runner -ArgumentList $argLine -WorkingDirectory $player -WindowStyle Hidden -Wait -PassThru -RedirectStandardError $log -RedirectStandardOutput (Join-Path $logs "runner-$started.stdout.log")
-    if ($process.ExitCode) {
+    # Start-Process interprets bracketed player and log paths as wildcards on Windows PowerShell.
+    # Drain both pipes concurrently and keep the original UTF-8 bytes for diagnostics.
+    $process = [Diagnostics.Process]::new()
+    $stderr = $stdout = $null
+    try {
+        $info = $process.StartInfo
+        $info.FileName = $runner
+        $info.Arguments = $argLine -join ' '
+        $info.WorkingDirectory = $player
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardError = $true
+        $info.RedirectStandardOutput = $true
+        $stderr = [IO.File]::Open($log, 'CreateNew', 'Write', 'ReadWrite')
+        $stdout = [IO.File]::Open((Join-Path $logs "runner-$started.stdout.log"), 'CreateNew', 'Write', 'ReadWrite')
+        [void]$process.Start()
+        $errors = $process.StandardError.BaseStream.CopyToAsync($stderr)
+        $output = $process.StandardOutput.BaseStream.CopyToAsync($stdout)
+        $process.WaitForExit()
+        [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($errors, $output))
+        $code = $process.ExitCode
+    } finally {
+        if ($stderr) { $stderr.Dispose() }
+        if ($stdout) { $stdout.Dispose() }
+        $process.Dispose()
+    }
+    if ($code) {
         Get-Content -LiteralPath $log -Tail 30 | Write-Host
-        throw "The runner stopped with exit code $($process.ExitCode)."
+        throw "The runner stopped with exit code $code."
     }
 } catch {
     $failure = $_
