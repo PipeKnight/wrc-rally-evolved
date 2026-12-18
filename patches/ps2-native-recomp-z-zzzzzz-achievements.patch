@@ -89,7 +89,7 @@ new file mode 100644
 +    list(FILTER files EXCLUDE REGEX "(rc_client_external|rc_client_raintegration)\\.c$")
 +    add_library(recomp_rc STATIC ${files})
 +    target_include_directories(recomp_rc PUBLIC "${src}/include")
-+    target_compile_definitions(recomp_rc PUBLIC RC_CLIENT_SUPPORTS_HASH PRIVATE _FILE_OFFSET_BITS=64 _LARGEFILE64_SOURCE)
++    target_compile_definitions(recomp_rc PUBLIC RC_CLIENT_SUPPORTS_HASH PRIVATE _FILE_OFFSET_BITS=64 "$<$<PLATFORM_ID:Linux>:_LARGEFILE64_SOURCE>")
 +    target_compile_definitions(ps2run PRIVATE RECOMP_WITH_RA)
 +    target_link_libraries(ps2run PRIVATE recomp_rc ${CMAKE_DL_LIBS})
 +    if(WIN32)

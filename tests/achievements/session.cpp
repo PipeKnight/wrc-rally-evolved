@@ -53,6 +53,7 @@ std::uint8_t g_spr[kScratchpadSize]{};
 int main(int argc, char** argv) {
     using namespace ra;
 #ifdef __APPLE__
+    static_assert(sizeof(long) >= 8, "PS2 disc offsets require 64-bit file positions");
     Curl curl;
     assert(curl.ready);
     auto handle = curl.open();
