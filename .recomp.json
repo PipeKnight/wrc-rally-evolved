@@ -1,0 +1,39 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "WRC: Rally Evolved",
+  "system": "PS2",
+  "type": "recomp",
+  "project": "WRC: Rally Evolved Recomp",
+  "status": "released",
+  "targets": [
+    "Windows",
+    "Linux",
+    "macOS"
+  ],
+  "toolchain": "ps2-native-recomp",
+  "approach": "Game-specific recompilation from a local PS2 disc image with runtime translation and emulated hardware subsystems.",
+  "maintainers": [
+    {
+      "name": "PipeKnight",
+      "link": "https://github.com/PipeKnight"
+    }
+  ],
+  "links": [
+    {
+      "label": "Releases",
+      "url": "https://github.com/PipeKnight/wrc-rally-evolved/releases"
+    }
+  ],
+  "launchers": [
+    {
+      "path": "recomplauncher.json",
+      "in": "repo",
+      "format": "RecompLauncher"
+    }
+  ],
+  "tags": [
+    "racing",
+    "ai-assisted"
+  ],
+  "notes": "Requires a compatible PS2 disc image. Windows x64 Easy Setup ZIP and portable EXE, Linux x64 and macOS arm64 packages. Full gameplay verification on Linux and macOS is pending."
+}
