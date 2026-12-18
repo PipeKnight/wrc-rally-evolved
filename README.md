@@ -1,5 +1,13 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.16
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.16)
+
+Open **F1 → Change keys → Gamepad buttons** to swap any two face buttons, shoulder buttons or stick clicks. The layout is saved across restarts. The quick menu keeps its original controls so you can always undo a swap. Classic and Racing Triggers both support the new layout. Analog pressure now rounds to the nearest byte. Full trigger travel now reaches 255 on the tested SDL controller.
+
+Windows setup now recovers from interrupted extraction of the runtime sources.
+
 ## Changes in v0.2.15
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.15)
@@ -188,7 +196,7 @@ If preparation failed or no EE modules loaded, the original compilation path rem
 
 See [Low Spec and single-core settings](docs/low-spec.md) for the two optional CPU profiles and a comparison procedure.
 
-## Gamepad button swaps (source builds)
+## Gamepad button swaps
 
 Open **F1 → Change keys → Gamepad buttons**. On a controller, hold Select (Back) and press Start to open the quick menu. Use the D-pad to highlight a physical button, press the bottom face button to select it, then do the same for the second button. The two PS2 actions trade places. For example, swapping Bottom and Right moves Cross to the right face button and Circle to the bottom one.
 
@@ -196,6 +204,6 @@ The right face button or Esc cancels an unfinished swap. **Restore gamepad butto
 
 The four face buttons, both shoulders and both stick clicks share one layout across both ports. The game stores the layout as `pad_buttons` in `keys.ini`. Keyboard bindings, wheel calibration, analog triggers, Start, Select, D-pad and stick axes stay independent. The classic and racing trigger presets still work. With racing triggers, pressing the newly assigned Cross or Square overrides the corresponding partial trigger until you release the digital button.
 
-### Windows setup recovery (source builds)
+### Windows setup recovery
 
 Setup checks the pinned backend archive before unpacking it in a temporary directory. If Windows tar fails, setup retries with .NET. A previously interrupted backend missing required files is moved aside as `incomplete-*` in the same setup folder once the replacement is ready. This recovery leaves your game image and saves in place.
