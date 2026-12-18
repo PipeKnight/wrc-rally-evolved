@@ -176,7 +176,7 @@ try {
         & $git -C $backend apply --no-index $migration
         if ($LASTEXITCODE) { throw 'Could not update the cached VU1 compiler.' }
     }
-    foreach ($patchName in 'ps2-native-recomp-v0.0.5-windows-setup.patch', 'ps2-native-recomp-gif-path3.patch',
+    $patches = @('ps2-native-recomp-v0.0.5-windows-setup.patch', 'ps2-native-recomp-gif-path3.patch',
         'ps2-native-recomp-gs-clut-history.patch', 'ps2-native-recomp-gs-clut-prefix.patch', 'ps2-native-recomp-gs-decode-locality.patch',
         'ps2-native-recomp-gs-field-snapshot.patch', 'ps2-native-recomp-gs-native32.patch',
         'ps2-native-recomp-iop-loader-stack.patch',
@@ -220,7 +220,52 @@ try {
         'ps2-native-recomp-z-window-cadence.patch',
         'ps2-native-recomp-z-zz-display-queue.patch',
         'ps2-native-recomp-z-zzz-vector-and-fields.patch',
-        'ps2-native-recomp-z-zzzz-gamepad-buttons.patch') {
+        'ps2-native-recomp-z-zzzz-gamepad-buttons.patch')
+
+    # Later patches edit lines added by earlier ones. Check the stack in reverse
+    # on private copies, leaving the installed sources intact even on failure.
+    function Get-InstalledPatchCount {
+        $paths = @($patches | ForEach-Object { Join-Path $root "patches/$_" })
+        $files = @{}
+        foreach ($path in $paths) {
+            foreach ($line in [IO.File]::ReadLines($path)) {
+                if ($line -match '^(?:\+\+\+ b|--- a)/([^\t]+)') {
+                    $relative = $Matches[1]
+                    if ($relative -match '(^|/)\.\.(/|$)|[:\\]|^/') { throw 'Invalid patch path.' }
+                    $files[$relative] = $true
+                }
+            }
+        }
+        $stage = Join-Path $env:TEMP ([IO.Path]::GetRandomFileName())
+        [void][IO.Directory]::CreateDirectory($stage)
+        try {
+            foreach ($relative in $files.Keys) {
+                $source = Join-Path $backend $relative
+                if (![IO.File]::Exists($source)) { continue }
+                $target = Join-Path $stage $relative
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+                [IO.File]::Copy($source, $target)
+            }
+            $ErrorActionPreference = 'Continue'
+            for ($n = $paths.Count; $n -gt 0; $n--) {
+                & $git -C $stage apply --reverse --check --no-index $paths[$n-1] 2>$null
+                if ($LASTEXITCODE) { continue }
+                $reverse = $paths[($n-1)..0]
+                & $git -C $stage apply --reverse --no-index --whitespace=nowarn @reverse 2>$null
+                if (!$LASTEXITCODE) { return $n }
+                break
+            }
+            return 0
+        } finally {
+            [IO.Directory]::Delete($stage, $true)
+        }
+    }
+    $installed = 0
+    if (!$Direct -and [IO.File]::Exists((Join-Path $backend 'host/wheel_force.hpp'))) {
+        $installed = Get-InstalledPatchCount
+    }
+    foreach ($patchName in $patches) {
+        if ($installed -gt 0) { $installed--; continue }
         if ($Direct) { break }
         $patch = Join-Path $root "patches/$patchName"
         $reverseOptions = @('--check', '--reverse', '--no-index')

@@ -1,5 +1,11 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.17
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.17)
+
+Windows setup now recognizes overlapping graphics patches on an existing installation. This fixes a repeated setup failure with code 3 at gs-decode-locality. Run setup in the same folder and keep your saves. Shorter temporary paths also allow support files to unpack in deeper folders.
+
 ## Changes in v0.2.16
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.16)
