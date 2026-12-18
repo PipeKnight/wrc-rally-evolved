@@ -1,6 +1,6 @@
 # RetroAchievements and race startup
 
-This describes a local build from this revision. Earlier downloads do not include the client.
+The optional client is available from v0.2.18. Earlier downloads do not include it.
 
 1. Boot your own PS2 disc normally. Use the in-game memory card to continue. Loading an emulator save state turns off achievements until restart.
 2. At the game menu, close the keyboard or wheel setup overlay. Press **F10** in the game window. On keyboards with media keys try **Fn+F10**.
