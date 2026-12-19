@@ -450,6 +450,13 @@ try {
     if (!$env:PS2_GPU_BACKEND -and (Test-Path -LiteralPath (Join-Path $runtime '.prefer-vulkan') -PathType Leaf)) {
         $env:PS2_GPU_BACKEND = 'vulkan'
     }
+    if (!$env:PS2_GPU_BACKEND) {
+        $recovery = & $python -B -I (Join-Path $PSScriptRoot 'Run-PreparedWindows.py') --recover-graphics $logs
+        if ($LASTEXITCODE -eq 0 -and $recovery -eq 'Vulkan') {
+            Write-Host 'Using Vulkan after an NVIDIA Direct3D 12 driver crash.'
+            $env:PS2_GPU_BACKEND = 'vulkan'
+        }
+    }
     $env:PS2_VU_LIVE = Join-Path $runtime 'vu'
     $env:PS2_VU_CXX = $compiler
     $env:PS2_VU_DEFER_XGKICK = '1'

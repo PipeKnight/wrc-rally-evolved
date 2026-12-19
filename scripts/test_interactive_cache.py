@@ -12,8 +12,33 @@ from unittest.mock import patch
 launch = runpy.run_path(str(Path(__file__).with_name("Run-PreparedWindows.py")))
 
 
+class DriverRecoveryTests(unittest.TestCase):
+    def test_driver_signature_and_newer_sessions(self):
+        dx = b"[gpu] graphics API: Direct3D 12 (default)\r\n"
+        vk = b"[gpu] graphics API: Vulkan\n"
+        crash = b"[crash] at: nvwgf2umx.dll+0x80EC56\r\n"
+        stop = b"[ee] stopped after 200 frames, frame limit reached\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recover = launch["recover_graphics"]
+            original = root / "runner-00.stderr.log"
+            for sample in (crash, vk + crash, dx + stop, dx + crash.replace(b"nvwgf2umx", b"other")):
+                original.write_bytes(sample)
+                self.assertFalse(recover(root))
+            original.write_bytes(dx + b"noise\n" * 25000 + stop + crash)
+            self.assertTrue(recover(root))
+            recent = root / "runner-01.stderr.log"
+            for sample in (vk, vk + stop + crash, dx + stop):
+                recent.write_bytes(sample)
+                self.assertFalse(recover(root))
+            for n in range(1, 9):
+                (root / f"runner-{n:02}.stderr.log").write_bytes(vk + stop)
+                self.assertEqual(recover(root), n < 8)
+
+
 class InteractiveCacheTests(unittest.TestCase):
-    def run_profile(self, marker=None, override=None, serial="SCES-53247", headless=False, drain=None, scale="auto", size=None, fullscreen=False):
+    def run_profile(self, marker=None, override=None, serial="SCES-53247", headless=False, drain=None,
+                    scale="auto", size=None, fullscreen=False, backend=None, driver_crash=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             args = SimpleNamespace(SetupDirectory=root, DataDirectory=root, RenderScale=scale,
@@ -35,6 +60,12 @@ class InteractiveCacheTests(unittest.TestCase):
                 (cache / f".easy-setup-monte-carlo-v1-{marker}").touch()
             identity = dict(serial=serial, version="2.00", video="PAL")
             initial = {} if override is None else {"PS2_EE_INTERACTIVE": override}
+            if backend:
+                initial["PS2_GPU_BACKEND"] = backend
+            if driver_crash:
+                (root / "logs").mkdir()
+                (root / "logs/runner-01.stderr.log").write_bytes(
+                    b"[gpu] graphics API: Direct3D 12\n[crash] at: nvwgf2umx.dll+0x80EC56\n")
             if drain is not None:
                 initial["PS2_VU_LIVE_DRAIN"] = drain
             with patch.dict(os.environ, initial, clear=True), patch.object(
@@ -42,6 +73,14 @@ class InteractiveCacheTests(unittest.TestCase):
                 self.assertEqual(launch["launch"](args, root / "game.iso", root, identity, slot), 0)
                 self.env = run.call_args.kwargs["env"]
                 return self.env.get("PS2_EE_INTERACTIVE")
+
+    def test_driver_recovery_respects_override(self):
+        self.run_profile(driver_crash=True)
+        self.assertEqual(self.env["PS2_GPU_BACKEND"], "vulkan")
+        self.run_profile(driver_crash=True, backend="dx12")
+        self.assertEqual(self.env["PS2_GPU_BACKEND"], "dx12")
+        self.run_profile()
+        self.assertNotIn("PS2_GPU_BACKEND", self.env)
 
     def test_low_spec_limits_and_window_precedence(self):
         for size, fullscreen, expected in [(None, False, "640x480"), ("960x720", False, "960x720"), (None, True, None)]:

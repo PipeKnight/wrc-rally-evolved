@@ -137,6 +137,35 @@ def report_video(log_path, requested):
             pass  # A closed launcher console must not change the runner status.
 
 
+def recover_graphics(logs):
+    """Prefer Vulkan after a recorded NVIDIA D3D12 crash, for up to eight launches."""
+    try:
+        recent = sorted(logs.glob("runner-*.stderr.log"), reverse=True)[:8]
+    except OSError:
+        return False
+    for path in recent:
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            with path.open("rb") as stream:
+                header = stream.read(65536)
+                stream.seek(max(0, stream.seek(0, 2) - 65536))
+                tail = stream.read(65536)
+        except OSError:
+            continue
+        api = re.search(rb"(?m)^\[gpu\] graphics API: (Direct3D 12|Vulkan)\b", header)
+        if not api:
+            continue
+        crashed = re.search(rb"(?m)^\[crash\] at: ", tail)
+        if api[1] == b"Vulkan":
+            if crashed or b"[ee] stopped after " not in tail:
+                return False
+            continue
+        # A newer D3D12 session supersedes any older failure.
+        return bool(re.search(rb"(?m)^\[crash\] at: nvwgf2umx\.dll\+0x[0-9a-fA-F]+\r?$", tail))
+    return False
+
+
 def launch(args, disc, backend, identity, slot):
     runner_dir = backend / "build" / f"native-{slot}"
     runner = runner_dir / "ps2run.exe"
@@ -157,6 +186,9 @@ def launch(args, disc, backend, identity, slot):
     cache = player / "cache" / BACKEND_REVISION / slot
     env = os.environ.copy()
     if not env.get("PS2_GPU_BACKEND") and (cache / ".prefer-vulkan").is_file():
+        env["PS2_GPU_BACKEND"] = "vulkan"
+    if not env.get("PS2_GPU_BACKEND") and recover_graphics(logs):
+        print("Using Vulkan after an NVIDIA Direct3D 12 driver crash.")
         env["PS2_GPU_BACKEND"] = "vulkan"
     env.update(TEMP=str(temp), TMP=str(temp), PS2_EE_LIVE=str(cache / "ee"),
                PS2_VU_LIVE=str(cache / "vu"), PS2_VU_CXX=str(compiler),
@@ -261,6 +293,10 @@ def main():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--recover-graphics":
+        if recover_graphics(Path(sys.argv[2])):
+            print("Vulkan")
+        sys.exit(0)
     # Setup and direct play must work with the same private DLLs.
     if len(sys.argv) == 4 and sys.argv[1] == "--stage-runtime":
         try:
