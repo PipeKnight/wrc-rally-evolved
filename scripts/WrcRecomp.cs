@@ -26,6 +26,7 @@ internal static class WrcRecomp
         "              [--fullscreen | --windowed] [--widescreen] [--wide-camera]\n" +
         "              [--presentation standard|sdl] [--vsync auto|on|off]\n" +
         "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4|auto|low-spec|low-spec-single]\n" +
+        "              [--road-filter off|2] [--mip-filter guest|base|blend]\n" +
         "              [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]\n" +
         "              [--frame-limit N] [--headless] [--no-save]\n\n" +
         "Choose a retail PlayStation 2 ISO. The launcher builds the runner locally.\n" +
@@ -62,7 +63,7 @@ internal static class WrcRecomp
 
     // Only the interactive portable launcher asks. Automation and Easy Setup
     // keep their explicit layout and never open a controls dialog.
-    private static string PickDisc(string previous, bool chooseLayout, out string selectedLayout, out string lowSpec, bool allowPreset)
+    private static string PickDisc(string previous, bool chooseLayout, out string selectedLayout, out string lowSpec, bool allowPreset, List<string> options)
     {
         selectedLayout = null;
         lowSpec = null;
@@ -100,6 +101,12 @@ internal static class WrcRecomp
                                        "Low Spec (1x, single core)" });
             low.SelectedIndex = 0;
             if (allowPreset) panel.Controls.Add(low);
+            var road = new CheckBox { Text = "Reduce road shimmer (2 samples, more GPU work)", AutoSize = true };
+            if (!options.Contains("-RoadFilter")) panel.Controls.Add(road);
+            var mip = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
+            mip.Items.AddRange(new[] { "Mipmaps: game settings", "Mipmaps: base texture only", "Mipmaps: blend existing levels" });
+            mip.SelectedIndex = 0;
+            if (!options.Contains("-MipFilter")) panel.Controls.Add(mip);
             string[] labels = { "Classic controller / keyboard", "Racing triggers",
                                 "Wheel and pedals (input only)", "Wheel and pedals + USB trace (no force)",
                                 "Wheel + force feedback (1%, F7 to arm)" };
@@ -124,6 +131,8 @@ internal static class WrcRecomp
             }
             panel.Controls.Add(new Label { Text = "F6 calibrates. For force, choose the F7 option and arm in a stage.", AutoSize = true });
             if (form.ShowDialog() != DialogResult.OK || form.Tag == null) return null;
+            if (road.Checked) AddOption(options, "-RoadFilter", "2");
+            if (mip.SelectedIndex > 0) AddOption(options, "-MipFilter", mip.SelectedIndex == 1 ? "base" : "blend");
             lowSpec = low.SelectedIndex == 2 ? "low-spec-single" : low.SelectedIndex == 1 ? "low-spec" : null;
             if (chooseLayout) selectedLayout = InteractiveLayout((int)form.Tag);
             return path.Text.Trim().Trim('"');
@@ -212,6 +221,17 @@ internal static class WrcRecomp
                     AddOption(options, "-VSync", sync);
                     break;
                 case "--render-scale": AddOption(options, "-RenderScale", Value(args, ref i)); break;
+                case "--road-filter":
+                    string road = Value(args, ref i);
+                    if (road != "off" && road != "2") throw new ArgumentException("Choose --road-filter off or 2.");
+                    AddOption(options, "-RoadFilter", road);
+                    break;
+                case "--mip-filter":
+                    string mip = Value(args, ref i);
+                    if (mip != "guest" && mip != "base" && mip != "blend")
+                        throw new ArgumentException("Choose --mip-filter guest, base or blend.");
+                    AddOption(options, "-MipFilter", mip);
+                    break;
                 case "--controller-layout":
                     string layout = Value(args, ref i);
                     if (layout == "wheel-trace" || layout == "wheel-ffb")
@@ -245,7 +265,7 @@ internal static class WrcRecomp
             bool chooseLayout = args.Length == 0 && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PS2_PAD_PROFILE"));
             string selected;
             string lowSpec;
-            disc = PickDisc(previous, chooseLayout, out selected, out lowSpec, !options.Contains("-RenderScale"));
+            disc = PickDisc(previous, chooseLayout, out selected, out lowSpec, !options.Contains("-RenderScale"), options);
             if (lowSpec != null) AddOption(options, "-RenderScale", lowSpec);
             if (disc == null) return 0;
             if (selected != null) AddOption(options, "-ControllerLayout", selected);

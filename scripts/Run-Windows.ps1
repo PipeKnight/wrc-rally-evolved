@@ -10,6 +10,8 @@ param(
     [ValidateSet('Standard','SDL')][string]$Presentation,
     [ValidateSet('Auto','On','Off')][string]$VSync = 'Auto',
     [ValidateSet('1', '2', '3', '4', 'auto', 'low-spec', 'low-spec-single')][string]$RenderScale,
+    [ValidateSet('off', '2')][string]$RoadFilter,
+    [ValidateSet('guest', 'base', 'blend')][string]$MipFilter,
     [ValidateSet('classic', 'racing-triggers', 'wheel')][string]$ControllerLayout,
     [ValidatePattern('^[0-9]{3,4}x[0-9]{3,4}$')][string]$WindowSize,
     [int[]]$CaptureFrame,
@@ -32,7 +34,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-28'
+$runnerRevision = 'gs-native32-29'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -223,7 +225,8 @@ try {
         'ps2-native-recomp-z-zzzz-gamepad-buttons.patch',
         'ps2-native-recomp-z-zzzzzz-achievements.patch',
         'ps2-native-recomp-z-zzzzzzz-mipmap-warmup.patch',
-        'ps2-native-recomp-z-zzzzzzzz-wrc-driving-labels.patch')
+        'ps2-native-recomp-z-zzzzzzzz-wrc-driving-labels.patch',
+        'ps2-native-recomp-z-zzzzzzzzz-road-filter.patch')
 
     # Later patches edit lines added by earlier ones. Check the stack in reverse
     # on private copies, leaving the installed sources intact even on failure.
@@ -495,6 +498,8 @@ try {
         $env:PS2_AUTO_SCALE = if ($RenderScale -eq 'auto') { '1' } else { '0' }
         $env:PS2_SCALE = if ($RenderScale -eq 'auto') { '2' } else { $RenderScale }
     }
+    if ($RoadFilter) { $env:PS2_ROAD_AF = if ($RoadFilter -eq '2') { '2' } else { '0' } }
+    if ($MipFilter) { $env:PS2_MIP_FILTER = $MipFilter.ToLowerInvariant() }
     if ($ControllerLayout) { $env:PS2_PAD_PROFILE = $ControllerLayout }
     if (!$Headless -and $RenderScale -in @('3', '4')) {
         if ($null -eq $env:PS2_TILE_THREAD) { $env:PS2_TILE_THREAD = '1' }

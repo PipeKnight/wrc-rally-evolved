@@ -1,0 +1,143 @@
+--- a/runtime/src/gs/gpu/gs.wgsl
++++ b/runtime/src/gs/gpu/gs.wgsl
+@@ -30,6 +30,8 @@
+ // the host builds the draw program twice: HAS_MIP = false (plain, the one every draw without mipmap words uses, built at start) and
+ // HAS_MIP = true (built in the background, used by the batches that carry a mipmap table). With false every use below folds away.
+ override HAS_MIP: bool = false;
++override ROAD_AF: bool = false;
++override MIP_MODE: u32 = 0u; // 0 guest, 1 base level, 2 blend guest levels
+ 
+ // Where a*b+c is fused into one rounding differs between shader compilers: FXC and the graphics drivers fuse their own way and
+ // Microsoft's DXC another, which moved a colour or a texel position by the last bit on a few pixels (docs/speed.md, section DXC).
+@@ -1054,14 +1056,15 @@
+     if (mxl == 0u) {
+         return Pick(0u, 0.0, linear);
+     }
+-    if ((mmin & 1u) == 0u) {
++    if (MIP_MODE == 1u) { return Pick(0u, 0.0, linear); }
++    if (MIP_MODE != 2u && (mmin & 1u) == 0u) {
+         return Pick(u32(min(floor(lod + 0.5), f32(mxl))), 0.0, linear);
+     }
+     let whole = floor(lod);
+     if (whole >= f32(mxl)) {
+         return Pick(mxl, 0.0, linear);
+     }
+-    return Pick(u32(whole), lod - whole, linear);
++    return Pick(u32(whole), lod - whole, select(linear, 1u, MIP_MODE == 2u));
+ }
+ 
+ fn blend4(c00: u32, c10: u32, c01: u32, c11: u32, fx: f32, fy: f32) -> u32 {
+@@ -1207,7 +1210,32 @@
+     return true;
+ }
+ 
+-fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
++// Analytic screen-space STQ gradients for the compute rasterizer. Only use
++// perspective triangles. Keep sprites, constant-depth UI and render targets intact.
++fn major_axis(s: Setup, t: vec4<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>,
++              dx: vec2<f32>, dy: vec2<f32>) -> vec2<f32> {
++    let zero = vec2<f32>(0.0);
++    if (!ROAD_AF || !has(s, F_TME) || has(s, F_FST) || upscaled_source || has(s, F_ABE) || s.tbp == s.fbp ||
++        abs(t.z) < 0.000001 || (a.z == b.z && a.z == c.z) || s.tw < 5u || s.th < 5u) { return zero; }
++    let texels = vec2<f32>(f32(1u << s.tw), f32(1u << s.th));
++    let uv = t.xy / t.z;
++    let scale = texels / (t.z * f32(SCALE));
++    let u1 = (b.xy - a.xy - uv * (b.z - a.z)) * scale;
++    let u2 = (c.xy - a.xy - uv * (c.z - a.z)) * scale;
++    let gx = u1 * dx.x + u2 * dx.y;
++    let gy = u1 * dy.x + u2 * dy.y;
++    let xx = dot(gx, gx);
++    let yy = dot(gy, gy);
++    let long = select(gx, gy, yy > xx);
++    let len2 = max(xx, yy);
++    if (!(len2 > 1.0 && len2 < 16384.0)) { return zero; }
++    let offset = long * min(0.25, 1.25 / sqrt(len2)) * smoothstep(1.0, 3.0, len2);
++    let edge = min(uv, 1.0 - uv) * texels;
++    if (any((edge < abs(offset) + 0.5) & vec2<bool>(mode(s, 24u, 2u) != 0u, mode(s, 26u, 2u) != 0u))) { return zero; }
++    return offset;
++}
++
++fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, axis: vec2<f32>) {
+     let ux = u32(x);
+     let uy = u32(y);
+     let z = select(min(at.z, s.zmax), at.z, NATIVE32 != 0u);
+@@ -1280,7 +1308,16 @@
+                     lv = nv * f32(1u << l.th);
+                 }
+             }
+-            let c = sample(l, lu, lv, k);
++            let double_tap = ROAD_AF && any(axis != vec2<f32>(0.0));
++            if (double_tap) { l.flags = l.flags | F_BILINEAR; }
++            let delta = axis / f32(1u << n);
++            var c = 0u;
++            // Keep one sample call site so DXC does not duplicate the GS address decoder.
++            for (var tap = 0u; tap < select(1u, 2u, double_tap); tap++) {
++                let d = select(-delta, delta, tap == 1u);
++                let read = sample(l, lu + d.x, lv + d.y, k);
++                c = select(read, blend_levels(c, read, 0.5), tap == 1u);
++            }
+             if (i == 0u) {
+                 t = c;
+             } else {
+@@ -1450,6 +1487,7 @@
+     // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource)
+     let kind = data[p + 1u] & 0xFFu;
+     upscaled_source = (data[p + 1u] & 0x100u) != 0u;
++    var axis = vec2<f32>(0.0);
+     var at: Attr;
+     sharp_sprite = false;
+     switch kind {
+@@ -1547,6 +1585,7 @@
+             let t2 = vertex_tex(p, 2u);
+             var t = weighted4(t0, t1, t2, w0, w1, w2);
+             t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
++            axis = major_axis(s, t, t0, t1, t2, vec2<f32>(y2 - y0, y0 - y1) * inv, vec2<f32>(x0 - x2, x1 - x0) * inv);
+             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
+         }
+         case 1u {
+@@ -1684,7 +1723,7 @@
+             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, data[p + 24u]);
+         }
+     }
+-    plot(s, x, y, k, at);
++    plot(s, x, y, k, at, axis);
+ }
+ 
+ @compute @workgroup_size(64)
+@@ -1760,7 +1799,7 @@
+     let t2 = vertex_tex(p, 2u);
+     var t = weighted4(t0, t1, t2, w0, w1, w2);
+     t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
+-    plot(s, x, y, k, Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz));
++    plot(s, x, y, k, Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz), major_axis(s, t, t0, t1, t2, vec2<f32>(y2 - y0, y0 - y1) * inv, vec2<f32>(x0 - x2, x1 - x0) * inv));
+ }
+ 
+ @compute @workgroup_size(TILE, ROWS)
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -5275,4 +5275,11 @@
+     const bool has_tile = shader_text.empty() || shader_text.find("override TILE") != std::string::npos;
+     const bool has_fma = shader_text.empty() || shader_text.find("override EXPLICIT_FMA") != std::string::npos;
++    const bool road_af = os::env("PS2_ROAD_AF") == "2";
++    const auto mip_filter = os::env("PS2_MIP_FILTER");
++    const unsigned mip_mode = mip_filter == "base" ? 1u : mip_filter == "blend" ? 2u : 0u;
++    const bool road_options = shader_text.empty() || (shader_text.find("override ROAD_AF") != std::string::npos &&
++        shader_text.find("override MIP_MODE") != std::string::npos);
++    if (road_options && (road_af || mip_mode))
++        std::fprintf(stderr, "[gpu] perspective filter %s, mip mode %u\n", road_af ? "2x" : "off", mip_mode);
+     const bool has_mip = shader_text.empty() || shader_text.find("override HAS_MIP") != std::string::npos;
+     const bool has_sharp = shader_text.empty() || shader_text.find("override SHARP") != std::string::npos;
+@@ -5306,5 +5313,5 @@
+         cd.compute.entryPoint = view(kEntryPoints[entry]);
+         // a shader loaded with PS2_GS_SHADER may lack the later constants; each is listed only when the shader declares it
+-        WGPUConstantEntry constants[10];
++        WGPUConstantEntry constants[14];
+         std::size_t count = 0;
+         const auto set = [&](bool declared, const char *key, double value) {
+@@ -5321,4 +5328,6 @@
+         set(has_sharp, "SHARP", static_cast<double>(sharp));
+         set(has_edges, "EDGE_CLAMP", edges ? 1.0 : 0.0);
++        set(road_options && entry == kRaster, "ROAD_AF", road_af ? 1.0 : 0.0);
++        set(road_options && entry == kRaster, "MIP_MODE", static_cast<double>(mip_mode));
+         set(has_mip, "HAS_MIP", mip ? 1.0 : 0.0);
+         set(has_strips, "STRIPS", strips && !g_split ? 1.0 : 0.0);  // (the plain programs get false and TILE rows)
