@@ -1,5 +1,11 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.21
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.21)
+
+Windows launch reports now show brief drops in refresh rate and how long audio playback needed tempo correction. With optional hitch tracing enabled, the report separates event polling, graphics submission and presentation delays. Linux and macOS now prepare a separate copy of the runtime sources per revision so setup can reuse a previous installation without applying overlapping patches twice.
+
 ## Changes in v0.2.20
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.20)
