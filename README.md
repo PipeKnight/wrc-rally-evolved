@@ -230,6 +230,8 @@ See [Low Spec and single-core settings](docs/low-spec.md) for the two optional C
 
 ## Gamepad button swaps
 
+The driving hints in the next build assume the original WRC layout. Cross applies throttle, Square brakes or reverses and the left stick steers. The hints follow swapped PS2 buttons. They cannot detect changes you make inside the game's controller menu. Saved bindings still use the PS2 button names.
+
 Open **F1 → Change keys → Gamepad buttons**. On a controller, hold Select (Back) and press Start to open the quick menu. Use the D-pad to highlight a physical button, press the bottom face button to select it, then do the same for the second button. The two PS2 actions trade places. For example, swapping Bottom and Right moves Cross to the right face button and Circle to the bottom one.
 
 The right face button or Esc cancels an unfinished swap. **Restore gamepad buttons** asks for confirmation. The quick menu always uses the original controls, even if you swap Cross and Circle. The game's own menus use your swapped buttons.

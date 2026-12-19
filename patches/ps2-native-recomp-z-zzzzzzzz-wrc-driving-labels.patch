@@ -1,0 +1,48 @@
+--- a/host/keymap.cpp
++++ b/host/keymap.cpp
+@@ -448,5 +448,5 @@
+ 
+ std::string card_text(const Config &c) {
+-    std::string t = "The game window must be in front.\n\n";
++    std::string t = "The game window must be in front.\nDriving labels assume the default WRC layout.\n\n";
+     const auto line = [&](const std::string &label, const std::string &keys) { t += label + ":  " + keys + "\n"; };
+     line("Left stick (up, left, down, right)", list(c, LeftUp) + ", " + list(c, LeftLeft) + ", " + list(c, LeftDown) + ", " + list(c, LeftRight));
+@@ -455,6 +455,6 @@
+     for (int input : c.inputs[Roll]) roll += (roll.empty() ? "" : " or ") + input_name(input);
+     line("Mirror to right stick", roll.empty() ? "none" : "hold " + roll + " and press a left stick key");
+-    line("Cross", list(c, Cross));
+-    line("Square", list(c, Square));
++    line("Cross (throttle)", list(c, Cross));
++    line("Square (brake / reverse)", list(c, Square));
+     line("Triangle", list(c, Triangle));
+     line("Circle", list(c, Circle));
+@@ -480,6 +480,6 @@
+ const char *action_label(int action) {
+     static const char *const labels[kChangeableCount] = {
+-        "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Left stick Up", "Left stick Down", "Left stick Left", "Left stick Right",
+-        "Right stick Up", "Right stick Down", "Right stick Left", "Right stick Right", "Cross", "Circle", "Square", "Triangle",
++        "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Left stick Up", "Left stick Down", "Steer left (LS)", "Steer right (LS)",
++        "Right stick Up", "Right stick Down", "Right stick Left", "Right stick Right", "Cross (gas)", "Circle", "Square (brake)", "Triangle",
+         "L1", "R1", "L2", "R2", "L3", "R3", "Start", "Select", "Mirror to right stick", "L3 + R3"};
+     return action >= 0 && action < kChangeableCount ? labels[action] : action_name(action);
+--- a/host/keymap.hpp
++++ b/host/keymap.hpp
+@@ -31,4 +31,9 @@
+ // Slots are the four face positions, the two shoulders and the two stick clicks.
+ struct PadButtons {
++    // Keep saved pad_buttons tokens independent of the driving hints.
++    const char *driving_label(int slot) const {
++        const int button = assignment[slot];
++        return button == 0 ? "Cross (gas)" : button == 2 ? "Square (brake)" : target[button];
++    }
+     static constexpr int count = 8;
+     static constexpr const char *physical[count] = {
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -955,5 +955,5 @@
+                 for (int i = 0; i < pad.count; ++i) {
+                     const std::string mark = i == first ? "* " : "";
+-                    v.key_rows.push_back({mark + pad.physical[i], pad.target[pad.assignment[i]]});
++                    v.key_rows.push_back({mark + pad.physical[i], pad.driving_label(i)});
+                 }
+                 v.key_note = first < 0 ? g_key_note : std::string("Swap ") + pad.physical[first] + " with... (Circle cancels)";
