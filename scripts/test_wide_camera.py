@@ -26,6 +26,7 @@ class CameraLauncherTests(unittest.TestCase):
             compiler.parent.mkdir(parents=True)
             for path in (build / "ps2run.exe", build / "SDL2.dll", compiler):
                 path.touch()
+            compiler.with_name("libwinpthread-1.dll").write_bytes(b"fixture")
             args = SimpleNamespace(ToolsDirectory=None, SetupDirectory=root, DataDirectory=root / "player",
                                    WindowSize="3440x1440", Widescreen=legacy, WideCamera=wide,
                                    Fullscreen=False, Headless=False, NoSave=True, FrameLimit=0,

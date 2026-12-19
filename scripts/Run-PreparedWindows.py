@@ -6,8 +6,11 @@ import re
 import statistics
 import runpy
 import struct
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -16,6 +19,34 @@ BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
 RUNNER_REVISION = "gs-native32-27"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
 INSPECTOR = Path(__file__).with_name("Inspect-Disc.py")
+
+
+def ensure_pthread_runtime(compiler, runner):
+    """Retry transient Windows file locks, including a concurrent first launch."""
+    for pause in (0.05, 0.1, 0.2, 0.4, 0.8):
+        try:
+            return stage_pthread_runtime(compiler, runner)
+        except OSError as error:
+            if not isinstance(error, PermissionError) and getattr(error, "winerror", None) not in (32, 33):
+                raise
+            time.sleep(pause)
+    stage_pthread_runtime(compiler, runner)
+
+
+def stage_pthread_runtime(compiler, runner):
+    """Repair a cached MinGW runner using its own pinned toolchain."""
+    source = compiler.with_name('libwinpthread-1.dll')
+    target = runner.with_name(source.name)
+    if target.is_file() and target.stat().st_size:
+        return
+    if not source.is_file() or not source.stat().st_size:
+        raise OSError('Missing libwinpthread-1.dll in the LLVM-MinGW toolchain. '
+                      'Restore the setup tools and run --prepare again.')
+    # Keep partially written DLLs out of the loader search path.
+    with tempfile.TemporaryDirectory(dir=runner.parent) as tmp:
+        staged = Path(tmp) / source.name
+        shutil.copyfile(source, staged)
+        staged.replace(target)
 
 
 def identify(backend, disc):
@@ -64,8 +95,25 @@ def report_video(log_path, requested):
     # Each entry describes sampled display updates, independent of animation FPS.
     cadence = {}
     for line in first.splitlines():
-        if not line.startswith((b"[video]", b"[gpu]", b"[audio]", b"[queue]")) or len(line) > 512:
+        if not line.startswith((b"[video]", b"[gpu]", b"[audio]", b"[queue]", b"[present]")) or len(line) > 512:
             continue
+        # Report sampled stalls separately from cadence. A single multi-second
+        # wait can disappear in a median. Never forward arbitrary status text.
+        if line.startswith(b"[present]"):
+            stall = re.fullmatch(
+                rb"\[present\] (?:getting the next screen picture: status [A-Za-z0-9_]+ after "
+                rb"([0-9]{1,9}) ms \(problem [0-9]+\)|submitting and presenting a picture took "
+                rb"([0-9]{1,9}) ms \(slow [0-9]+\))", line)
+            if stall:
+                key = "sampled-acquire-ms" if stall[1] else "sampled-submit-present-ms"
+                delay = int(stall[1] or stall[2])
+                if delay >= 100 and delay > int(fields.get(key, 0)):
+                    fields[key] = str(delay)
+            continue
+        if line.startswith(b"[audio] the device got "):
+            silence = re.search(rb"\(about ([0-9]{1,7}\.[0-9]{2}) s of silence in between\)", line)
+            if silence and silence[1] != b"0.00":
+                fields["audio-gap-total-s"] = silence[1].decode("ascii")
         rate = re.fullmatch(
             rb"\[video\] cadence (50|60)Hz ([1-4]x) ([1-9][0-9]{0,4}x[1-9][0-9]{0,4}) ([0-9]{1,3}\.[0-9])", line)
         if rate:
@@ -98,6 +146,8 @@ def launch(args, disc, backend, identity, slot):
         raise OSError(PREPARE_FIRST)
     if ready.read_text(encoding="utf-8") != RUNNER_REVISION:
         raise OSError(PREPARE_FIRST)
+
+    ensure_pthread_runtime(compiler, runner)
 
     player = args.DataDirectory
     logs = player / "logs"
@@ -211,4 +261,11 @@ def main():
 
 
 if __name__ == "__main__":
+    # Setup and direct play must work with the same private DLLs.
+    if len(sys.argv) == 4 and sys.argv[1] == "--stage-runtime":
+        try:
+            ensure_pthread_runtime(Path(sys.argv[2]), Path(sys.argv[3]))
+        except OSError as error:
+            sys.exit(f"Windows runtime setup failed. {error}")
+        sys.exit(0)
     sys.exit(main())

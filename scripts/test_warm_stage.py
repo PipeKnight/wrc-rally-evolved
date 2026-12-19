@@ -180,17 +180,17 @@ class StageTests(unittest.TestCase):
         source.write_bytes(b"new")
         target.write_bytes(b"old")
         replace = Path.replace
-        attempts = []
+        failures = [PermissionError("busy"), PermissionError("busy")]
         def busy(path, destination):
             self.assertNotEqual(path, source)
             self.assertEqual(target.read_bytes(), b"old")
-            attempts.append(path)
-            if len(attempts) < 3:
-                raise PermissionError("busy")
+            if failures:
+                raise failures.pop()
             return replace(path, destination)
-        with patch.object(stage.time, "sleep"), patch.object(Path, "replace", busy):
+        with patch.object(stage.time, "sleep", wraps=stage.time.sleep) as sleep, patch.object(Path, "replace", busy):
             stage.publish(source, target)
-        self.assertEqual(len(attempts), 3)
+        self.assertFalse(failures)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list[:2]], [0.05, 0.1])
         self.assertEqual(source.read_bytes(), target.read_bytes())
         self.assertFalse(list(self.root.glob("*.part")))
 

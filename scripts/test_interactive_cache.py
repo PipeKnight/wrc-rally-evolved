@@ -28,6 +28,7 @@ class InteractiveCacheTests(unittest.TestCase):
             compiler = root / "portable/llvm-mingw/bin/clang++.exe"
             compiler.parent.mkdir(parents=True)
             compiler.touch()
+            compiler.with_name("libwinpthread-1.dll").write_bytes(b"fixture")
             cache = root / "cache" / launch["BACKEND_REVISION"] / slot
             cache.mkdir(parents=True)
             if marker:
