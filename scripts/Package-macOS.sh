@@ -83,7 +83,7 @@ stamp = None
 for attempt in range(2):
     run = subprocess.run([exe, "--inspect-disc", "--setup-dir", cache, "--data-dir",
                           root / "data", "--disc", disc], capture_output=True, text=True, timeout=120)
-    if run.returncode != 2 or "disc inspection failed" not in run.stderr:
+    if run.returncode != 1 or "no primary volume descriptor at sector 16" not in run.stderr:
         raise SystemExit(f"Unexpected inspection result {run.returncode} {run.stderr[-800:]}")
     assert "g_audio_start_frames" in source.read_text()
     if "SegaRally" in exe.name:
