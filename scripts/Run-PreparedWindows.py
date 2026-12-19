@@ -95,10 +95,32 @@ def report_video(log_path, requested):
     # Each entry describes sampled display updates, independent of animation FPS.
     cadence = {}
     for line in first.splitlines():
-        if not line.startswith((b"[video]", b"[gpu]", b"[audio]", b"[queue]", b"[present]")) or len(line) > 512:
+        if not line.startswith((b"[video]", b"[gpu]", b"[audio]", b"[queue]", b"[present]", b"[hitch]")) or len(line) > 512:
             continue
         # Report sampled stalls separately from cadence. A single multi-second
         # wait can disappear in a median. Never forward arbitrary status text.
+        if line.startswith(b"[hitch]"):
+            # Optional PS2_HITCH_LOG peaks can come from different frames.
+            # Do not attribute an entire wait to the GPU or add the peaks.
+            for keys, pattern in (
+                (("poll",), rb"\[hitch\] SDL_PollEvent took ([0-9]{1,9}\.[0-9]) ms "
+                            rb"\(it returned (?:nothing|an event), event type 0x[0-9a-f]{1,8}\)"),
+                (("surface", "submit", "present"),
+                 rb"\[hitch\] hand-over of a picture took [0-9]{1,9}\.[0-9] ms: flush [0-9]{1,9}\.[0-9], "
+                 rb"waiting for the next screen picture ([0-9]{1,9}\.[0-9]), "
+                 rb"submit ([0-9]{1,9}\.[0-9]), present ([0-9]{1,9}\.[0-9])"),
+                (("frame",), rb"\[hitch\] frame [0-9]+ took ([0-9]{1,9}\.[0-9]) ms: waited for the window "
+                             rb"thread [0-9]+\.[0-9] ms, for the sound [0-9]+\.[0-9] ms; the emulation thread "
+                             rb"itself used [0-9]+\.[0-9] ms of CPU; sound queued [0-9]+ ms"),
+            ):
+                match = re.fullmatch(pattern, line)
+                if match:
+                    for part, raw in zip(keys, match.groups()):
+                        key = f"sampled-{part}-ms"
+                        if float(raw) >= 50 and float(raw) > float(fields.get(key, 0)):
+                            fields[key] = raw.decode("ascii")
+                    break
+            continue
         if line.startswith(b"[present]"):
             stall = re.fullmatch(
                 rb"\[present\] (?:getting the next screen picture: status [A-Za-z0-9_]+ after "
@@ -114,6 +136,18 @@ def report_video(log_path, requested):
             silence = re.search(rb"\(about ([0-9]{1,7}\.[0-9]{2}) s of silence in between\)", line)
             if silence and silence[1] != b"0.00":
                 fields["audio-gap-total-s"] = silence[1].decode("ascii")
+        if line.startswith(b"[audio] stretching:"):
+            # A dry queue and a tempo correction are different symptoms.
+            timing = re.fullmatch(
+                rb"\[audio\] stretching: [0-9]{1,7}\.[0-9]{2} s of game sound played as "
+                rb"[0-9]{1,7}\.[0-9]{2} s, ([0-9]{1,7}\.[0-9]{2}) s of that stretched "
+                rb"\(slowest tempo x[0-9]{1,2}\.[0-9]{2}; ([0-9]{1,7}\.[0-9]{2}) s at the "
+                rb"limit of x[0-9]{1,2}\.[0-9], where it runs dry like without stretching\)", line)
+            if timing:
+                for key, value in zip(("audio-stretched-s", "audio-limit-s"), timing.groups()):
+                    if value != b"0.00":
+                        fields[key] = value.decode("ascii")
+            continue
         rate = re.fullmatch(
             rb"\[video\] cadence (50|60)Hz ([1-4]x) ([1-9][0-9]{0,4}x[1-9][0-9]{0,4}) ([0-9]{1,3}\.[0-9])", line)
         if rate:
@@ -130,6 +164,9 @@ def report_video(log_path, requested):
     for scale, (hz, size, samples) in sorted(cadence.items()):
         median = statistics.median(samples)
         fields[f"refresh-{scale}"] = f"{size}/{median:.1f}of{hz}Hz/n={len(samples)}"
+        # Lowest sampled interval, not a frame-time percentile.
+        if min(samples) < 0.85 * int(hz):
+            fields[f"sampled-low-{scale}"] = f"{min(samples):.1f}"
     if fields:
         try:
             print("[report] " + " ".join(f"{key}={value}" for key, value in fields.items()), flush=True)

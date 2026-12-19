@@ -49,6 +49,17 @@ class CameraLauncherTests(unittest.TestCase):
                     self.assertEqual(env["PS2_SCALE"], "2" if option == "auto" else option)
                     self.assertEqual(env["PS2_AUTO_SCALE"], "1" if option == "auto" else "0")
 
+    def test_optional_poll_and_tempo_diagnostics(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "video.log"
+            log.write_bytes(b"[hitch] SDL_PollEvent took 120.2 ms (it returned nothing, event type 0x0)\n"
+                            b"[hitch] SDL_PollEvent took 555.0 ms (it returned nothing, event type 0x0) private\n"
+                            b"[audio] stretching: 29.93 s of game sound played as 30.70 s, 5.06 s of that stretched "
+                            b"(slowest tempo x5.00; 0.00 s at the limit of x8.0, where it runs dry like without stretching)\n")
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                runner["report_video"](log, None)
+            self.assertEqual(output.getvalue(), "[report] sampled-poll-ms=120.2 audio-stretched-s=5.06\n")
+
     def test_refresh_samples_by_observed_scale(self):
         with tempfile.TemporaryDirectory() as folder:
             log = Path(folder) / "video.log"
@@ -63,7 +74,7 @@ class CameraLauncherTests(unittest.TestCase):
                 runner["report_video"](log, "auto")
             self.assertEqual(output.getvalue(), "[report] requested-scale=auto "
                              "refresh-1x=512x512/49.9of50Hz/n=1 "
-                             "refresh-2x=1024x1024/30.0of50Hz/n=3\n")
+                             "refresh-2x=1024x1024/30.0of50Hz/n=3 sampled-low-2x=12.0\n")
 
     def test_expanded_camera_keeps_render_scale_independent(self):
         command, env = self.invoke(True, False)
