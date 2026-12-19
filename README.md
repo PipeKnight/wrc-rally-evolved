@@ -1,5 +1,11 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.20
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.20)
+
+Windows setup and direct play now restore a missing libwinpthread-1.dll from the local toolchain for runners built with RetroAchievements. The repair retries brief file locks. Diagnostic logs capture graphics stalls and audio interruptions. Keep your existing data folder and saves when updating. After a recognized NVIDIA Direct3D 12 driver failure, automatic graphics selection can retry with Vulkan on the next launch.
+
 ## Changes in v0.2.19
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.19)
