@@ -1,5 +1,11 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.19
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.19)
+
+Windows setup can now start the game when the player data path contains square brackets, such as `Games [PS2]`. Keep the existing data folder and saves. No folder rename is required.
+
 ## Changes in v0.2.18
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.18)
