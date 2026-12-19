@@ -59,6 +59,42 @@ lipo "$exe" -verify_arch arm64
 python3 tests/achievements/check.py "$stage/mount/$base.app/Contents/Resources/support"
 "$exe" --version | grep -F " $version"
 "$exe" --help | grep -i 'disc'
+# Exercise the packaged Swift entry point and patch stack without a game.
+python3 - "$exe" "$stage" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+exe = Path(sys.argv[1])
+root = Path(sys.argv[2]) / "Upgrade [test]"
+support = exe.parents[1] / "Resources"
+settings = dict(line.split("=", 1) for line in (support / "AppRun").read_text().splitlines()
+                if line.startswith(("revision=", "runner_revision=")))
+cache = root / "setup"
+prefix = "mac-ps2-native-recomp-" + settings["revision"]
+old = cache / prefix
+old.mkdir(parents=True)
+marker = old / "previous"
+marker.write_text("unchanged")
+disc = root / "invalid [disc].iso"
+disc.write_bytes(bytes(2048 * 32))
+current = cache / (prefix + "-" + settings["runner_revision"])
+source = current / "host/window.cpp"
+stamp = None
+for attempt in range(2):
+    run = subprocess.run([exe, "--inspect-disc", "--setup-dir", cache, "--data-dir",
+                          root / "data", "--disc", disc], capture_output=True, text=True, timeout=120)
+    if run.returncode != 2 or "disc inspection failed" not in run.stderr:
+        raise SystemExit(f"Unexpected inspection result {run.returncode} {run.stderr[-800:]}")
+    assert "g_audio_start_frames" in source.read_text()
+    if "SegaRally" in exe.name:
+        assert "const bool stalled = overdue_push" in (current / "host/stretch.cpp").read_text()
+    now = (source.stat().st_ino, source.stat().st_mtime_ns)
+    assert stamp is None or now == stamp
+    stamp = now
+    assert marker.read_text() == "unchanged"
+    assert not list(cache.glob(".*-stage.*"))
+print("Mounted upgrade and repeat inspection passed")
+PY
 hdiutil detach -quiet "$stage/mount"
 trap - EXIT
 (cd build/mac && shasum -a 256 "$target.dmg" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
