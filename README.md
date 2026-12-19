@@ -127,7 +127,7 @@ This project builds a native runner for the PlayStation 2 game WRC: Rally Evolve
 
 Both tested European revisions finished Monte Carlo SS1 on Windows 11. After a full restart, both profiles retained the distance and points awarded for the finish. See the [verification record](docs/windows-probe.md) for the stage times, high-score coverage and remaining audio work.
 
-The Windows source build offers **Reduce road shimmer** in the disc picker. Try it on distant asphalt that sparkles in motion. Leave it off if GPU time is tight. See [road detail and mipmap controls](docs/road-filter.md) for command-line options and test results.
+The Windows source build offers **Reduce road shimmer** in the disc picker. It is enabled by default to reduce sparkle on distant asphalt. Uncheck it to reduce GPU work. See [road detail and mipmap controls](docs/road-filter.md) for command-line options and test results.
 
 ## Steering wheel and pedals
 

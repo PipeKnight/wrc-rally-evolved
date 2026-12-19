@@ -1,6 +1,6 @@
 # Road detail and temporal checks
 
-The Windows disc picker offers **Reduce road shimmer**. This option starts off to keep the original sampling and GPU cost available. For a repeatable comparison use `--road-filter 2` or `--road-filter off`. For prepared scripts use `-RoadFilter 2` or `-RoadFilter off`. On other platforms the renderer accepts `PS2_ROAD_AF=2` at process start.
+The Windows disc picker offers **Reduce road shimmer**. This option is enabled by default. Uncheck it to restore original sampling and reduce GPU work. For a repeatable comparison use `--road-filter 2` or `--road-filter off`. For prepared scripts use `-RoadFilter 2` or `-RoadFilter off`. On other platforms the renderer accepts `PS2_ROAD_AF=0` (off) or `PS2_ROAD_AF=2` at process start.
 
 The compute shader estimates the larger of the two screen-space texture gradients across a perspective triangle. It takes two bilinear samples along that gradient with a bounded offset when texels are smaller than a screen pixel. The taps follow the game's repeat addressing. The filter skips sprites, flat UVs, constant-depth geometry, alpha blends including the projected car shadow, and upscaled render sources. It can affect other opaque world textures. It costs extra texture fetches.
 

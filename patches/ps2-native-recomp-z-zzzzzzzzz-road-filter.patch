@@ -118,7 +118,7 @@
 @@ -5275,4 +5275,11 @@
      const bool has_tile = shader_text.empty() || shader_text.find("override TILE") != std::string::npos;
      const bool has_fma = shader_text.empty() || shader_text.find("override EXPLICIT_FMA") != std::string::npos;
-+    const bool road_af = os::env("PS2_ROAD_AF") == "2";
++    const bool road_af = os::env("PS2_ROAD_AF") != "0";
 +    const auto mip_filter = os::env("PS2_MIP_FILTER");
 +    const unsigned mip_mode = mip_filter == "base" ? 1u : mip_filter == "blend" ? 2u : 0u;
 +    const bool road_options = shader_text.empty() || (shader_text.find("override ROAD_AF") != std::string::npos &&

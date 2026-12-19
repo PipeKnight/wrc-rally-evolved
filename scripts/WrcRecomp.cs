@@ -101,7 +101,7 @@ internal static class WrcRecomp
                                        "Low Spec (1x, single core)" });
             low.SelectedIndex = 0;
             if (allowPreset) panel.Controls.Add(low);
-            var road = new CheckBox { Text = "Reduce road shimmer (2 samples, more GPU work)", AutoSize = true };
+            var road = new CheckBox { Text = "Reduce road shimmer (2 samples, more GPU work)", AutoSize = true, Checked = true };
             if (!options.Contains("-RoadFilter")) panel.Controls.Add(road);
             var mip = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
             mip.Items.AddRange(new[] { "Mipmaps: game settings", "Mipmaps: base texture only", "Mipmaps: blend existing levels" });
@@ -131,7 +131,7 @@ internal static class WrcRecomp
             }
             panel.Controls.Add(new Label { Text = "F6 calibrates. For force, choose the F7 option and arm in a stage.", AutoSize = true });
             if (form.ShowDialog() != DialogResult.OK || form.Tag == null) return null;
-            if (road.Checked) AddOption(options, "-RoadFilter", "2");
+            if (!options.Contains("-RoadFilter")) AddOption(options, "-RoadFilter", road.Checked ? "2" : "off");
             if (mip.SelectedIndex > 0) AddOption(options, "-MipFilter", mip.SelectedIndex == 1 ? "base" : "blend");
             lowSpec = low.SelectedIndex == 2 ? "low-spec-single" : low.SelectedIndex == 1 ? "low-spec" : null;
             if (chooseLayout) selectedLayout = InteractiveLayout((int)form.Tag);
