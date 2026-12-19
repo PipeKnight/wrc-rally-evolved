@@ -329,27 +329,90 @@ internal static class WrcRecomp
     {
         Assembly assembly = typeof(WrcRecomp).Assembly;
         string location = Path.Combine(data, "support", Version + "-" + assembly.ManifestModule.ModuleVersionId.ToString("N"));
-        if (Directory.Exists(location)) return location;
-        // Use a sibling so setup never adds a second GUID to the final path.
-        string staging = Path.Combine(data, "support", "stage-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(staging);
+        // A second launch can arrive while Windows is replacing a damaged file.
+        using (var gate = new System.Threading.Mutex(false,
+            @"Local\RecompSupport-" + assembly.ManifestModule.ModuleVersionId.ToString("N")))
+        {
+            try
+            {
+                if (!gate.WaitOne(TimeSpan.FromSeconds(30)))
+                    throw new IOException("Timed out waiting for another launcher to finish setup.");
+            }
+            catch (System.Threading.AbandonedMutexException)
+            {
+                // The previous launcher exited. We own the mutex and must check every file.
+            }
+            try { RestoreSupport(assembly, location); }
+            finally { gate.ReleaseMutex(); }
+        }
+        return location;
+    }
+
+    private static void RestoreSupport(Assembly assembly, string location)
+    {
+        foreach (string name in assembly.GetManifestResourceNames())
+        {
+            if (!name.StartsWith("support/", StringComparison.Ordinal)) continue;
+            string file = Path.GetFullPath(Path.Combine(location, name.Substring("support/".Length)));
+            if (!file.StartsWith(location + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Invalid launcher resource path.");
+            using (Stream source = assembly.GetManifestResourceStream(name))
+            using (var contents = new MemoryStream())
+            {
+                if (source == null) throw new IOException("Missing launcher resource: " + name);
+                source.CopyTo(contents);
+                WriteSupportFile(file, contents.ToArray());
+            }
+        }
+    }
+
+    private static void WriteSupportFile(string file, byte[] contents)
+    {
+        if (MatchesSupportFile(file, contents)) return;
+
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        string temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            foreach (string name in assembly.GetManifestResourceNames())
-            {
-                if (!name.StartsWith("support/", StringComparison.Ordinal)) continue;
-                string destination = Path.GetFullPath(Path.Combine(staging, name.Substring("support/".Length)));
-                if (!destination.StartsWith(staging + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("Invalid launcher resource path.");
-                Directory.CreateDirectory(Path.GetDirectoryName(destination));
-                using (Stream source = assembly.GetManifestResourceStream(name))
-                using (FileStream target = File.Create(destination)) source.CopyTo(target);
-            }
-            try { Directory.Move(staging, location); }
-            catch (IOException) { if (!Directory.Exists(location)) throw; }
+            File.WriteAllBytes(temporary, contents);
+            if (File.Exists(file))
+                File.Replace(temporary, file, null, true);
+            else
+                File.Move(temporary, file);
         }
-        finally { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
-        return location;
+        catch (IOException)
+        {
+            // Another launch may have published the same complete file while this copy was being written.
+            if (!MatchesSupportFile(file, contents)) throw;
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
+    private static bool MatchesSupportFile(string file, byte[] contents)
+    {
+        try
+        {
+            using (var saved = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            {
+                if (saved.Length != contents.Length) return false;
+                byte[] buffer = new byte[Math.Min(contents.Length, 65536)];
+                int offset = 0;
+                while (offset < contents.Length)
+                {
+                    int count = saved.Read(buffer, 0, Math.Min(buffer.Length, contents.Length - offset));
+                    if (count == 0) return false;
+                    for (int i = 0; i < count; ++i)
+                        if (buffer[i] != contents[offset + i]) return false;
+                    offset += count;
+                }
+                return true;
+            }
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
     }
 
     private static string Quote(string value)
