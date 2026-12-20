@@ -54,6 +54,20 @@ At 1× with four taps and 2× with two taps the shader starts blending the level
 
 The stripe, shadow and nearer asphalt samples were identical to the controls. Wheel and paint changed by at most one luma unit. The house approach retained identical road and shadow samples in these two modes, including the remaining 12 road excursions at 1× with four taps. At the bend the 1× two-tap and 2× four-tap controls remained unchanged.
 
+### Distant road guard
+
+The original guard rejected highly elongated texture footprints to protect nearby silhouettes. At 1× with two taps, receding roads can project to the same shape. Apply the guard progressively as depth increases toward the camera. The other scales and tap counts retain the original guard.
+
+Run `python tests/road_edges.py 1 DENSE8 CONTROL UPDATED --distance` on fields 5793–5806 with 02448d8 as the control. Also retain the original mip acceptance test against the pre-mip shader. The distance test compares against an already filtered control and requires identical near asphalt, road stripe, paint, shadow and wheel samples. It also checks the trackside tape for increased error.
+
+| Region | Events ≥8 | Events ≥16 | Peak |
+|---|---:|---:|---:|
+| Bend | 656 → 433 | 85 → 46 | 33 → 27 |
+| Distant road | 288 → 102 | 65 → 24 | 53 → 31 |
+| Trackside tape | 7243 → 7233 | 3446 → 3446 | 98 → 98 |
+
+These are paired Vulkan shader trials on one clip. They do not establish that the trackside tape, thin shadows or the entire stage are free of shimmer.
+
 ### Four samples across the road surface
 
 At 2× and above with `--road-filter 4`, the samples span both axes of a receding texture. Bilinear filtering covers the first texel of the shorter axis. Four symmetric offsets cover any remaining width without adding texture reads. Indexed blends with depth writes, bilinear filtering and no texture alpha gradually enter this path as the surface recedes. The two-tap option, 1× and Quality retain their previous sampling patterns.

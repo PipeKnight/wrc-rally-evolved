@@ -8,7 +8,7 @@ from road_shadow import coverage, interior_dropouts, evaluate
 from road_smoke import check as smoke_check
 from road_supersample import kernel
 from road_projection import stats as projection_stats, check as projection_check
-from road_edges import passes, BOXES, excursions, check_four_taps, check_native_mips
+from road_edges import passes, BOXES, excursions, check_four_taps, check_native_mips, check_distant_road
 
 
 class ProjectedMask(unittest.TestCase):
@@ -46,6 +46,18 @@ class ProjectedMask(unittest.TestCase):
 
 
 class ResidualExcursions(unittest.TestCase):
+    def test_distance_weighting_preserves_the_near_field_and_tape(self):
+        stable = [[35]*3 for _ in range(3)]
+        noisy = [[35]*3,[60]*3,[35]*3]
+        ref = dict.fromkeys([*BOXES,'tarmac','tape'],stable)
+        old = dict(ref,bend=noisy,far=noisy)
+        self.assertTrue(check_distant_road(ref,old,ref))
+        for key in ref:
+            with self.subTest(key=key):
+                self.assertFalse(check_distant_road(ref,old,{**ref,key:noisy}))
+        slight = [[35]*3,[36]*3,[35]*3]
+        self.assertFalse(check_distant_road(ref,old,dict(ref,wheel=slight)))
+
     def test_native_mips_protect_near_asphalt_and_car(self):
         stable = [[35]*3 for _ in range(3)]
         noisy = [[35]*3,[60]*3,[35]*3]

@@ -46,6 +46,24 @@ def check_native_mips(ref, baseline, candidate):
     return True
 
 
+def check_distant_road(ref, baseline, candidate):
+    """Compare the two-tap distance change with the already filtered control."""
+    if not passes(ref, baseline, candidate):
+        return False
+    for key in ('tarmac', 'stripe', 'paint', 'wheel', 'shadow'):
+        if baseline[key] != candidate[key]:
+            return False
+    for key in ('bend', 'far', 'tape'):
+        old = excursions(ref[key], baseline[key])
+        new = excursions(ref[key], candidate[key])
+        if any(a > b for a,b in zip(new,old)):
+            return False
+        if key != 'tape' and new[1] >= old[1]:
+            return False
+    return all(a <= b for a,b in zip(difference(ref['tape'],candidate['tape']),
+                                    difference(ref['tape'],baseline['tape'])))
+
+
 def check_four_taps(ref, baseline, candidate):
     """Keep the original seam test separate from the four-tap acceptance check."""
     if not passes(ref, baseline, candidate):
@@ -84,6 +102,8 @@ if __name__ == '__main__':
                      help='Require no isolated residuals of 16 or more on either road patch')
     mode.add_argument('--road-mips',action='store_true',
                       help='Test generated levels at 1x (two or four taps) or 2x (two taps)')
+    mode.add_argument('--distance',action='store_true',
+                      help='Compare native two-tap distance weighting against the previous road levels')
     cli.add_argument('scale',type=int,choices=(1,2,3,4,6,8))
     for name in ('dense8','baseline','candidate'):
         cli.add_argument(name,type=Path)
@@ -92,10 +112,14 @@ if __name__ == '__main__':
         cli.error('Use --road-mips at 1x for either tap count')
     if opt.road_mips and opt.scale > 2:
         cli.error('Generated road levels are only used at 1x or 2x')
+    if opt.distance and opt.scale != 1:
+        cli.error('Distance weighting is only enabled at 1x with two taps')
     check_levels = opt.road_mips or opt.scale == 1
     boxes = dict(BOXES)
     if check_levels:
         boxes['tarmac'] = (267,161,311,200)
+    if opt.distance:
+        boxes['tape'] = (356,116,430,140)
     ref = series(opt.dense8,8,True,boxes)
     measurements=[]
     for path in (opt.baseline,opt.candidate):
@@ -106,5 +130,7 @@ if __name__ == '__main__':
                   'isolated >=8, >=16, peak',*excursions(ref[key],trial[key]))
         measurements.append(trial)
     check = check_native_mips if check_levels else check_four_taps if opt.four_taps else passes
+    if opt.distance:
+        check = check_distant_road
     if not check(ref,*measurements):
         raise SystemExit('Scaled texture regression check failed')

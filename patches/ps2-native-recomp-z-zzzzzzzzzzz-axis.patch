@@ -644,7 +644,7 @@
                      s.fpsm == 0u && s.zpsm == 0x30u && s.fbmsk == 0x7F000000u &&
                      has(s, F_TME) && has(s, F_ABE) && mode(s, 12u, 8u) == 0x46u &&
                      s.tpsm == 0u && s.tbp != s.fbp && s.tw == s.th && (s.tw == 7u || s.tw == 8u);
-@@ -1210,32 +1222,113 @@
+@@ -1210,32 +1222,119 @@
      return true;
  }
  
@@ -725,7 +725,7 @@
 +    }
 +    if (road) {
 +        // U repeats along the road and V clamps across it. Fade to the
-+        // guest image near the car and on nearly edge-on silhouettes.
++        // guest image near the car and on nearby edge-on silhouettes.
 +        let along = dot(gy, gy) / max(1.0, dot(gx, gx));
 +        // Denser sampling needs the extra levels only farther from the car.
 +        let cutoff = select(vec2<f32>(786432.0, 1310720.0), vec2<f32>(2097152.0, 3145728.0),
@@ -734,7 +734,13 @@
 +        let steep = smoothstep(3.0, 6.0, along);
 +        let fade_in = smoothstep(3.0, 8.0, hi);
 +        let ratio = hi / max(1.0, hi - gap);
-+        let strength = away * steep * fade_in * (1.0 - smoothstep(36.0, 64.0, ratio));
++        // Distant road markings also project to long, thin footprints.
++        // At native resolution with two taps, restrict the silhouette
++        // guard to closer surfaces. Larger depth values are nearer.
++        let thin = smoothstep(36.0, 64.0, ratio);
++        let close = select(1.0, smoothstep(786432.0, 1048576.0, f32(depth)),
++                           SCALE == 1u && AF_TAPS == 2u);
++        let strength = away * steep * fade_in * (1.0 - thin * close);
 +        if (strength > 0.0 && hi < 65536.0) {
 +            let dir = normalize(select(vec2<f32>(xy, hi - diag.x), vec2<f32>(hi - diag.y, xy), d >= 0.0));
 +            let major = sqrt(hi);
@@ -780,7 +786,7 @@
      let ux = u32(x);
      let uy = u32(y);
      let z = select(min(at.z, s.zmax), at.z, NATIVE32 != 0u);
-@@ -1291,6 +1384,11 @@
+@@ -1291,6 +1390,11 @@
                  base.flags = base.flags & ~F_BILINEAR;
              }
          }
@@ -792,7 +798,7 @@
          let levels = select(1u, 2u, p.frac > 0.0);
          var t = 0u;
          for (var i = 0u; i < levels; i = i + 1u) {
-@@ -1299,7 +1397,15 @@
+@@ -1299,7 +1403,15 @@
              var lu = u;
              var lv = v;
              if (n != 0u) {
@@ -809,7 +815,7 @@
                  if (has(s, F_FST)) {
                      lu = u / f32(1u << n);
                      lv = v / f32(1u << n);
-@@ -1308,15 +1414,47 @@
+@@ -1308,15 +1420,47 @@
                      lv = nv * f32(1u << l.th);
                  }
              }
@@ -865,7 +871,7 @@
              }
              if (i == 0u) {
                  t = c;
-@@ -1422,7 +1560,20 @@
+@@ -1422,7 +1566,20 @@
                  let av = select(select(zero, cd, ba == 1u), cs, ba == 0u);
                  let bv = select(select(zero, cd, bb == 1u), cs, bb == 0u);
                  let dv = select(select(zero, cd, bd == 1u), cs, bd == 0u);
@@ -887,7 +893,7 @@
              }
              if (colclamp) {
                  o = clamp(o, vec3<i32>(0), vec3<i32>(255));
-@@ -1487,7 +1638,7 @@
+@@ -1487,7 +1644,7 @@
      // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource)
      let kind = data[p + 1u] & 0xFFu;
      upscaled_source = (data[p + 1u] & 0x100u) != 0u;
@@ -896,7 +902,7 @@
      var at: Attr;
      sharp_sprite = false;
      switch kind {
-@@ -1518,55 +1669,65 @@
+@@ -1518,55 +1675,65 @@
              let upright = x0 == x1 || x1 == x2 || x2 == x0;
              let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
              let rect = SCALE > 1u && flat && upright && level && has(s, F_TME);
@@ -1011,7 +1017,7 @@
              }
              let w0 = cross2(x1 - qx, y2 - qy, x2 - qx, y1 - qy) * inv;
              let w1 = cross2(x2 - qx, y0 - qy, x0 - qx, y2 - qy) * inv;
-@@ -1585,7 +1746,7 @@
+@@ -1585,7 +1752,7 @@
              let t2 = vertex_tex(p, 2u);
              var t = weighted4(t0, t1, t2, w0, w1, w2);
              t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
@@ -1020,7 +1026,7 @@
              at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
          }
          case 1u {
-@@ -1653,6 +1814,14 @@
+@@ -1653,6 +1820,14 @@
                  ux = clamp(ux, ax, max(ax, ceil(max(x0, x0 + dx)) - 1.0));
                  uy = clamp(uy, ay, max(ay, ceil(max(y0, y0 + dy)) - 1.0));
              }
@@ -1035,7 +1041,7 @@
              var tx = 0.0;
              var ty = 0.0;
              if (dx != 0.0) {
-@@ -1726,9 +1895,60 @@
+@@ -1726,9 +1901,60 @@
      plot(s, x, y, k, at, axis);
  }
  
@@ -1096,7 +1102,7 @@
      if (i >= prm(2u)) {
          return;
      }
-@@ -1761,7 +1981,15 @@
+@@ -1761,7 +1987,15 @@
  
  @compute @workgroup_size(64)
  fn resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -1113,7 +1119,7 @@
      if (i >= 1048576u) {
          return;
      }
-@@ -1799,7 +2027,7 @@
+@@ -1799,7 +2033,7 @@
      let t2 = vertex_tex(p, 2u);
      var t = weighted4(t0, t1, t2, w0, w1, w2);
      t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
