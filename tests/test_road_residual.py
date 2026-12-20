@@ -8,7 +8,7 @@ from road_shadow import coverage, interior_dropouts, evaluate
 from road_smoke import check as smoke_check
 from road_supersample import kernel
 from road_projection import stats as projection_stats, check as projection_check
-from road_edges import passes, BOXES
+from road_edges import passes, BOXES, excursions
 
 
 class ProjectedMask(unittest.TestCase):
@@ -43,6 +43,25 @@ class ProjectedMask(unittest.TestCase):
                 projection_stats(ref, trial)
         with self.assertRaises(ValueError):
             projection_stats([[0], [0]], ref)
+
+
+class ResidualExcursions(unittest.TestCase):
+    def test_motion_and_constant_offset_cancel(self):
+        motion = [[40],[150],[12],[50]]
+        self.assertEqual(excursions(motion,[[r[0]+15] for r in motion]),(0,0,0))
+
+    def test_count_isolated_peaks_and_dips_only(self):
+        ref = [[100]*4 for _ in range(3)]
+        actual = [[100]*4,[108,84,108,140],[100,99,110,124]]
+        self.assertEqual(excursions(ref,actual),(3,1,16))
+
+    def test_incomplete_capture_is_an_error(self):
+        ref = [[50],[50],[50]]
+        for bad in (ref[:2], ref+[[50]], ref[:2]+[[]], [[50,50]]*3):
+            with self.assertRaises(ValueError):
+                excursions(ref,bad)
+        with self.assertRaises(ValueError):
+            excursions(ref[:2],ref[:2])
 
 
 class SupersampleGrid(unittest.TestCase):

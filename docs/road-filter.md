@@ -13,9 +13,27 @@ A lower reversal score alone cannot prove that a moving image is free of visible
 
 The visual goal is **no visible shimmer during motion**. A short sequence with smaller numerical errors is a regression check only. No full-stage acceptance has been recorded.
 
+### Four taps at texture boundaries
+
+Run PAL fields 5793–5806 with `--road-filter 4` before and after the change. Use the dense 8× reference and `road_edges.py` command described below with the four-tap baseline from e93f270. Keep the two-tap control separate. The original filter disabled all taps when one side of the projected footprint reached a clamped texture boundary. Four-tap sampling now keeps the same kernel while the sampler clamps each neighbour.
+
+The table covers the bend at x = 255–287, y = 131–152. The first column of measurements is the largest absolute change in luma error over a pair of fields. The next columns count single-field excursions of the signed error outside the range of its two neighbours. They include both bright and dark outliers. The two thresholds are diagnostic bins. Zero events in either bin cannot establish a flicker-free stage.
+
+| Render scale | Peak change before → after | Excursions ≥ 8 | Excursions ≥ 16 |
+|---|---:|---:|---:|
+| 2× | 46 → 31 | 300 → 195 | 26 → 3 |
+| 3× | 25 → 21 | 77 → 17 | 2 → 0 |
+| 4× | 18 → 13 | 21 → 6 | 0 → 0 |
+| 6× | 9 → 8 | 0 → 0 | 0 → 0 |
+| 8× | 5 → 4 | 0 → 0 | 0 → 0 |
+
+All five comparisons passed the detail and motion checks on the bend and far road. The shadow crop was unchanged. The two-tap trial at 2× raised the distant peak change from 22 to 23, so the two-tap path is unchanged. The rebuilt runner matched the four-tap trial in all eight measured crops and the old two-tap result at 2×.
+
+In the 528-interval Vulkan replay without image capture on an RTX 4070, the revised four-tap mode averaged 49.87, 49.80 and 36.50 FPS at 2×, 4× and 6×. The 6× run stretched 10.94 seconds of game sound to 14.93 seconds. Keep 6× optional and verify sustained game speed separately.
+
 ### Quality at texture boundaries
 
-The old scaled Quality path replaced its entire footprint with one sample whenever the footprint touched a clamped texture boundary. A moving road marking could switch filters from field to field. Each tap now observes the original texture clamp, including at the boundary. The 1× path already did this. Two and four taps retain their existing policy.
+The old scaled Quality path replaced its entire footprint with one sample whenever the footprint touched a clamped texture boundary. A moving road marking could switch filters from field to field. Each tap now observes the original texture clamp, including at the boundary. The 1× path already did this. The separate two-tap mode retains its earlier behaviour. See the four-tap measurements above.
 
 Repeat fields 5793–5806 in the PAL 4:3 Monte Carlo chase replay. Use the same input, guest mip setting and clock in each run. For the dense reference at 8× start with commit 9e62e46 and set Quality density to 3.0 and the grid caps to 32 by 16, retaining the per-tap clamp. For the baseline use the pre-change Quality shader from commit 5024883. Run `python tests/road_edges.py 2 DENSE_8X OLD_2X NEW_2X` on raw PPM directories and repeat for each scale. Odd scales center on a whole sample. Even scales split the weight at the box edges.
 

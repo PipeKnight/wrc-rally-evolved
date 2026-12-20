@@ -474,7 +474,7 @@
                      s.fpsm == 0u && s.zpsm == 0x30u && s.fbmsk == 0x7F000000u &&
                      has(s, F_TME) && has(s, F_ABE) && mode(s, 12u, 8u) == 0x46u &&
                      s.tpsm == 0u && s.tbp != s.fbp && s.tw == s.th && (s.tw == 7u || s.tw == 8u);
-@@ -1210,32 +1222,60 @@
+@@ -1210,32 +1222,62 @@
      return true;
  }
  
@@ -549,7 +549,9 @@
 -}
 -
 -fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, axis: vec2<f32>) {
-+    if (SCALE > 1u && any((edge < abs(axis) * 0.5 + 0.5) & vec2<bool>(mode(s, 24u, 2u) == 1u, mode(s, 26u, 2u) == 1u))) { return zero; }
++    // With four taps the sampler clamps each bilinear neighbour. Keep
++    // filtering through UV seams instead of snapping to one texture read.
++    if (AF_TAPS == 2u && SCALE > 1u && any((edge < abs(axis) * 0.5 + 0.5) & vec2<bool>(mode(s, 24u, 2u) == 1u, mode(s, 26u, 2u) == 1u))) { return zero; }
 +    return vec4<f32>(axis, 0.0, 0.0);
 +}
 +
@@ -557,7 +559,7 @@
      let ux = u32(x);
      let uy = u32(y);
      let z = select(min(at.z, s.zmax), at.z, NATIVE32 != 0u);
-@@ -1308,15 +1348,42 @@
+@@ -1308,15 +1350,42 @@
                      lv = nv * f32(1u << l.th);
                  }
              }
@@ -608,7 +610,7 @@
              }
              if (i == 0u) {
                  t = c;
-@@ -1422,7 +1489,20 @@
+@@ -1422,7 +1491,20 @@
                  let av = select(select(zero, cd, ba == 1u), cs, ba == 0u);
                  let bv = select(select(zero, cd, bb == 1u), cs, bb == 0u);
                  let dv = select(select(zero, cd, bd == 1u), cs, bd == 0u);
@@ -630,7 +632,7 @@
              }
              if (colclamp) {
                  o = clamp(o, vec3<i32>(0), vec3<i32>(255));
-@@ -1487,7 +1567,7 @@
+@@ -1487,7 +1569,7 @@
      // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource)
      let kind = data[p + 1u] & 0xFFu;
      upscaled_source = (data[p + 1u] & 0x100u) != 0u;
@@ -639,7 +641,7 @@
      var at: Attr;
      sharp_sprite = false;
      switch kind {
-@@ -1518,55 +1598,65 @@
+@@ -1518,55 +1600,65 @@
              let upright = x0 == x1 || x1 == x2 || x2 == x0;
              let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
              let rect = SCALE > 1u && flat && upright && level && has(s, F_TME);
@@ -754,7 +756,7 @@
              }
              let w0 = cross2(x1 - qx, y2 - qy, x2 - qx, y1 - qy) * inv;
              let w1 = cross2(x2 - qx, y0 - qy, x0 - qx, y2 - qy) * inv;
-@@ -1585,7 +1675,7 @@
+@@ -1585,7 +1677,7 @@
              let t2 = vertex_tex(p, 2u);
              var t = weighted4(t0, t1, t2, w0, w1, w2);
              t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
@@ -763,7 +765,7 @@
              at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
          }
          case 1u {
-@@ -1653,6 +1743,14 @@
+@@ -1653,6 +1745,14 @@
                  ux = clamp(ux, ax, max(ax, ceil(max(x0, x0 + dx)) - 1.0));
                  uy = clamp(uy, ay, max(ay, ceil(max(y0, y0 + dy)) - 1.0));
              }
@@ -778,7 +780,7 @@
              var tx = 0.0;
              var ty = 0.0;
              if (dx != 0.0) {
-@@ -1761,7 +1859,15 @@
+@@ -1761,7 +1861,15 @@
  
  @compute @workgroup_size(64)
  fn resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -795,7 +797,7 @@
      if (i >= 1048576u) {
          return;
      }
-@@ -1799,7 +1905,7 @@
+@@ -1799,7 +1907,7 @@
      let t2 = vertex_tex(p, 2u);
      var t = weighted4(t0, t1, t2, w0, w1, w2);
      t.w = bary1(t0.w, t1.w, t2.w, w1, w2);

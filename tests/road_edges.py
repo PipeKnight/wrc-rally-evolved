@@ -1,4 +1,4 @@
-"""Check scaled WRC Quality sampling with centered matched PAL fields."""
+"""Check scaled WRC perspective filtering with centered matched PAL fields."""
 import argparse
 from pathlib import Path
 import sys
@@ -8,6 +8,26 @@ from road_supersample import series, difference
 BOXES = {'bend':(255,131,288,153), 'far':(232,121,264,135),
          'stripe':(312,176,352,209), 'paint':(216,369,285,399),
          'shadow':(73,403,132,463), 'wheel':(164,428,182,470)}
+
+
+def excursions(reference, candidate):
+    """Count isolated bright/dark residuals after subtracting matched motion."""
+    if len(reference) < 3 or not reference[0]:
+        raise ValueError('At least three aligned fields required')
+    errors = []
+    for r,c in zip(reference,candidate,strict=True):
+        if len(r) != len(reference[0]):
+            raise ValueError('Inconsistent crop size')
+        errors.append([x-y for x,y in zip(c,r,strict=True)])
+    # A monotonic change or a static error is not an isolated flash.
+    n8 = n16 = peak = 0
+    for prev,mid,nxt in zip(errors,errors[1:],errors[2:]):
+        for a,b,c in zip(prev,mid,nxt):
+            jump = max(0,b-max(a,c),min(a,c)-b)
+            n8 += jump >= 8
+            n16 += jump >= 16
+            peak = max(peak,jump)
+    return n8,n16,peak
 
 
 def passes(ref, baseline, candidate):
@@ -41,7 +61,8 @@ if __name__ == '__main__':
         trial=series(path,opt.scale,True,BOXES)
         stats={k:difference(ref[k],trial[k]) for k in BOXES}
         for key,row in stats.items():
-            print(path.name,key,'%.3f %.3f %d %d'%row)
+            print(path.name,key,'%.3f %.3f %d %d'%row,
+                  'isolated >=8, >=16, peak',*excursions(ref[key],trial[key]))
         measurements.append(trial)
     if not passes(ref,*measurements):
-        raise SystemExit('Scaled Quality regression check failed')
+        raise SystemExit('Scaled texture regression check failed')
