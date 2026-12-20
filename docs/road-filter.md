@@ -1,5 +1,34 @@
 # Road detail and temporal checks
 
+## Roadside post shadows at native resolution
+
+Monte Carlo uses narrow textured triangles for shadows beside roadside posts.
+At 1× a triangle can slip between pixel centers. The built-in shader now
+checks 16 positions inside the pixel for this specific 32×16, depth-masked
+blend. It samples the material once at the centroid and weights its contribution
+by the covered fraction. The GS alpha test still sees the original opacity.
+The scissor stays active. Higher scales keep their original raster samples.
+Use `PS2_ROAD_COVERAGE=0` before launch to isolate this change. Turning the
+road filter off also disables coverage.
+
+Use the PAL SS1 house replay at 16:32.20 in chase view. Keep the clock,
+input and 4:3 viewport identical. Export fields 54834–54854 as raw PPM
+files for an 8× Quality reference and two 1× two-tap runs with coverage
+disabled and enabled.
+
+~~~text
+python tests/road_posts.py DENSE8_DIR BEFORE_DIR AFTER_DIR
+~~~
+
+The post crosses the test rectangle in the first seven fields. In local
+Vulkan and Direct3D 12 runs the number of isolated luma errors of at least
+eight dropped from 46 to zero. The peak fell from 20 to 7. Both builds
+retained the moving shadow. Across the wider road rectangle over 21 fields,
+errors of at least 16 fell from nine to two. The remaining two follow a bright
+diagonal marking. The sampled hood, trunk, nearby pavement and vehicle
+shadow matched the baseline. This test covers a single pass in front of
+the house. It cannot certify the entire stage.
+
 ## Quality mode and acceptance
 
 Run the same Monte Carlo input and clock with `--road-filter quality`. The WRC picker offers Off, 2, 4 and Quality. Two remains the default. Quality samples both principal directions of a perspective pixel's projected footprint. At 1× it uses 2 by 2 to 8 by 4 samples on active footprints. The minimum width tapers off as the surface approaches the camera. At 2× the grid is capped at 12 by 4 and at 3× through 8× it is capped at 8 by 4. These scales have no minimum width. The filter uses the current frame alone and can cost more GPU time on distant surfaces.

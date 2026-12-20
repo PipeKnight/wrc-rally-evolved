@@ -6,9 +6,22 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from road_residual import difference, worst_transition
 from road_shadow import coverage, interior_dropouts, evaluate
 from road_smoke import check as smoke_check
+from road_posts import check as post_check
 from road_supersample import kernel
 from road_projection import stats as projection_stats, check as projection_check
 from road_edges import passes, BOXES, excursions, check_four_taps, check_native_mips, check_distant_road
+
+
+class PostShadow(unittest.TestCase):
+    def test_require_motion_detail_and_control_regions(self):
+        ref = dict.fromkeys(('post','near','shadow','trunk','hood','road'), [[45,65]]*7)
+        flashes = [[45,65],[65,65],[45,65]] + [[45,65]]*4
+        old = dict(ref, post=flashes, road=flashes)
+        self.assertTrue(post_check(ref, old, ref))
+        self.assertFalse(post_check(ref, ref, ref))
+        self.assertFalse(post_check(ref, old, dict(ref, post=[[48,62]]*7)))
+        self.assertFalse(post_check(ref, old, dict(ref, shadow=flashes)))
+        self.assertFalse(post_check(ref, old, dict(ref, road=flashes)))
 
 
 class ProjectedMask(unittest.TestCase):
