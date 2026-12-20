@@ -25,6 +25,8 @@ jobs:
       - name: Test disc cache selection and validate the Easy Setup profile
         shell: pwsh
         run: |
+          # Use a compiler with matching C++ headers on the hosted Windows image.
+          $env:CXX = (Get-Command g++.exe -ErrorAction Stop).Source
           python -B -m unittest discover -s scripts -p "test_*.py"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force build/ci | Out-Null

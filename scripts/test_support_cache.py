@@ -37,7 +37,8 @@ internal static class Harness {
             data.mkdir()
             save = data / "save.dat"
             save.write_bytes(b"keep")
-            command = [exe, data]
+            # Dot segments reproduce a root whose input spelling differs from its full path.
+            command = [exe, data / ".." / data.name]
             location = Path(subprocess.check_output(command, text=True).strip())
             target = location / "scripts/test.bin"
             second = location / "sources/second.bin"
