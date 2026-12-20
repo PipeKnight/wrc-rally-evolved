@@ -30,6 +30,22 @@ def excursions(reference, candidate):
     return n8,n16,peak
 
 
+def check_native_mips(ref, baseline, candidate):
+    """Require a substantial reduction on the bend and improvement farther away."""
+    if not passes(ref, baseline, candidate):
+        return False
+    for key in ('bend','far','tarmac'):
+        old = excursions(ref[key], baseline[key])
+        new = excursions(ref[key], candidate[key])
+        if any(a>b for a,b in zip(new,old)):
+            return False
+        if key == 'bend' and (not old[1] or 2 * new[1] > old[1]):
+            return False
+        if key == 'far' and new[1] >= old[1]:
+            return False
+    return True
+
+
 def check_four_taps(ref, baseline, candidate):
     """Keep the original seam test separate from the four-tap acceptance check."""
     if not passes(ref, baseline, candidate):
@@ -65,18 +81,24 @@ if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--four-taps',action='store_true',
                      help='Require no isolated residuals of 16 or more on either road patch')
-    cli.add_argument('scale',type=int,choices=(2,3,4,6,8))
+    cli.add_argument('scale',type=int,choices=(1,2,3,4,6,8))
     for name in ('dense8','baseline','candidate'):
         cli.add_argument(name,type=Path)
     opt = cli.parse_args()
-    ref = series(opt.dense8,8,True,BOXES)
+    if opt.scale == 1 and opt.four_taps:
+        cli.error('The native check compares the two-tap filter only')
+    boxes = dict(BOXES)
+    if opt.scale == 1:
+        boxes['tarmac'] = (267,161,311,200)
+    ref = series(opt.dense8,8,True,boxes)
     measurements=[]
     for path in (opt.baseline,opt.candidate):
-        trial=series(path,opt.scale,True,BOXES)
-        stats={k:difference(ref[k],trial[k]) for k in BOXES}
+        trial=series(path,opt.scale,True,boxes)
+        stats={k:difference(ref[k],trial[k]) for k in boxes}
         for key,row in stats.items():
             print(path.name,key,'%.3f %.3f %d %d'%row,
                   'isolated >=8, >=16, peak',*excursions(ref[key],trial[key]))
         measurements.append(trial)
-    if not (check_four_taps if opt.four_taps else passes)(ref,*measurements):
+    check = check_native_mips if opt.scale == 1 else check_four_taps if opt.four_taps else passes
+    if not check(ref,*measurements):
         raise SystemExit('Scaled texture regression check failed')

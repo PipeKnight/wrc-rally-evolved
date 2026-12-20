@@ -29,6 +29,22 @@ For the final patch, compare all RGB bytes of fields 5797–5803 with four taps 
 
 The no-capture Vulkan trials on 528 intervals averaged 42.47 → 44.39 FPS with two taps and 41.11 → 46.72 FPS with four taps. These are individual runs under varying host load. The faster four-tap run still needed 11.71 seconds for 10.94 seconds of sound. Full-speed 6× remains open.
 
+### Native resolution with two taps
+
+The default 1× two-tap path generates three smaller texture levels when decoding eligible 8-bit indexed textures. Each 8×8 tile is reduced in shared memory after palette lookup. This keeps the cache budget fixed, though entries with extra levels occupy more of it. The road shader blends levels according to the projected texture footprint and samples along the long axis. It fades the effect near the camera and on thin silhouettes. Textures with guest mip levels retain their original sampling. Use `PS2_ROAD_MIPS=0` for a matched control or `--mip-filter base` to disable mip filtering altogether.
+
+Run `python tests/road_edges.py 1 DENSE8 CONTROL UPDATED` with synchronized Monte Carlo fields 5793–5806 and the centered 8× reference. Use the same API for each control and update. The table counts isolated excursions of at least 16 luma units in the error against that reference. A count is a pixel event, not a frame.
+
+| Region | Before | After |
+|---|---:|---:|
+| Bend | 1113 | 85 |
+| Distant road | 179 | 65 |
+| Nearer asphalt | 33 | 1 |
+
+Both Vulkan and Direct3D 12 produced these counts. Paint and shadow samples matched the control and the wheel changed by at most one luma unit. Disabling generated levels restored the original Vulkan samples. On the separate house approach (fields 54834–54854, Vulkan), the road count fell from 15 to 9 and the shadow samples stayed identical. Fence edges still show large deviations. These clips establish a reduction in shimmer, not its elimination.
+
+Four Vulkan runs without capture over 528 intervals each averaged 43.08 and 49.86 FPS for the control and 46.58 and 45.11 FPS for the update, in control/update/update/control order. No underruns were logged, but audio stretching was active. The variability prevents attributing a speed gain to the filter.
+
 ### Four samples across the road surface
 
 At 2× and above with `--road-filter 4`, the samples span both axes of a receding texture. Bilinear filtering covers the first texel of the shorter axis. Four symmetric offsets cover any remaining width without adding texture reads. Indexed blends with depth writes, bilinear filtering and no texture alpha gradually enter this path as the surface recedes. The two-tap option, 1× and Quality retain their previous sampling patterns.

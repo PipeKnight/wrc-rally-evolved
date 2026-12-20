@@ -8,7 +8,7 @@ from road_shadow import coverage, interior_dropouts, evaluate
 from road_smoke import check as smoke_check
 from road_supersample import kernel
 from road_projection import stats as projection_stats, check as projection_check
-from road_edges import passes, BOXES, excursions, check_four_taps
+from road_edges import passes, BOXES, excursions, check_four_taps, check_native_mips
 
 
 class ProjectedMask(unittest.TestCase):
@@ -46,6 +46,18 @@ class ProjectedMask(unittest.TestCase):
 
 
 class ResidualExcursions(unittest.TestCase):
+    def test_native_mips_protect_near_asphalt_and_car(self):
+        stable = [[35]*3 for _ in range(3)]
+        noisy = [[35]*3,[60]*3,[35]*3]
+        ref = dict.fromkeys([*BOXES,'tarmac'],stable)
+        old = dict(ref,bend=noisy,far=noisy)
+        self.assertTrue(check_native_mips(ref,old,ref))
+        for key in ('tarmac','shadow','wheel','paint'):
+            self.assertFalse(check_native_mips(ref,old,{**ref,key:noisy}))
+        two_outliers = [[35]*3,[55,55,35],[35]*3]
+        self.assertTrue(passes(ref,old,dict(ref,bend=two_outliers)))
+        self.assertFalse(check_native_mips(ref,old,dict(ref,bend=two_outliers)))
+
     def test_lower_average_cannot_hide_a_flash(self):
         ref = {k:[[100],[100],[100]] for k in BOXES}
         old = dict(ref,bend=[[100],[132],[100]],far=[[100],[132],[100]])
