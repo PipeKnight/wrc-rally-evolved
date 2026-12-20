@@ -14,6 +14,18 @@ from road_edges import attribute_excursions, check_layers
 
 
 class EventAttribution(unittest.TestCase):
+    def test_one_remaining_strip_flash_fails_even_after_improvement(self):
+        stable = [[35]*3 for _ in range(3)]
+        peak = [[35]*3, [60]*3, [35]*3]
+        one = [[35]*3, [35, 51, 35], [35]*3]
+        ref = dict.fromkeys([*BOXES, 'tarmac', 'tape'], stable)
+        flashes = dict(ref, bend=peak, far=peak)
+        for key in ('bend', 'far'):
+            with self.subTest(key=key):
+                trial = dict(ref, **{key: one})
+                self.assertTrue(check_distant_road(ref, flashes, trial))
+                self.assertFalse(check_layers(ref, flashes, trial))
+
     def test_recovering_detail_alone_cannot_pass_as_a_flash_fix(self):
         stable = [[35]*3 for _ in range(3)]
         peak = [[35]*3, [60]*3, [35]*3]

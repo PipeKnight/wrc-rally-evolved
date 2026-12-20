@@ -93,13 +93,13 @@ def check_distant_road(ref, baseline, candidate):
 
 
 def check_layers(ref, baseline, candidate):
-    """Require fewer candidate-only reversals as well as recovered detail."""
+    """Keep the original comparisons and reject any strong residual on a strip."""
     if not check_distant_road(ref, baseline, candidate):
         return False
     for key in ('far', 'bend'):
         old, new = (attribute_excursions(ref[key], clip[key])
                     for clip in (baseline, candidate))
-        if new['candidate'] >= old['candidate'] or new['reference'] > old['reference']:
+        if new['candidate'] >= old['candidate'] or any(new.values()):
             return False
     return True
 

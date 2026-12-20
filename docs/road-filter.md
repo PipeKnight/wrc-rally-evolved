@@ -13,6 +13,15 @@ spans several texels along the road. This only affects generated mip levels in t
 The base-only mip setting, other scales and explicit filter choices of
 off, four taps and Quality keep their previous sampling.
 
+The last bright pixel at the bend straddled two separate textures. Extra
+samples clamped to the same edge could still pick up the wrong brightness.
+At 1× the renderer looks back up to 32 edges for a matching road strip.
+The screen endpoints, U and Q must match exactly, with opposite V boundaries
+and compatible draw states. Only a tap crossing that edge can sample its
+neighbour. A missing match keeps the normal clamp. On Intel Vulkan the same
+strips get the usual decode budget even when they cover very few pixels.
+Set `PS2_ROAD_JOINS=0` to isolate the edge lookup in a comparison run.
+
 Compare the same 14 Monte Carlo PAL fields (5793–5806) per backend with
 the centered, dense 8× capture. Use the same input and the same camera.
 PREVIOUS is the two-tap build before splitting the taps (renderer revision 32).
@@ -29,7 +38,7 @@ Count each pixel and middle field once. The threshold is 16 luma steps.
 | Region | Before | After | Before with a reversal only at 1× | After with a reversal only at 1× |
 |---|---:|---:|---:|---:|
 | Distant straight | 24 | 0 | 2 | 0 |
-| Bend | 46 | 9 | 15 | 1 |
+| Bend | 46 | 0 | 15 | 0 |
 
 Both Vulkan and Direct3D 12 produced these counts. On the distant straight,
 19 of the original 24 errors coincided with a peak or dip only in the 8×
@@ -37,13 +46,17 @@ reference. The near asphalt, stripe,
 paint, wheel and shadow crops stayed identical to their controls. The six
 house crops also matched over 21 fields. A separate 11-field replay near
 field 14100 showed small changes around the rear glass (up to 8 RGB channel steps
-between revisions 33 and 34). The bend and trackside vegetation
-still need work. These are counts of pixel events in selected crops.
+between revisions 33 and 34). UHD 770 on Vulkan matched the RTX 4070
+sample for sample in both road crops. At a lower threshold of 8 steps,
+26 events remain on the straight and 181 in the bend. These are counts
+of pixel events in selected crops. The vegetation and fence still show
+strong differences. The check cannot establish stability across a stage.
 
-Without frame capture, the 528-interval runs on an RTX 4070 measured 49.91
-to 49.89 FPS on Vulkan and 49.77 to 49.90 on Direct3D 12. The new runs
-peaked at 20.15 and 29.27 ms respectively. Neither exhausted the audio
-queue. This covers a short section of SS1.
+On the same SS1 replay without capture (528 intervals), renderer 35 → 36
+averaged 49.87 → 49.89 FPS on RTX 4070 Vulkan and 49.90 → 49.84 on
+Direct3D 12. UHD 770 Vulkan averaged 30.08 → 28.75 FPS with substantial
+audio stretching in both runs. This cost on integrated graphics needs
+further measurement.
 
 ## 6× triangle rendering
 
@@ -55,6 +68,15 @@ path. A rectangle can look like a pair of triangles, but its edge pixels
 need different sampling to avoid seams. The shader cache keeps the extra
 program with the other 6× shaders. Set `PS2_GS_NATIVE_TRIANGLES=0` before
 launch to compare against the ordinary 32-bit path.
+
+The 6× triangle shader now checks depth before loading texture and blend
+state. One-unit differences in the shadow projection still go through the
+full depth check. Another 72 raw pairs matched with this change, using two
+taps at the bend and four at the house on both APIs. With capture off,
+528 intervals on the RTX 4070 averaged 49.45 → 49.49 FPS on Vulkan and
+47.01 → 47.69 on Direct3D 12. The longest interval was still 102.53 ms
+on Direct3D 12 versus 26.33 ms on Vulkan. Audio stretching remained active
+on both. A single short replay does not establish a sustained speedup.
 
 On an RTX 4070, compare a Monte Carlo SS1 replay with the switch disabled
 and enabled. Capture raw 3072×3060 PPMs from the same clock, state and
