@@ -8,6 +8,7 @@ from road_shadow import coverage, interior_dropouts, evaluate
 from road_smoke import check as smoke_check
 from road_supersample import kernel
 from road_projection import stats as projection_stats, check as projection_check
+from road_edges import passes, BOXES
 
 
 class ProjectedMask(unittest.TestCase):
@@ -45,6 +46,15 @@ class ProjectedMask(unittest.TestCase):
 
 
 class SupersampleGrid(unittest.TestCase):
+    def test_quality_requires_detail_and_stable_controls(self):
+        ref={key:[[10],[20]] for key in BOXES}
+        old=dict(ref,bend=[[5],[30]],far=[[16],[7]])
+        self.assertTrue(passes(ref,old,ref))
+        self.assertFalse(passes(ref,old,old))
+        for key in ('paint','shadow','wheel','stripe'):
+            with self.subTest(key=key):
+                self.assertFalse(passes(ref,old,{**ref,key:[[10],[23]]}))
+
     def test_centered_reference_does_not_shift_a_ramp(self):
         samples = kernel(4, True)
         total = sum(w for x,y,w in samples)
@@ -54,8 +64,11 @@ class SupersampleGrid(unittest.TestCase):
 
     def test_old_offset_reproducible(self):
         self.assertEqual(kernel(4, False),[(x,y,1) for y in range(4) for x in range(4)])
+
+    def test_centered_odd_grid(self):
+        self.assertEqual(kernel(3, True),[(x,y,1) for y in range(-1,2) for x in range(-1,2)])
         with self.assertRaises(ValueError):
-            kernel(3, True)
+            kernel(0, True)
 
 
 class SmokeFlash(unittest.TestCase):

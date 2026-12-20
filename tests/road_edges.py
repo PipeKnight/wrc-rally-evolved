@@ -1,0 +1,47 @@
+"""Check scaled WRC Quality sampling with centered matched PAL fields."""
+import argparse
+from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from road_supersample import series, difference
+
+BOXES = {'bend':(255,131,288,153), 'far':(232,121,264,135),
+         'stripe':(312,176,352,209), 'paint':(216,369,285,399),
+         'shadow':(73,403,132,463), 'wheel':(164,428,182,470)}
+
+
+def passes(ref, baseline, candidate):
+    old,new = [{k:difference(ref[k],clip[k]) for k in BOXES} for clip in (baseline,candidate)]
+    # Compare moving road pixels, guard against reducing detail and against
+    # changes to the shadow, paint or wheel in this particular clip.
+    for name in ('bend','far'):
+        if not (new[name][0]<old[name][0] and new[name][1]<old[name][1]
+                and new[name][2]<=old[name][2] and new[name][3]<=old[name][3]):
+            return False
+    # One luma step after centered integration and rounding is the maximum
+    # allowed deviation on the car. Require identical shadow samples.
+    for key in ('paint','wheel'):
+        for a,b in zip(baseline[key],candidate[key],strict=True):
+            if any(abs(x-y)>1 for x,y in zip(a,b,strict=True)):
+                return False
+    return (new['stripe'][1] <= old['stripe'][1] and
+            new['stripe'][3] <= old['stripe'][3]+1 and
+            baseline['shadow']==candidate['shadow'])
+
+
+if __name__ == '__main__':
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('scale',type=int,choices=(2,3,4,6,8))
+    for name in ('dense8','baseline','candidate'):
+        cli.add_argument(name,type=Path)
+    opt = cli.parse_args()
+    ref = series(opt.dense8,8,True,BOXES)
+    measurements=[]
+    for path in (opt.baseline,opt.candidate):
+        trial=series(path,opt.scale,True,BOXES)
+        stats={k:difference(ref[k],trial[k]) for k in BOXES}
+        for key,row in stats.items():
+            print(path.name,key,'%.3f %.3f %d %d'%row)
+        measurements.append(trial)
+    if not passes(ref,*measurements):
+        raise SystemExit('Scaled Quality regression check failed')

@@ -13,6 +13,24 @@ A lower reversal score alone cannot prove that a moving image is free of visible
 
 The visual goal is **no visible shimmer during motion**. A short sequence with smaller numerical errors is a regression check only. No full-stage acceptance has been recorded.
 
+### Quality at texture boundaries
+
+The old scaled Quality path replaced its entire footprint with one sample whenever the footprint touched a clamped texture boundary. A moving road marking could switch filters from field to field. Each tap now observes the original texture clamp, including at the boundary. The 1× path already did this. Two and four taps retain their existing policy.
+
+Repeat fields 5793–5806 in the PAL 4:3 Monte Carlo chase replay. Use the same input, guest mip setting and clock in each run. For the dense reference at 8× set Quality density to 3.0 and the grid caps to 32 by 16, retaining the per-tap clamp. For the baseline use the pre-change Quality shader from commit 5024883. Run `python tests/road_edges.py 2 DENSE_8X OLD_2X NEW_2X` on raw PPM directories and repeat for each scale. Odd scales center on a whole sample. Even scales split the weight at the box edges.
+
+The table gives absolute errors in the change in luma between consecutive fields on the bend, x = 255–287, y = 131–152. Lower is closer to the dense reference.
+
+| Scale | Mean before → after | 99th percentile | Peak |
+|---|---:|---:|---:|
+| 2× | 2.92 → 2.42 | 16 → 10 | 42 → 19 |
+| 3× | 1.51 → 1.07 | 10 → 5 | 29 → 10 |
+| 4× | 1.28 → 1.06 | 7 → 4 | 17 → 9 |
+| 6× | 0.70 → 0.58 | 4 → 2 | 10 → 5 |
+| 8× | 0.33 → 0.26 | 2 → 1 | 4 → 2 |
+
+The shadow crop stayed identical. The paint and wheel samples changed by at most one luma level. The 2× stripe peak rose from 10 to 11 while its mean fell slightly. The unfiltered 8× control is a separate reference. Against it the 2× bend peak fell from 43 to 21, but the 8× mean increased from 1.33 to 1.36 with the peak unchanged at 12. The denser reference shares the Quality model and cannot detect mistakes common to both shaders. The results describe these fields only.
+
 ### Monte Carlo SS1, fields 5793–5806
 
 The table gives the mean absolute error in luma change between adjacent fields against the centered 4× reference. Lower is better. The previous Quality filter broadened the footprint to at least one texel. That reduced the reversal score near the car but lost detail there. The current version tapers this width and retains at least two samples per active axis at 1×.

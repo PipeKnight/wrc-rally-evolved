@@ -19,16 +19,21 @@ def kernel(scale, centered):
     # Raster samples at x + subpixel / scale. The mean of subpixels 0..3
     # is 0.375 native pixels ahead of the actual 1x sample in both axes.
     # Integrate the same one-pixel box around zero with half-weight edges.
+    if scale < 1:
+        raise ValueError('Scale must be positive')
     offsets = [(i,1) for i in range(scale)]
     if centered and scale>1:
         if scale%2:
-            raise ValueError('Centered comparison requires an even supersampling factor')
-        offsets = [(i,1 if abs(i)*2==scale else 2) for i in range(-scale//2,scale//2+1)]
+            # At 3x the two outer sample cells end exactly at the box edges.
+            offsets = [(i,1) for i in range(-(scale//2),scale//2+1)]
+        else:
+            offsets = [(i,1 if abs(i)*2==scale else 2) for i in range(-scale//2,scale//2+1)]
     return [(x,y,a*b) for y,a in offsets for x,b in offsets]
 
 
-def series(folder, scale, centered=False):
-    by_crop = {name: [] for name in CROPS}
+def series(folder, scale, centered=False, crops=None):
+    crops = CROPS if crops is None else crops
+    by_crop = {name: [] for name in crops}
     w, h = 512*scale, 510*scale
     weights = [(3*(y*w+x),weight) for x,y,weight in kernel(scale, centered)]
     divisor = sum(weight for _,weight in weights)*256
@@ -37,7 +42,7 @@ def series(folder, scale, centered=False):
         magic, size, maximum, data = path.read_bytes().split(b'\n',3)
         if (magic, size, maximum, len(data)) != (b'P6', f'{w} {h}'.encode(), b'255', w*h*3):
             raise ValueError(f'Unexpected PAL field size in {path}')
-        for name, (x0,y0,x1,y1) in CROPS.items():
+        for name, (x0,y0,x1,y1) in crops.items():
             samples = []
             for y in range(y0,y1):
                 for x in range(x0,x1):
