@@ -2,7 +2,7 @@
 
 ## Quality mode and acceptance
 
-Run the same Monte Carlo input and clock with `--road-filter quality`. The WRC picker offers Off, 2, 4 and Quality. Two remains the default. Quality samples both principal directions of a perspective pixel's projected footprint. At 1× it uses 2 by 2 to 8 by 4 samples on active footprints. The minimum width tapers off as the surface approaches the camera. At higher scales the cap is 16 by 8 with no minimum width. The filter uses the current frame alone and can cost more GPU time on distant surfaces.
+Run the same Monte Carlo input and clock with `--road-filter quality`. The WRC picker offers Off, 2, 4 and Quality. Two remains the default. Quality samples both principal directions of a perspective pixel's projected footprint. At 1× it uses 2 by 2 to 8 by 4 samples on active footprints. The minimum width tapers off as the surface approaches the camera. At 2× the grid is capped at 12 by 4 and at 3× through 8× it is capped at 8 by 4. These scales have no minimum width. The filter uses the current frame alone and can cost more GPU time on distant surfaces.
 
 A lower reversal score alone cannot prove that a moving image is free of visible shimmer. Retain the same load state, clock, camera, scale, viewport and field numbers, and compare the following separately.
 
@@ -17,14 +17,14 @@ The visual goal is **no visible shimmer during motion**. A short sequence with s
 
 The old scaled Quality path replaced its entire footprint with one sample whenever the footprint touched a clamped texture boundary. A moving road marking could switch filters from field to field. Each tap now observes the original texture clamp, including at the boundary. The 1× path already did this. Two and four taps retain their existing policy.
 
-Repeat fields 5793–5806 in the PAL 4:3 Monte Carlo chase replay. Use the same input, guest mip setting and clock in each run. For the dense reference at 8× set Quality density to 3.0 and the grid caps to 32 by 16, retaining the per-tap clamp. For the baseline use the pre-change Quality shader from commit 5024883. Run `python tests/road_edges.py 2 DENSE_8X OLD_2X NEW_2X` on raw PPM directories and repeat for each scale. Odd scales center on a whole sample. Even scales split the weight at the box edges.
+Repeat fields 5793–5806 in the PAL 4:3 Monte Carlo chase replay. Use the same input, guest mip setting and clock in each run. For the dense reference at 8× start with commit 9e62e46 and set Quality density to 3.0 and the grid caps to 32 by 16, retaining the per-tap clamp. For the baseline use the pre-change Quality shader from commit 5024883. Run `python tests/road_edges.py 2 DENSE_8X OLD_2X NEW_2X` on raw PPM directories and repeat for each scale. Odd scales center on a whole sample. Even scales split the weight at the box edges.
 
 The table gives absolute errors in the change in luma between consecutive fields on the bend, x = 255–287, y = 131–152. Lower is closer to the dense reference.
 
 | Scale | Mean before → after | 99th percentile | Peak |
 |---|---:|---:|---:|
-| 2× | 2.92 → 2.42 | 16 → 10 | 42 → 19 |
-| 3× | 1.51 → 1.07 | 10 → 5 | 29 → 10 |
+| 2× | 2.92 → 2.41 | 16 → 10 | 42 → 19 |
+| 3× | 1.51 → 1.08 | 10 → 5 | 29 → 10 |
 | 4× | 1.28 → 1.06 | 7 → 4 | 17 → 9 |
 | 6× | 0.70 → 0.58 | 4 → 2 | 10 → 5 |
 | 8× | 0.33 → 0.26 | 2 → 1 | 4 → 2 |
