@@ -44,6 +44,77 @@
       ]
     },
     {
+      "id": "road-filter",
+      "label": "Anisotropic filtering",
+      "in": "args",
+      "choices": [
+        {
+          "label": "Runtime default",
+          "args": []
+        },
+        {
+          "label": "Off",
+          "args": [
+            "--road-filter",
+            "off"
+          ]
+        },
+        {
+          "label": "2 taps",
+          "args": [
+            "--road-filter",
+            "2"
+          ]
+        },
+        {
+          "label": "4 taps",
+          "args": [
+            "--road-filter",
+            "4"
+          ]
+        },
+        {
+          "label": "Quality (GPU intensive)",
+          "args": [
+            "--road-filter",
+            "quality"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mip-filter",
+      "label": "Texture mip levels",
+      "in": "args",
+      "choices": [
+        {
+          "label": "Runtime default",
+          "args": []
+        },
+        {
+          "label": "Game settings",
+          "args": [
+            "--mip-filter",
+            "guest"
+          ]
+        },
+        {
+          "label": "Base only",
+          "args": [
+            "--mip-filter",
+            "base"
+          ]
+        },
+        {
+          "label": "Blend available levels",
+          "args": [
+            "--mip-filter",
+            "blend"
+          ]
+        }
+      ]
+    },
+    {
       "id": "render-scale",
       "label": "Internal resolution",
       "in": "args",
@@ -55,6 +126,8 @@
         { "label": "2x", "args": ["--render-scale", "2"] },
         { "label": "3x", "args": ["--render-scale", "3"] },
         { "label": "4x", "args": ["--render-scale", "4"] },
+        { "label": "6x Ultra", "args": ["--render-scale", "6"] },
+        { "label": "8x Extreme", "args": ["--render-scale", "8"] },
         { "label": "Low Spec (1x, single core)", "args": ["--render-scale", "low-spec-single"] }
       ]
     },

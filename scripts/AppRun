@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=gs-native32-30
+runner_revision=gs-native32-31
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -17,7 +17,8 @@ AppRun --disc PATH [--data-dir PATH] [--setup-dir PATH]
        [--prepare | --inspect-disc | --direct]
        [--fullscreen | --windowed] [--widescreen] [--wide-camera]
               [--presentation standard|sdl] [--vsync auto|on|off]
-       [--window-size WIDTHxHEIGHT] [--render-scale 1..4|auto|low-spec|low-spec-single]
+       [--road-filter off|2|4|quality] [--mip-filter guest|base|blend]
+       [--window-size WIDTHxHEIGHT] [--render-scale 1..4|6|8|auto|low-spec|low-spec-single]
        [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]
 
 Supply a retail PlayStation 2 DVD ISO. The launcher builds the runner locally.
@@ -30,11 +31,15 @@ while (($#)); do
     case "$1" in
         --version) echo "WRC: Rally Evolved Recomp $version"; exit ;;
         --help) usage; exit ;;
-        --disc|--data-dir|--setup-dir|--window-size|--render-scale|--presentation|--vsync|--frame-limit|--controller-layout)
+        --disc|--data-dir|--setup-dir|--window-size|--road-filter|--mip-filter|--render-scale|--presentation|--vsync|--frame-limit|--controller-layout)
             [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail 2 "Missing value for $1."
             case "$1" in
                 --disc) disc=$2 ;; --data-dir) data=$2 ;; --setup-dir) setup=$2 ;;
                 --window-size) size=$2 ;; --render-scale) scale=$2 ;; --frame-limit) frames=$2 ;;
+                --road-filter)
+                    case "$2" in off) export PS2_ROAD_AF=0 ;; 2|4|quality) export PS2_ROAD_AF="$2" ;; *) fail 2 'Choose off, 2, 4 or quality.' ;; esac ;;
+                --mip-filter)
+                    case "$2" in guest|base|blend) export PS2_MIP_FILTER="$2" ;; *) fail 2 'Choose guest, base or blend.' ;; esac ;;
                 --vsync) vsync=$2 ;;
                 --presentation) presentation=$2 ;;
                 --controller-layout) controller=$2 ;;
@@ -60,7 +65,7 @@ if [[ "$scale" == low-spec || "$scale" == low-spec-single ]]; then
     export PS2_JOBS=2 PS2_HW_CHECK_THREADS=0 PS2_NO_VU_THREAD=1 PS2_EE_LIVE_JOBS=1 PS2_VU_LIVE_JOBS=1
     if [[ -z "$size" && "$fullscreen" == 0 && "$headless" == 0 ]]; then size=640x480; fi
 fi
-[[ -z "$scale" || "$scale" == auto || "$scale" =~ ^[1-4]$ ]] || fail 2 'Choose low-spec, low-spec-single, auto or a render scale from 1 to 4.'
+[[ -z "$scale" || "$scale" == auto || "$scale" =~ ^[1-468]$ ]] || fail 2 'Choose low-spec, low-spec-single, auto or a render scale of 1, 2, 3, 4, 6 or 8.'
 case "$controller" in
     wheel-trace) controller=wheel; export PS2_WHEEL_FFB=trace ;;
     wheel-ffb) controller=wheel; export PS2_WHEEL_FFB=1 ;;

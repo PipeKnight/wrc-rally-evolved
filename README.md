@@ -40,6 +40,18 @@ Open **F1 → Change keys → Gamepad buttons** to swap any two face buttons, sh
 
 Windows setup now recovers from interrupted extraction of the runtime sources.
 
+## Perspective texture filtering
+
+Use Auto for dynamic scaling or Low Spec for reduced GPU load. For a fixed scale, choose 1× through 4×, **6× Ultra** (--render-scale 6) or **8× Extreme** (--render-scale 8). The last two are session-only in the F1 menu. They reserve 576 MiB and 1024 MiB respectively for scale-dependent buffers, in addition to normal graphics memory. If the device rejects that reservation, the game starts at 1× or keeps the previous scale during play. A successful allocation does not guarantee full speed. Try 4× if the game clock slows down.
+
+For frequent scale changes, set `PS2_PREWARM_ULTRA=1` before starting at a fixed scale. This prepares both supported high-scale shaders during startup. It increases startup time. A live switch can still pause while graphics memory is copied. The selected high scale warms automatically, even without this option.
+
+In builds made from this checkout, try `--road-filter 2` or `--road-filter 4` to sample distant road textures along their projected major axis. Use `--road-filter off` to restore original sampling. These options work independently of internal resolution. They can affect other perspective textures and increase GPU load. The default is two samples.
+
+Use `--mip-filter guest` for the game's own mip settings, `base` for level zero or `blend` to interpolate existing levels. The last option has no effect on a surface with only a base texture.
+
+The Windows picker also offers **Road filter: Quality**. For the same mode on the command line use `--road-filter quality`. This filters across both directions of the texture footprint. See [visual test instructions](docs/road-filter.md) for limitations.
+
 ## Changes in v0.2.15
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.15)
@@ -126,8 +138,6 @@ Setup checks the cached libraries again after a failed repair, including empty f
 This project builds a native runner for the PlayStation 2 game WRC: Rally Evolved from the user's own DVD image. It uses a pinned [ps2-native-recomp snapshot](https://github.com/exoteric33/ps2-native-recomp/tree/157e1781de61c1b338986a8f6350024838c048f1) to translate the boot ELF into C++ and provide the PS2 runtime.
 
 Both tested European revisions finished Monte Carlo SS1 on Windows 11. After a full restart, both profiles retained the distance and points awarded for the finish. See the [verification record](docs/windows-probe.md) for the stage times, high-score coverage and remaining audio work.
-
-The Windows source build offers **Reduce road shimmer** in the disc picker. It is enabled by default to reduce sparkle on distant asphalt. Uncheck it to reduce GPU work. See [road detail and mipmap controls](docs/road-filter.md) for command-line options and test results.
 
 ## Steering wheel and pedals
 

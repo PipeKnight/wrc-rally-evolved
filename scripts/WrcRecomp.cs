@@ -25,8 +25,8 @@ internal static class WrcRecomp
         "              [--prepare | --inspect-disc | --direct]\n" +
         "              [--fullscreen | --windowed] [--widescreen] [--wide-camera]\n" +
         "              [--presentation standard|sdl] [--vsync auto|on|off]\n" +
-        "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4|auto|low-spec|low-spec-single]\n" +
-        "              [--road-filter off|2] [--mip-filter guest|base|blend]\n" +
+        "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4|6|8|auto|low-spec|low-spec-single]\n" +
+        "              [--road-filter off|2|4|quality] [--mip-filter guest|base|blend]\n" +
         "              [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]\n" +
         "              [--frame-limit N] [--headless] [--no-save]\n\n" +
         "Choose a retail PlayStation 2 ISO. The launcher builds the runner locally.\n" +
@@ -63,10 +63,10 @@ internal static class WrcRecomp
 
     // Only the interactive portable launcher asks. Automation and Easy Setup
     // keep their explicit layout and never open a controls dialog.
-    private static string PickDisc(string previous, bool chooseLayout, out string selectedLayout, out string lowSpec, bool allowPreset, List<string> options)
+    private static string PickDisc(string previous, bool chooseLayout, out string selectedLayout, out string selectedScale, bool allowPreset, List<string> options)
     {
         selectedLayout = null;
-        lowSpec = null;
+        selectedScale = null;
         Application.EnableVisualStyles();
         using (var form = new Form())
         {
@@ -98,10 +98,16 @@ internal static class WrcRecomp
                 : "Paste a path or browse, then press Play.", AutoSize = true });
             var low = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
             low.Items.AddRange(new[] { "Default graphics", "Low Spec (1x, fewer workers)",
-                                       "Low Spec (1x, single core)" });
+                                       "Low Spec (1x, single core)", "Auto (2x to 1x)",
+                                       "Native PS2 (1x)", "2x", "3x", "4x", "6x Ultra", "8x Extreme" });
+            low.DropDownWidth = 340;
+            low.MaxDropDownItems = low.Items.Count;
             low.SelectedIndex = 0;
             if (allowPreset) panel.Controls.Add(low);
-            var road = new CheckBox { Text = "Reduce road shimmer (2 samples, more GPU work)", AutoSize = true, Checked = true };
+            var road = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
+            road.Items.AddRange(new[] { "Road filter: off", "Road filter: 2 samples",
+                                        "Road filter: 4 samples", "Road filter: Quality (higher GPU load)" });
+            road.SelectedIndex = 1;
             if (!options.Contains("-RoadFilter")) panel.Controls.Add(road);
             var mip = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
             mip.Items.AddRange(new[] { "Mipmaps: game settings", "Mipmaps: base texture only", "Mipmaps: blend existing levels" });
@@ -131,9 +137,11 @@ internal static class WrcRecomp
             }
             panel.Controls.Add(new Label { Text = "F6 calibrates. For force, choose the F7 option and arm in a stage.", AutoSize = true });
             if (form.ShowDialog() != DialogResult.OK || form.Tag == null) return null;
-            if (!options.Contains("-RoadFilter")) AddOption(options, "-RoadFilter", road.Checked ? "2" : "off");
+            if (!options.Contains("-RoadFilter"))
+                AddOption(options, "-RoadFilter", new[] { "off", "2", "4", "quality" }[road.SelectedIndex]);
             if (mip.SelectedIndex > 0) AddOption(options, "-MipFilter", mip.SelectedIndex == 1 ? "base" : "blend");
-            lowSpec = low.SelectedIndex == 2 ? "low-spec-single" : low.SelectedIndex == 1 ? "low-spec" : null;
+            selectedScale = new string[] { null, "low-spec", "low-spec-single", "auto",
+                                     "1", "2", "3", "4", "6", "8" }[low.SelectedIndex];
             if (chooseLayout) selectedLayout = InteractiveLayout((int)form.Tag);
             return path.Text.Trim().Trim('"');
         }
@@ -223,7 +231,8 @@ internal static class WrcRecomp
                 case "--render-scale": AddOption(options, "-RenderScale", Value(args, ref i)); break;
                 case "--road-filter":
                     string road = Value(args, ref i);
-                    if (road != "off" && road != "2") throw new ArgumentException("Choose --road-filter off or 2.");
+                    if (road != "off" && road != "2" && road != "4" && road != "quality")
+                        throw new ArgumentException("Choose --road-filter off, 2, 4 or quality.");
                     AddOption(options, "-RoadFilter", road);
                     break;
                 case "--mip-filter":
@@ -264,9 +273,9 @@ internal static class WrcRecomp
             string previous = File.Exists(lastDisc) ? File.ReadAllText(lastDisc).Trim() : "";
             bool chooseLayout = args.Length == 0 && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PS2_PAD_PROFILE"));
             string selected;
-            string lowSpec;
-            disc = PickDisc(previous, chooseLayout, out selected, out lowSpec, !options.Contains("-RenderScale"), options);
-            if (lowSpec != null) AddOption(options, "-RenderScale", lowSpec);
+            string selectedScale;
+            disc = PickDisc(previous, chooseLayout, out selected, out selectedScale, !options.Contains("-RenderScale"), options);
+            if (selectedScale != null) AddOption(options, "-RenderScale", selectedScale);
             if (disc == null) return 0;
             if (selected != null) AddOption(options, "-ControllerLayout", selected);
         }

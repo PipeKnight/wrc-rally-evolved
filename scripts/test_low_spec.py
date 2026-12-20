@@ -48,7 +48,7 @@ class LowSpecTests(unittest.TestCase):
         self.assertEqual(self.launch("low-spec-single", size="960x720")["PS2_WINDOW_SIZE"], "960x720")
         self.assertNotIn("PS2_WINDOW_SIZE", self.launch("low-spec-single", fullscreen=True))
         self.assertNotIn("PS2_ONE_THREAD", self.launch("low-spec-single", headless=True))
-        for scale in ("auto", "1", "4"):
+        for scale in ("auto", "1", "2", "3", "4", "6", "8"):
             env = self.launch(scale)
             for key in ("PS2_NO_VU_THREAD", "PS2_ONE_THREAD", "PS2_HW_CHECK_THREADS"):
                 self.assertNotIn(key, env)
