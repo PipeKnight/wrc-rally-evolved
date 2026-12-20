@@ -706,7 +706,7 @@
                      s.fpsm == 0u && s.zpsm == 0x30u && s.fbmsk == 0x7F000000u &&
                      has(s, F_TME) && has(s, F_ABE) && mode(s, 12u, 8u) == 0x46u &&
                      s.tpsm == 0u && s.tbp != s.fbp && s.tw == s.th && (s.tw == 7u || s.tw == 8u);
-@@ -1210,32 +1222,144 @@
+@@ -1210,32 +1222,154 @@
      return true;
  }
  
@@ -832,7 +832,17 @@
 +            if (layers) {
 +                let spread = mix(1.0 - smoothstep(983040.0, 1048576.0, f32(depth)),
 +                                 1.0 - extension, surface);
-+                let split = spread * smoothstep(4.0, 8.0, major) * strength;
++                // Keep the tap pairs apart on a bend while a pixel still
++                // spans several texels along U. Leave the mip choice and
++                // cross-strip edges untouched.
++                var separation = spread;
++                if (depth < 1572864u && abs(gy.x) > 4.0 && abs(gy.y) < abs(gy.x)) {
++                    let along_u = smoothstep(4.0, 8.0, abs(gy.x)) *
++                                  (1.0 - smoothstep(0.5, 1.0, abs(gy.y / gy.x)));
++                    let end = 1310720.0 + 262144.0 * along_u;
++                    separation = max(spread, surface * (1.0 - smoothstep(1048576.0, end, f32(depth))));
++                }
++                let split = separation * smoothstep(4.0, 8.0, major) * strength;
 +                let finer_weight = (1.0 - close) * smoothstep(8.0, 16.0, major) * strength;
 +                let finer = clamp(log2(max(minor * 0.5, major * 0.125)), 0.0, 3.0);
 +                return vec4<f32>(dir * mix(initial, span, strength), mix(lod, finer, finer_weight) * strength, -1.0 - split);
@@ -873,7 +883,7 @@
      let ux = u32(x);
      let uy = u32(y);
      let z = select(min(at.z, s.zmax), at.z, NATIVE32 != 0u);
-@@ -1291,6 +1415,12 @@
+@@ -1291,6 +1425,12 @@
                  base.flags = base.flags & ~F_BILINEAR;
              }
          }
@@ -886,7 +896,7 @@
          let levels = select(1u, 2u, p.frac > 0.0);
          var t = 0u;
          for (var i = 0u; i < levels; i = i + 1u) {
-@@ -1299,7 +1429,15 @@
+@@ -1299,7 +1439,15 @@
              var lu = u;
              var lv = v;
              if (n != 0u) {
@@ -903,7 +913,7 @@
                  if (has(s, F_FST)) {
                      lu = u / f32(1u << n);
                      lv = v / f32(1u << n);
-@@ -1308,15 +1446,53 @@
+@@ -1308,15 +1456,53 @@
                      lv = nv * f32(1u << l.th);
                  }
              }
@@ -965,7 +975,7 @@
              }
              if (i == 0u) {
                  t = c;
-@@ -1406,7 +1582,7 @@
+@@ -1406,7 +1592,7 @@
          if (has(s, F_ABE) && (!has(s, F_PABE) || (a & 0x80) != 0)) {
              var o = vec3<i32>(r, g, b);
              // With GS alpha 128, source-over returns the source exactly.
@@ -974,7 +984,7 @@
                  if (!have_dst) {
                      dst = read_frame(s, fl, k);
                  }
-@@ -1422,7 +1598,22 @@
+@@ -1422,7 +1608,22 @@
                  let av = select(select(zero, cd, ba == 1u), cs, ba == 0u);
                  let bv = select(select(zero, cd, bb == 1u), cs, bb == 0u);
                  let dv = select(select(zero, cd, bd == 1u), cs, bd == 0u);
@@ -998,7 +1008,7 @@
              }
              if (colclamp) {
                  o = clamp(o, vec3<i32>(0), vec3<i32>(255));
-@@ -1482,14 +1673,37 @@
+@@ -1482,14 +1683,37 @@
      return w > 0.0 || (w == 0.0 && inclusive != 0u);
  }
  
@@ -1037,7 +1047,7 @@
      switch kind {
          case 0u {
              let x0 = fat(p + 4u);
-@@ -1518,55 +1732,72 @@
+@@ -1518,55 +1742,72 @@
              let upright = x0 == x1 || x1 == x2 || x2 == x0;
              let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
              let rect = SCALE > 1u && flat && upright && level && has(s, F_TME);
@@ -1159,7 +1169,7 @@
              }
              let w0 = cross2(x1 - qx, y2 - qy, x2 - qx, y1 - qy) * inv;
              let w1 = cross2(x2 - qx, y0 - qy, x0 - qx, y2 - qy) * inv;
-@@ -1585,7 +1816,7 @@
+@@ -1585,7 +1826,7 @@
              let t2 = vertex_tex(p, 2u);
              var t = weighted4(t0, t1, t2, w0, w1, w2);
              t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
@@ -1168,7 +1178,7 @@
              at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
          }
          case 1u {
-@@ -1653,6 +1884,14 @@
+@@ -1653,6 +1894,14 @@
                  ux = clamp(ux, ax, max(ax, ceil(max(x0, x0 + dx)) - 1.0));
                  uy = clamp(uy, ay, max(ay, ceil(max(y0, y0 + dy)) - 1.0));
              }
@@ -1183,7 +1193,7 @@
              var tx = 0.0;
              var ty = 0.0;
              if (dx != 0.0) {
-@@ -1723,12 +1962,63 @@
+@@ -1723,12 +1972,63 @@
              at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, data[p + 24u]);
          }
      }
@@ -1248,7 +1258,7 @@
      if (i >= prm(2u)) {
          return;
      }
-@@ -1761,7 +2051,15 @@
+@@ -1761,7 +2061,15 @@
  
  @compute @workgroup_size(64)
  fn resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -1265,7 +1275,7 @@
      if (i >= 1048576u) {
          return;
      }
-@@ -1799,7 +2097,7 @@
+@@ -1799,7 +2107,7 @@
      let t2 = vertex_tex(p, 2u);
      var t = weighted4(t0, t1, t2, w0, w1, w2);
      t.w = bary1(t0.w, t1.w, t2.w, w1, w2);

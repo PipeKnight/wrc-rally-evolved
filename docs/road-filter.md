@@ -8,7 +8,8 @@ tap into a pair on steep 128×64 indexed road layers, then moves up to one mip
 level finer. The tap positions converge as the surface approaches the camera.
 The base asphalt and the translucent overlay use the same gradient and
 depth tests so that the filter stays active as the road turns across the
-screen. This only affects generated mip levels in the two matching draw states.
+screen. The tap pairs stay separated through bends when one pixel still
+spans several texels along the road. This only affects generated mip levels in the two matching draw states.
 The base-only mip setting, other scales and explicit filter choices of
 off, four taps and Quality keep their previous sampling.
 
@@ -28,7 +29,7 @@ Count each pixel and middle field once. The threshold is 16 luma steps.
 | Region | Before | After | Before with a reversal only at 1× | After with a reversal only at 1× |
 |---|---:|---:|---:|---:|
 | Distant straight | 24 | 0 | 2 | 0 |
-| Bend | 46 | 11 | 15 | 3 |
+| Bend | 46 | 9 | 15 | 1 |
 
 Both Vulkan and Direct3D 12 produced these counts. On the distant straight,
 19 of the original 24 errors coincided with a peak or dip only in the 8×
@@ -36,12 +37,12 @@ reference. The near asphalt, stripe,
 paint, wheel and shadow crops stayed identical to their controls. The six
 house crops also matched over 21 fields. A separate 11-field replay near
 field 14100 showed small changes around the rear glass (up to 8 RGB channel steps
-between successive filter revisions). The bend and trackside vegetation
+between revisions 33 and 34). The bend and trackside vegetation
 still need work. These are counts of pixel events in selected crops.
 
 Without frame capture, the 528-interval runs on an RTX 4070 measured 49.91
-to 49.86 FPS on Vulkan and 49.77 to 49.61 on Direct3D 12. The new runs
-peaked at 20.90 and 82.56 ms respectively. Neither exhausted the audio
+to 49.89 FPS on Vulkan and 49.77 to 49.90 on Direct3D 12. The new runs
+peaked at 20.15 and 29.27 ms respectively. Neither exhausted the audio
 queue. This covers a short section of SS1.
 
 ## 6× triangle rendering
@@ -144,7 +145,7 @@ Run `python tests/road_edges.py 1 DENSE8 CONTROL UPDATED` with synchronized Mont
 
 Both Vulkan and Direct3D 12 produced these counts. Paint and shadow samples matched the control and the wheel changed by at most one luma unit. Disabling generated levels restored the original Vulkan samples. On the separate house approach (fields 54834–54854, Vulkan), the road count fell from 15 to 9 and the shadow samples stayed identical. Fence edges still show large deviations. These clips establish a reduction in shimmer, not its elimination.
 
-Four Vulkan runs without capture over 528 intervals each averaged 43.08 and 49.86 FPS for the control and 46.58 and 45.11 FPS for the update, in control/update/update/control order. No underruns were logged, but audio stretching was active. The variability prevents attributing a speed gain to the filter.
+Four Vulkan runs without capture over 528 intervals each averaged 43.08 and 49.89 FPS for the control and 46.58 and 45.11 FPS for the update, in control/update/update/control order. No underruns were logged, but audio stretching was active. The variability prevents attributing a speed gain to the filter.
 
 At 1× with four taps and 2× with two taps the shader starts blending the levels farther from the camera. Run `python tests/road_edges.py SCALE DENSE8 CONTROL UPDATED --road-mips` on the same fields. The Vulkan runs produced the following results compared with a229bcb.
 
