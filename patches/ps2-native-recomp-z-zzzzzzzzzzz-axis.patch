@@ -630,3 +630,52 @@
      g_scale_next = g_scale_now;
      g_auto_scale.enabled = g_scale_now == 2 && ps2::os::env("PS2_AUTO_SCALE") == "1";
      if (g_auto_scale.enabled) std::fprintf(stderr, "[video] Auto scale starts at 2x\n");
+--- a/runtime/src/gs/gpu/blit.wgsl
++++ b/runtime/src/gs/gpu/blit.wgsl
+@@ -223,5 +223,5 @@
+ // per screen pixel skips the rest, which put jagged steps along thin edges such as text. Here every screen pixel is the average of
+ // the source area it covers (2 to 6 smooth reads each way), the clean reduction that upscaling is for; it needs no edge smoothing.
+-fn reduced_scene(uv: vec2<f32>) -> vec3<f32> {
++fn sampled_scene(uv: vec2<f32>) -> vec3<f32> {
+     let size = vec2<f32>(f32(blit.width), f32(blit.height));
+     let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
+@@ -238,4 +238,39 @@
+ }
+ 
++// Integral of max(0, 1 - abs(x)) from negative infinity to t.
++fn tent_area(t: f32) -> f32 {
++    let edge = max(0.0, 1.0 - abs(t));
++    let tail = 0.5 * edge * edge;
++    return select(tail, 1.0 - tail, t >= 0.0);
++}
++
++// Integrate the same bilinear signal as smooth_at over the full output
++// pixel. Accumulate each contributing texel once, including partial edges.
++fn reduced_scene(uv: vec2<f32>) -> vec3<f32> {
++    let size = vec2<f32>(f32(blit.width), f32(blit.height));
++    let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
++    // Keep work bounded during window minimization or extreme downsizing.
++    if (any(footprint > vec2<f32>(10.0))) {
++        return sampled_scene(uv);
++    }
++    let left = uv * size - 0.5 - 0.5 * footprint;
++    let first = floor(left);
++    let origin = vec2<i32>(first);
++    let a = left - first;
++    let b = a + footprint;
++    let last = vec2<i32>(ceil(b));
++    var total = vec3<f32>(0.0);
++    for (var j = 0; j <= last.y; j = j + 1) {
++        let wy = tent_area(b.y - f32(j)) - tent_area(a.y - f32(j));
++        var row = vec3<f32>(0.0);
++        for (var i = 0; i <= last.x; i = i + 1) {
++            let wx = tent_area(b.x - f32(i)) - tent_area(a.x - f32(i));
++            row = row + wx * scene_texel(origin.x + i, origin.y + j);
++        }
++        total = total + wy * row;
++    }
++    return total / (footprint.x * footprint.y);
++}
++
+ @fragment
+ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
