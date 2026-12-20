@@ -29,11 +29,11 @@ For the final patch, compare all RGB bytes of fields 5797–5803 with four taps 
 
 The no-capture Vulkan trials on 528 intervals averaged 42.47 → 44.39 FPS with two taps and 41.11 → 46.72 FPS with four taps. These are individual runs under varying host load. The faster four-tap run still needed 11.71 seconds for 10.94 seconds of sound. Full-speed 6× remains open.
 
-### Native resolution with two taps
+### Generated road levels at 1× and 2×
 
-The default 1× two-tap path generates three smaller texture levels when decoding eligible 8-bit indexed textures. Each 8×8 tile is reduced in shared memory after palette lookup. This keeps the cache budget fixed, though entries with extra levels occupy more of it. The road shader blends levels according to the projected texture footprint and samples along the long axis. It fades the effect near the camera and on thin silhouettes. Textures with guest mip levels retain their original sampling. Use `PS2_ROAD_MIPS=0` for a matched control or `--mip-filter base` to disable mip filtering altogether.
+The two-tap path at 1× and 2× and the four-tap path at 1× generate three smaller texture levels when decoding eligible 8-bit indexed textures. Each 8×8 tile is reduced in shared memory after palette lookup. This keeps the cache budget fixed, though entries with extra levels occupy more of it. The road shader blends levels according to the projected texture footprint and samples along the long axis. It fades the effect near the camera and on thin silhouettes. Textures with guest mip levels retain their original sampling. Use `PS2_ROAD_MIPS=0` for a matched control or `--mip-filter base` to disable mip filtering altogether.
 
-Run `python tests/road_edges.py 1 DENSE8 CONTROL UPDATED` with synchronized Monte Carlo fields 5793–5806 and the centered 8× reference. Use the same API for each control and update. The table counts isolated excursions of at least 16 luma units in the error against that reference. A count is a pixel event, not a frame.
+Run `python tests/road_edges.py 1 DENSE8 CONTROL UPDATED` with synchronized Monte Carlo fields 5793–5806 and the centered 8× reference. Use the same API for each control and update. The table counts isolated excursions of at least 16 luma units in the error against that reference at 1× with two taps. A count is a pixel event, not a frame.
 
 | Region | Before | After |
 |---|---:|---:|
@@ -44,6 +44,15 @@ Run `python tests/road_edges.py 1 DENSE8 CONTROL UPDATED` with synchronized Mont
 Both Vulkan and Direct3D 12 produced these counts. Paint and shadow samples matched the control and the wheel changed by at most one luma unit. Disabling generated levels restored the original Vulkan samples. On the separate house approach (fields 54834–54854, Vulkan), the road count fell from 15 to 9 and the shadow samples stayed identical. Fence edges still show large deviations. These clips establish a reduction in shimmer, not its elimination.
 
 Four Vulkan runs without capture over 528 intervals each averaged 43.08 and 49.86 FPS for the control and 46.58 and 45.11 FPS for the update, in control/update/update/control order. No underruns were logged, but audio stretching was active. The variability prevents attributing a speed gain to the filter.
+
+At 1× with four taps and 2× with two taps the shader starts blending the levels farther from the camera. Run `python tests/road_edges.py SCALE DENSE8 CONTROL UPDATED --road-mips` on the same fields. The Vulkan runs produced the following results compared with a229bcb.
+
+| Scale and taps | Bend ≥16 | Distant road ≥16 | Nearer asphalt ≥16 |
+|---|---:|---:|---:|
+| 1×, four | 514 → 96 | 104 → 31 | 0 → 0 |
+| 2×, two | 60 → 18 | 1 → 0 | 0 → 0 |
+
+The stripe, shadow and nearer asphalt samples were identical to the controls. Wheel and paint changed by at most one luma unit. The house approach retained identical road and shadow samples in these two modes, including the remaining 12 road excursions at 1× with four taps. At the bend the 1× two-tap and 2× four-tap controls remained unchanged.
 
 ### Four samples across the road surface
 

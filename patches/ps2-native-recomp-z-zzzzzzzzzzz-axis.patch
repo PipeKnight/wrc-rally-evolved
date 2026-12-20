@@ -18,20 +18,21 @@
  void plan_decodes(std::uint32_t prims) {
      Batch &b = g_batch;
      g_decodes.clear();
-@@ -2625,6 +2627,12 @@
+@@ -2625,6 +2627,13 @@
          }
      }
      if (!g_decode) return;
 +    static const bool use_filtered = [] {
 +        const auto af = os::env("PS2_ROAD_AF");
-+        return (af.empty() || af == "2") && os::env("PS2_MIP_FILTER") != "base" &&
++        return (af.empty() || af == "2" || af == "4") && os::env("PS2_MIP_FILTER") != "base" &&
 +               os::env("PS2_GS_SHADER").empty() && os::env("PS2_ROAD_MIPS") != "0";
 +    }();
-+    const bool chain = use_filtered && g_scale == 1 && !g_live && !hw::enabled();
++    static const unsigned max_mip_scale = os::env("PS2_ROAD_AF") == "4" ? 1u : 2u;
++    const bool chain = use_filtered && g_scale <= max_mip_scale && !g_live && !hw::enabled();
      const bool big = prims > kDecodePrims, cache = g_dec_on && !hw::enabled();
      static const bool decode_sprite = os::env("PS2_GS_DECODE_SPRITE") != "0";
      constexpr std::uint32_t textured_bilinear = 2u | 16384u;
-@@ -2658,6 +2666,11 @@
+@@ -2658,6 +2667,11 @@
          }
          if (shared) continue;
          const std::uint32_t words = 1u << (tw + th);
@@ -43,7 +44,7 @@
          // Decoding costs the chip about one read per texel of the whole texture, reading in place about one per tap of the pixels that use it.
          // A texture whose shapes cover few pixels is read in place, as a small batch's are (the same texels either way): Silent Hill 2 draws
          // its 512 x 512 palette pages with a few pixels per set-up and many palettes, and decoded 6 to 8 million texels a frame for that.
-@@ -2686,8 +2699,8 @@
+@@ -2686,8 +2700,8 @@
                      ++g_dec_count.found;
                      found->used = g_serial;
                      found->batch = g_dec_batch;
@@ -54,7 +55,7 @@
                      continue;
                  }
                  if (!big) continue;
-@@ -2696,7 +2709,7 @@
+@@ -2696,7 +2710,7 @@
                      continue;
                  }
                  std::uint32_t offset;
@@ -63,7 +64,7 @@
                      std::uint32_t at;
                      if (!g_kept_free.empty()) {
                          at = g_kept_free.back();
-@@ -2707,13 +2720,13 @@
+@@ -2707,13 +2721,13 @@
                      }
                      Kept &e = g_kept[at];
                      std::copy(key, key + 8, e.key);
@@ -81,7 +82,7 @@
                      continue;
                  }
                  ++g_dec_count.refused;
-@@ -2726,14 +2739,15 @@
+@@ -2726,14 +2740,15 @@
              ++g_dec_count.in_place;
              continue;
          }
@@ -100,7 +101,7 @@
      }
  }
  
-@@ -2993,7 +3007,10 @@
+@@ -2993,7 +3008,10 @@
      const std::uint32_t setup_offset = arena_append(b.setups.data(), b.setups.size() * 4);
      // The mipmap table only when a setup of the batch has one (the draw program then reads it for every setup; prm 9 is ~0 otherwise)
      const std::uint32_t mip_offset = b.any_mip && b.mips.size() / kMipWords == b.setups.size() / kSetupWords ? arena_append(b.mips.data(), b.mips.size() * 4) : 0xFFFFFFFFu;
@@ -112,7 +113,7 @@
      std::uint32_t tile_offset = 0;
      tiles::Lists lists;
      if (!job) {
-@@ -3020,7 +3037,7 @@
+@@ -3020,7 +3038,7 @@
      const std::uint32_t groups = raster_groups(lists);
      // draw() already clips the primitive bounds to its scissor. With no scan mask,
      // the native pipeline can use that box test along with fixed 32-bit target formats.
@@ -121,7 +122,7 @@
                      !g_live && !hw::enabled() && mip_offset == 0xFFFFFFFFu;
      if (native32) {
          for (std::size_t i = 0; i < b.setups.size(); i += kSetupWords) {
-@@ -3030,7 +3047,8 @@
+@@ -3030,7 +3048,8 @@
              }
          }
      }
@@ -131,7 +132,7 @@
      const bool native_tri = native32 && g_raster_native_tri[0] && b.only_triangles && prims >= 64;
      g_commands.push_back({kRaster, std::min(groups, 1024u), (groups + 1023) / 1024, param, mip_offset != 0xFFFFFFFFu, lists.strips || g_split, native32, native_tri});
      g_shape_params.push_back(param);
-@@ -4979,6 +4997,105 @@
+@@ -4979,6 +4998,105 @@
  };
  static NativePrograms native_programs;
  
@@ -237,7 +238,7 @@
  bool init(Mode m) {
      if (m == Mode::off) return false;
      if (const std::string v = os::env("PS2_BATCH_LOG"); !v.empty()) {
-@@ -5070,7 +5187,7 @@
+@@ -5070,7 +5188,7 @@
              g_bench.reps = std::clamp<unsigned long long>(reps, 1, 500);
          }
      }
@@ -246,7 +247,7 @@
      ps2::set_video_scale(g_scale);
  #ifdef _WIN32
      // Reuse the native-scale Vulkan kernels only on the tested DXC path.
-@@ -5109,6 +5226,11 @@
+@@ -5109,6 +5227,11 @@
  #endif
      g_scale_edges = os::env("PS2_SCALE_EDGES") != "0";
      g_copy_words = (1u << 20) * g_scale * g_scale;
@@ -258,7 +259,7 @@
      if (const int tile = std::atoi(os::env("PS2_TILE").c_str()); tile == 4 || tile == 8 || tile == 16) g_tile = tile;
      g_native_tile_bounds = g_intel_vulkan && !hw::enabled() && os::env("PS2_GS_TILE_BOUNDS") != "0";
      g_strips = os::env("PS2_GPU_STRIPS") == "1";
-@@ -5124,7 +5246,7 @@
+@@ -5124,7 +5247,7 @@
      g_split = (strips_env == "2" || split_intel_default) && (g_tile == 4 || g_tile == 8) && !hw::enabled();
      g_split_why = split_intel_default ? "Intel default; PS2_GPU_STRIPS=0 turns it off" : "PS2_GPU_STRIPS=2";
      g_field_words = (1u << 19) * g_scale * g_scale;
@@ -267,7 +268,7 @@
      std::vector<std::uint32_t> tables;
      swizzle_tables(tables);
      g_swizzle = tables;
-@@ -5132,7 +5254,7 @@
+@@ -5132,7 +5255,7 @@
      g_tables = make_buffer(tables.size() * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
      wgpuQueueWriteBuffer(g_queue, g_tables, 0, tables.data(), tables.size() * 4);
      g_clut = make_buffer(static_cast<std::uint64_t>(kClutSlots) * kClutEntries * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
@@ -276,7 +277,7 @@
      g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
      init_tex_overrides();
      const std::uint64_t decoded_words = static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + (g_tex_overrides_enabled ? kDecodedOverrideWords : 0);
-@@ -5143,7 +5265,7 @@
+@@ -5143,7 +5266,7 @@
      g_dec_stat = !os::env("PS2_DECODE_CACHE_STAT").empty();
      dec_reset();
      g_cache_copy.assign(kCacheWords, 0);
@@ -285,7 +286,7 @@
      native_buffers.clear();
  #ifdef _WIN32
      if (g_scale == 2 && g_prime_startup_uploads && !hw::enabled() && !hwcache::g_on &&
-@@ -5190,7 +5312,47 @@
+@@ -5190,7 +5313,47 @@
          if (!native_programs.ready) native_programs.clear();
          else std::fprintf(stderr, "[gpu] Auto scale prepared native programs\n");
      }
@@ -334,7 +335,7 @@
      ensure_capacity();
      if (hw::enabled() && !g_bench.configured && os::env("PS2_GPU_HW_LIVE") != "0") {  // PS2_GPU_HW=1 without the bench draws the running game's plain shapes on the card
          hw::Context hc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_cache, g_layout, {}, kUpload, kLoadClut, kRaster, kDecode, kSnapshot, g_scale, nullptr, bytes_of_vram(), kGsShader};
-@@ -5273,14 +5435,21 @@
+@@ -5273,14 +5436,21 @@
  #endif
      // a shader loaded with PS2_GS_SHADER may lack the later constants; TILE, EXPLICIT_FMA, SHARP, EDGE_CLAMP and HAS_MIP are listed only when it declares them
      const bool has_tile = shader_text.empty() || shader_text.find("override TILE") != std::string::npos;
@@ -360,7 +361,7 @@
      const bool has_mip = shader_text.empty() || shader_text.find("override HAS_MIP") != std::string::npos;
      const bool has_sharp = shader_text.empty() || shader_text.find("override SHARP") != std::string::npos;
      const bool has_edges = shader_text.empty() || shader_text.find("override EDGE_CLAMP") != std::string::npos;
-@@ -5323,11 +5492,12 @@
+@@ -5323,11 +5493,12 @@
          };
          set(native32, "NATIVE32", native_tri ? 2.0 : 1.0);
          set(true, "SCALE", static_cast<double>(scale));
@@ -374,7 +375,7 @@
          set(road_options && entry == kRaster, "MIP_MODE", static_cast<double>(mip_mode));
          set(has_mip, "HAS_MIP", mip ? 1.0 : 0.0);
          set(has_strips, "STRIPS", strips && !g_split ? 1.0 : 0.0);  // (the plain programs get false and TILE rows)
-@@ -5388,9 +5558,9 @@
+@@ -5388,9 +5559,9 @@
      const auto build_base = [&]() {
          for (int i = 0; i < kPipelines; ++i) {
              g_pipelines[i] = make_pipeline(i, false);
@@ -387,7 +388,7 @@
          return true;
      };
      bool base_ok = false;
-@@ -5410,12 +5580,26 @@
+@@ -5410,12 +5581,26 @@
          release_module();
          return false;
      }
@@ -416,7 +417,7 @@
          } else {
              for (auto &pipeline : g_raster_native32) {
                  if (pipeline) wgpuComputePipelineRelease(pipeline);
-@@ -5423,7 +5607,7 @@
+@@ -5423,7 +5608,7 @@
              }
          }
      }
@@ -425,7 +426,7 @@
          (shader_text.empty() || shader_text.find("NATIVE32 == 2u") != std::string::npos)) {
          g_raster_native_tri[0] = make_pipeline(kRaster, false, false, true, true);
          if (strips) g_raster_native_tri[1] = make_pipeline(kRaster, false, true, true, true);
-@@ -5449,7 +5633,7 @@
+@@ -5449,7 +5634,7 @@
      // of live audio. Ordinary menu boots can overlap compilation with the intro.
      const auto warm_mip = os::env("PS2_GS_WAIT_MIP");
      if (has_mip && warm_mip != "0" &&
@@ -434,7 +435,7 @@
          g_raster_mip_thread && g_raster_mip_thread->joinable()) {
          g_raster_mip_thread->join();
          g_raster_mip_ready.store(true, std::memory_order_release);
-@@ -6473,7 +6657,12 @@
+@@ -6473,7 +6658,12 @@
  std::uint32_t scale() { return g_scale; }
  
  void set_scale(std::uint32_t new_scale) {
@@ -448,7 +449,7 @@
      if (new_scale == g_scale || g_mode == Mode::off || !g_device) {
          ps2::set_video_scale(g_scale);
          return;
-@@ -6499,9 +6688,27 @@
+@@ -6499,9 +6689,27 @@
          }
      }
  #endif
@@ -477,7 +478,7 @@
          // Resolve exactly as download() would. Retain the old scratch buffer
          // until its contents have been queued for the new native VRAM.
          flush_all();
-@@ -6518,6 +6725,32 @@
+@@ -6518,6 +6726,32 @@
      drop_stream();
      // the depth round trip's copies stay: each knows its scale, so a read still gives the game its bytes and a put-back at the new scale is refused
  
@@ -510,7 +511,7 @@
      g_scale = new_scale;
      ps2::set_video_scale(g_scale);
      g_copy_words = (1u << 20) * g_scale * g_scale;
-@@ -6526,7 +6759,7 @@
+@@ -6526,7 +6760,7 @@
      g_strips = tiles::strips() != 0;
  
      if (g_vram) wgpuBufferRelease(g_vram);
@@ -519,7 +520,7 @@
      // Releasing active 2x programs here can block the first native frame.
      // Park one set after draining submissions. The prepared native set
      // replaces the empty slots below. A later manual change releases it.
-@@ -6537,7 +6770,9 @@
+@@ -6537,7 +6771,9 @@
          std::fprintf(stderr, "[gpu] Auto scale retained previous programs\n");
      }
      if (g_readback) wgpuBufferRelease(g_readback);
@@ -530,7 +531,7 @@
          g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
          g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
          g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
-@@ -6564,19 +6799,21 @@
+@@ -6564,19 +6800,21 @@
          native_programs.exchange();
          native_programs.clear();
          std::fprintf(stderr, "[gpu] Auto scale reused native programs\n");
@@ -557,7 +558,7 @@
      } else {
          write_state(base_vram, 1, {});
      }
-@@ -6598,7 +6835,7 @@
+@@ -6598,7 +6836,7 @@
  }
  
  void apply_pending_scale() {
@@ -643,7 +644,7 @@
                      s.fpsm == 0u && s.zpsm == 0x30u && s.fbmsk == 0x7F000000u &&
                      has(s, F_TME) && has(s, F_ABE) && mode(s, 12u, 8u) == 0x46u &&
                      s.tpsm == 0u && s.tbp != s.fbp && s.tw == s.th && (s.tw == 7u || s.tw == 8u);
-@@ -1210,32 +1222,106 @@
+@@ -1210,32 +1222,113 @@
      return true;
  }
  
@@ -663,10 +664,14 @@
 +    return mn >= 31u && (mn & (mn + 1u)) == 0u && (mn & mx) == 0u && (mn | mx) < size;
 +}
 +
-+// A negative fourth component marks a generated LOD on the two-tap
++// A negative fourth component marks a generated LOD on the low-scale
 +// path only. Its ordinary footprint has zeros in the last two components.
++fn road_mode() -> bool {
++    return (SCALE <= 2u && AF_TAPS == 2u) || (SCALE == 1u && AF_TAPS == 4u);
++}
++
 +fn road_levels(s: Setup) -> bool {
-+    return SCALE == 1u && AF_TAPS == 2u && MIP_MODE != 1u && s.tpsm == PSMT8 &&
++    return road_mode() && MIP_MODE != 1u && s.tpsm == PSMT8 &&
 +        s.dec != 0xFFFFFFFFu && (s.dec & 0x80000000u) != 0u && !mip_levels(s) &&
 +        (!has(s, F_ATE) || s.aref == 0u) && mode(s, 24u, 4u) == 4u;
 +}
@@ -722,7 +727,10 @@
 +        // U repeats along the road and V clamps across it. Fade to the
 +        // guest image near the car and on nearly edge-on silhouettes.
 +        let along = dot(gy, gy) / max(1.0, dot(gx, gx));
-+        let away = 1.0 - smoothstep(2097152.0, 3145728.0, f32(depth));
++        // Denser sampling needs the extra levels only farther from the car.
++        let cutoff = select(vec2<f32>(786432.0, 1310720.0), vec2<f32>(2097152.0, 3145728.0),
++                            SCALE == 1u && AF_TAPS == 2u);
++        let away = 1.0 - smoothstep(cutoff.x, cutoff.y, f32(depth));
 +        let steep = smoothstep(3.0, 6.0, along);
 +        let fade_in = smoothstep(3.0, 8.0, hi);
 +        let ratio = hi / max(1.0, hi - gap);
@@ -732,10 +740,10 @@
 +            let major = sqrt(hi);
 +            let minor = sqrt(max(1.0, hi - gap));
 +            // Use the short axis for LOD, with a lower bound for long
-+            // footprints. Both reads still follow the surface direction.
-+            let lod = clamp(log2(max(minor, major * 0.26)), 0.0, 3.0);
++            // footprints. All taps still follow the surface direction.
++            let lod = clamp(log2(max(minor, major * (0.52 / f32(AF_TAPS)))), 0.0, 3.0);
 +            let span = min(32.0, sqrt(max(0.0, hi - minor * minor)));
-+            let initial = select(min(major, 5.0) * smoothstep(1.5, 3.0, ratio), 0.0, has(s, F_ABE));
++            let initial = select(min(major, f32(AF_TAPS) * 2.5) * smoothstep(1.5, 3.0, ratio), 0.0, has(s, F_ABE));
 +            return vec4<f32>(dir * mix(initial, span, strength), lod * strength, -1.0);
 +        }
 +        if (has(s, F_ABE)) { return zero; }
@@ -772,11 +780,11 @@
      let ux = u32(x);
      let uy = u32(y);
      let z = select(min(at.z, s.zmax), at.z, NATIVE32 != 0u);
-@@ -1291,6 +1377,11 @@
+@@ -1291,6 +1384,11 @@
                  base.flags = base.flags & ~F_BILINEAR;
              }
          }
-+        let generated = SCALE == 1u && AF_TAPS == 2u && axis.w == -1.0;
++        let generated = road_mode() && axis.w == -1.0;
 +        if (generated) {
 +            p = Pick(u32(axis.z),fract(axis.z),1u);
 +            base.flags |= F_BILINEAR;
@@ -784,7 +792,7 @@
          let levels = select(1u, 2u, p.frac > 0.0);
          var t = 0u;
          for (var i = 0u; i < levels; i = i + 1u) {
-@@ -1299,7 +1390,15 @@
+@@ -1299,7 +1397,15 @@
              var lu = u;
              var lv = v;
              if (n != 0u) {
@@ -801,7 +809,7 @@
                  if (has(s, F_FST)) {
                      lu = u / f32(1u << n);
                      lv = v / f32(1u << n);
-@@ -1308,15 +1407,47 @@
+@@ -1308,15 +1414,47 @@
                      lv = nv * f32(1u << l.th);
                  }
              }
@@ -857,7 +865,7 @@
              }
              if (i == 0u) {
                  t = c;
-@@ -1422,7 +1553,20 @@
+@@ -1422,7 +1560,20 @@
                  let av = select(select(zero, cd, ba == 1u), cs, ba == 0u);
                  let bv = select(select(zero, cd, bb == 1u), cs, bb == 0u);
                  let dv = select(select(zero, cd, bd == 1u), cs, bd == 0u);
@@ -879,7 +887,7 @@
              }
              if (colclamp) {
                  o = clamp(o, vec3<i32>(0), vec3<i32>(255));
-@@ -1487,7 +1631,7 @@
+@@ -1487,7 +1638,7 @@
      // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource)
      let kind = data[p + 1u] & 0xFFu;
      upscaled_source = (data[p + 1u] & 0x100u) != 0u;
@@ -888,7 +896,7 @@
      var at: Attr;
      sharp_sprite = false;
      switch kind {
-@@ -1518,55 +1662,65 @@
+@@ -1518,55 +1669,65 @@
              let upright = x0 == x1 || x1 == x2 || x2 == x0;
              let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
              let rect = SCALE > 1u && flat && upright && level && has(s, F_TME);
@@ -1003,7 +1011,7 @@
              }
              let w0 = cross2(x1 - qx, y2 - qy, x2 - qx, y1 - qy) * inv;
              let w1 = cross2(x2 - qx, y0 - qy, x0 - qx, y2 - qy) * inv;
-@@ -1585,7 +1739,7 @@
+@@ -1585,7 +1746,7 @@
              let t2 = vertex_tex(p, 2u);
              var t = weighted4(t0, t1, t2, w0, w1, w2);
              t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
@@ -1012,7 +1020,7 @@
              at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
          }
          case 1u {
-@@ -1653,6 +1807,14 @@
+@@ -1653,6 +1814,14 @@
                  ux = clamp(ux, ax, max(ax, ceil(max(x0, x0 + dx)) - 1.0));
                  uy = clamp(uy, ay, max(ay, ceil(max(y0, y0 + dy)) - 1.0));
              }
@@ -1027,7 +1035,7 @@
              var tx = 0.0;
              var ty = 0.0;
              if (dx != 0.0) {
-@@ -1726,9 +1888,60 @@
+@@ -1726,9 +1895,60 @@
      plot(s, x, y, k, at, axis);
  }
  
@@ -1088,7 +1096,7 @@
      if (i >= prm(2u)) {
          return;
      }
-@@ -1761,7 +1974,15 @@
+@@ -1761,7 +1981,15 @@
  
  @compute @workgroup_size(64)
  fn resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -1105,7 +1113,7 @@
      if (i >= 1048576u) {
          return;
      }
-@@ -1799,7 +2020,7 @@
+@@ -1799,7 +2027,7 @@
      let t2 = vertex_tex(p, 2u);
      var t = weighted4(t0, t1, t2, w0, w1, w2);
      t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
