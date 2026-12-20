@@ -182,9 +182,14 @@
      ensure_capacity();
      if (hw::enabled() && !g_bench.configured && os::env("PS2_GPU_HW_LIVE") != "0") {  // PS2_GPU_HW=1 without the bench draws the running game's plain shapes on the card
          hw::Context hc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_cache, g_layout, {}, kUpload, kLoadClut, kRaster, kDecode, kSnapshot, g_scale, nullptr, bytes_of_vram(), kGsShader};
-@@ -5274,13 +5397,16 @@
+@@ -5273,14 +5396,21 @@
+ #endif
      // a shader loaded with PS2_GS_SHADER may lack the later constants; TILE, EXPLICIT_FMA, SHARP, EDGE_CLAMP and HAS_MIP are listed only when it declares them
      const bool has_tile = shader_text.empty() || shader_text.find("override TILE") != std::string::npos;
++    // A group still processes 64 native pixels. At 4x and above,
++    // cooperate on each upload with four lanes instead of a long strided loop.
++    const bool wide_upload = requested_scale >= 4 &&
++        (shader_text.empty() || shader_text.find("override UPLOAD_GROUP") != std::string::npos);
      const bool has_fma = shader_text.empty() || shader_text.find("override EXPLICIT_FMA") != std::string::npos;
 -    const bool road_af = os::env("PS2_ROAD_AF") != "0";
 +    const auto af = os::env("PS2_ROAD_AF");
@@ -203,7 +208,12 @@
      const bool has_mip = shader_text.empty() || shader_text.find("override HAS_MIP") != std::string::npos;
      const bool has_sharp = shader_text.empty() || shader_text.find("override SHARP") != std::string::npos;
      const bool has_edges = shader_text.empty() || shader_text.find("override EDGE_CLAMP") != std::string::npos;
-@@ -5327,7 +5453,7 @@
+@@ -5323,11 +5453,12 @@
+         };
+         set(native32, "NATIVE32", native_tri ? 2.0 : 1.0);
+         set(true, "SCALE", static_cast<double>(scale));
++        set(wide_upload && entry == kUpload, "UPLOAD_GROUP", 256.0);
+         set(has_tile, "TILE", static_cast<double>(tile));
          set(has_fma, "EXPLICIT_FMA", explicit_fma ? 1.0 : 0.0);
          set(has_sharp, "SHARP", static_cast<double>(sharp));
          set(has_edges, "EDGE_CLAMP", edges ? 1.0 : 0.0);
@@ -212,7 +222,7 @@
          set(road_options && entry == kRaster, "MIP_MODE", static_cast<double>(mip_mode));
          set(has_mip, "HAS_MIP", mip ? 1.0 : 0.0);
          set(has_strips, "STRIPS", strips && !g_split ? 1.0 : 0.0);  // (the plain programs get false and TILE rows)
-@@ -5388,9 +5514,9 @@
+@@ -5388,9 +5519,9 @@
      const auto build_base = [&]() {
          for (int i = 0; i < kPipelines; ++i) {
              g_pipelines[i] = make_pipeline(i, false);
@@ -225,7 +235,7 @@
          return true;
      };
      bool base_ok = false;
-@@ -5449,7 +5575,7 @@
+@@ -5449,7 +5580,7 @@
      // of live audio. Ordinary menu boots can overlap compilation with the intro.
      const auto warm_mip = os::env("PS2_GS_WAIT_MIP");
      if (has_mip && warm_mip != "0" &&
@@ -234,7 +244,7 @@
          g_raster_mip_thread && g_raster_mip_thread->joinable()) {
          g_raster_mip_thread->join();
          g_raster_mip_ready.store(true, std::memory_order_release);
-@@ -6473,7 +6599,7 @@
+@@ -6473,7 +6604,7 @@
  std::uint32_t scale() { return g_scale; }
  
  void set_scale(std::uint32_t new_scale) {
@@ -243,7 +253,7 @@
      if (new_scale == g_scale || g_mode == Mode::off || !g_device) {
          ps2::set_video_scale(g_scale);
          return;
-@@ -6499,9 +6625,27 @@
+@@ -6499,9 +6630,27 @@
          }
      }
  #endif
@@ -272,7 +282,7 @@
          // Resolve exactly as download() would. Retain the old scratch buffer
          // until its contents have been queued for the new native VRAM.
          flush_all();
-@@ -6518,6 +6662,32 @@
+@@ -6518,6 +6667,32 @@
      drop_stream();
      // the depth round trip's copies stay: each knows its scale, so a read still gives the game its bytes and a put-back at the new scale is refused
  
@@ -305,7 +315,7 @@
      g_scale = new_scale;
      ps2::set_video_scale(g_scale);
      g_copy_words = (1u << 20) * g_scale * g_scale;
-@@ -6526,7 +6696,7 @@
+@@ -6526,7 +6701,7 @@
      g_strips = tiles::strips() != 0;
  
      if (g_vram) wgpuBufferRelease(g_vram);
@@ -314,7 +324,7 @@
      // Releasing active 2x programs here can block the first native frame.
      // Park one set after draining submissions. The prepared native set
      // replaces the empty slots below. A later manual change releases it.
-@@ -6537,7 +6707,9 @@
+@@ -6537,7 +6712,9 @@
          std::fprintf(stderr, "[gpu] Auto scale retained previous programs\n");
      }
      if (g_readback) wgpuBufferRelease(g_readback);
@@ -325,7 +335,7 @@
          g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
          g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
          g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
-@@ -6564,19 +6736,21 @@
+@@ -6564,19 +6741,21 @@
          native_programs.exchange();
          native_programs.clear();
          std::fprintf(stderr, "[gpu] Auto scale reused native programs\n");
@@ -352,7 +362,7 @@
      } else {
          write_state(base_vram, 1, {});
      }
-@@ -6598,7 +6772,7 @@
+@@ -6598,7 +6777,7 @@
  }
  
  void apply_pending_scale() {
@@ -372,7 +382,61 @@
  override MIP_MODE: u32 = 0u; // 0 guest, 1 base level, 2 blend guest levels
  
  // Where a*b+c is fused into one rounding differs between shader compilers: FXC and the graphics drivers fuse their own way and
-@@ -1195,9 +1195,9 @@
+@@ -298,14 +298,18 @@
+ }
+ 
+ 
+-// One upload command: records of 12 words (prm(0) where, prm(1) how many), one thread per pixel in the order the pixels arrive. With prm(3) = 1
++// One upload command: records of 12 words (prm(0) where, prm(1) how many), 64 native pixels per group in transfer order. With prm(3) = 1
+ // (gpu.cpp emit_pre, PS2_GPU_UPLOAD_BLOCKS) the records have 16 words and each workgroup takes an 8 x 8 square of a record's rectangle instead:
+ // word 11 is the record's first square, 12 and 13 the column and row of its top-left square, 14 the squares per row. The same pixel gets the same
+ // value through the same write as before; only which thread does it changes. The squares make the threads that run side by side write
+ // neighbouring places of graphics memory (a 32-bit texture's 8 x 8 block is 256 bytes in a row), and the search for the record and the
+ // division of a pixel's number by the row width are done once per square instead of once per pixel.
+-@compute @workgroup_size(64)
+-fn upload(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) lid: u32) {
++override UPLOAD_GROUP: u32 = 64u;
++@compute @workgroup_size(UPLOAD_GROUP)
++fn upload(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) thread: u32) {
++    let lanes = UPLOAD_GROUP / 64u;
++    let lane = thread % lanes;
++    let lid = thread / lanes;
+     let records = prm(0u);
+     var r = 0u;
+     var k = 0u;
+@@ -342,7 +346,7 @@
+         x = ux & 0x7FFu;
+         y = uy & 0x7FFu;
+     } else {
+-    let i = gid.x + gid.y * 64u * 1024u;
++    let i = gid.x / lanes + gid.y * 64u * 1024u;
+     if (i >= prm(2u)) {
+         return;
+     }
+@@ -376,12 +380,20 @@
+     // replace the finer depth of a scaled picture with one value per pixel, and the shapes drawn against it afterwards (lights
+     // a hair in front of a slanted ceiling) would fail in stripes. A changed value is written to every sample as before.
+     if (SCALE > 1u && (psm == 0x30u || psm == 0x31u || psm == 0x32u || psm == 0x3Au)) {
++        // Depth restore compares sample zero before any write. Keep one owner.
++        if (lane != 0u) { return; }
+         let l = locate(psm, data[r], data[r + 1u], x, y);
+         if (((atomicLoad(&vram[l.word * SCALE * SCALE]) >> l.shift) & l.mask) == (v & l.mask)) {
+             return;
+         }
+-    }
+-    write_pixel(psm, data[r], data[r + 1u], x, y, v);
++        write_pixel(psm, data[r], data[r + 1u], x, y, v);
++        return;
++    }
++    // Adjacent lanes write adjacent samples of a native texel.
++    let out = locate(psm, data[r], data[r + 1u], x, y);
++    for (var sample_id = lane; sample_id < SCALE * SCALE; sample_id += lanes) {
++        store(out, sample_id, v);
++    }
+ }
+ 
+ @compute @workgroup_size(64)
+@@ -1195,9 +1207,9 @@
              let z = select(min(zin, s.zmax), zin, NATIVE32 != 0u);
              let old = load_at(pix_zl, k) & select(s.zmax, 0xFFFFFFFFu, NATIVE32 != 0u);
              if ((ztst == 2u && z < old) || (ztst == 3u && z <= old)) {
@@ -384,7 +448,7 @@
                      s.fpsm == 0u && s.zpsm == 0x30u && s.fbmsk == 0x7F000000u &&
                      has(s, F_TME) && has(s, F_ABE) && mode(s, 12u, 8u) == 0x46u &&
                      s.tpsm == 0u && s.tbp != s.fbp && s.tw == s.th && (s.tw == 7u || s.tw == 8u);
-@@ -1210,32 +1210,62 @@
+@@ -1210,32 +1222,62 @@
      return true;
  }
  
@@ -469,7 +533,7 @@
      let ux = u32(x);
      let uy = u32(y);
      let z = select(min(at.z, s.zmax), at.z, NATIVE32 != 0u);
-@@ -1308,15 +1338,40 @@
+@@ -1308,15 +1350,40 @@
                      lv = nv * f32(1u << l.th);
                  }
              }
@@ -518,7 +582,7 @@
              }
              if (i == 0u) {
                  t = c;
-@@ -1422,7 +1477,20 @@
+@@ -1422,7 +1489,20 @@
                  let av = select(select(zero, cd, ba == 1u), cs, ba == 0u);
                  let bv = select(select(zero, cd, bb == 1u), cs, bb == 0u);
                  let dv = select(select(zero, cd, bd == 1u), cs, bd == 0u);
@@ -540,7 +604,7 @@
              }
              if (colclamp) {
                  o = clamp(o, vec3<i32>(0), vec3<i32>(255));
-@@ -1487,7 +1555,7 @@
+@@ -1487,7 +1567,7 @@
      // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource)
      let kind = data[p + 1u] & 0xFFu;
      upscaled_source = (data[p + 1u] & 0x100u) != 0u;
@@ -549,7 +613,122 @@
      var at: Attr;
      sharp_sprite = false;
      switch kind {
-@@ -1585,7 +1653,7 @@
+@@ -1518,55 +1598,65 @@
+             let upright = x0 == x1 || x1 == x2 || x2 == x0;
+             let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
+             let rect = SCALE > 1u && flat && upright && level && has(s, F_TME);
+-            let a0 = rect && (x1 == x2 || y1 == y2);
+-            let a1 = rect && (x2 == x0 || y2 == y0);
+-            let a2 = rect && (x0 == x1 || y0 == y1);
+-            let ce0 = cross2(x1 - cx, y2 - cy, x2 - cx, y1 - cy) * inv;
+-            let ce1 = cross2(x2 - cx, y0 - cy, x0 - cx, y2 - cy) * inv;
+-            let ce2 = cross2(x0 - cx, y1 - cy, x1 - cx, y0 - cy) * inv;
+-            // Such a half covers a sample only when the console pixel's centre lies in the whole rectangle, i.e. the triangle's
+-            // bounding box (left and top inclusive, as the edge rule): the half's own two straight edges are only two of the
+-            // rectangle's four. Tested on those two alone, the half below a diagonal took the samples next to its far corner whose
+-            // pixel centre is in the rectangle to its left or above, while that rectangle took them too (its pixel), and the
+-            // samples there that neither half wanted stayed empty: every shared edge of a mesh of 2D pieces drew a line, bright
+-            // where an added glow was drawn twice (Medal of Honor: Vanguard's muzzle flash at 4x, public #114).
+-            let rx0 = min(x0, min(x1, x2));
+-            let rx1 = max(x0, max(x1, x2));
+-            let ry0 = min(y0, min(y1, y2));
+-            let ry1 = max(y0, max(y1, y2));
+-            if (rect && (cx < rx0 || cx >= rx1 || cy < ry0 || cy >= ry1)) {
+-                return;
+-            }
+-            // Inside the rectangle the diagonal decides at the sample (the two halves meet there at the finer resolution); a sample
+-            // outside the rectangle (past its right or bottom edge, in a pixel whose centre is inside) belongs to the half that holds
+-            // the pixel's centre, as on the console, and takes its colour, texture coordinates and depth from that centre, not from
+-            // beyond the shape. Both halves see the same rectangle, so each such sample is taken by exactly one of them; a sliver
+-            // whose straight edge passes a pixel centre does not spread into the rows beyond it (lines along the rain ripples).
+-            let inside = px >= rx0 && px < rx1 && py >= ry0 && py < ry1;
+-            let at_s = !rect || inside;
+-            let in0 = a0 || edge_in(select(ce0, s0, at_s), inclusive & 1u);
+-            let in1 = a1 || edge_in(select(ce1, s1, at_s), inclusive & 2u);
+-            let in2 = a2 || edge_in(select(ce2, c2, at_s), inclusive & 4u);
+-            if (!in0 || !in1 || !in2) {
+-                return;
+-            }
+-            let extended = !at_s;
+-            var qx = select(px, cx, extended);
+-            var qy = select(py, cy, extended);
+-            // The finer samples of the last native pixel row and column lie past its corner (x + 1/SCALE ...), where a 2D piece's
+-            // texture coordinates run on beyond the texels the console reads: the neighbour on the texture sheet (another letter,
+-            // another icon, the sheet's border) shows as a thin line along the piece's right and bottom edges, filtered or not (lines
+-            // around text and in menus at 2x and up). As for sprites: the colour, texture coordinates and depth are taken within the
+-            // native pixels the rectangle covers, so its edges end on its own texels as at native size; inside it nothing changes.
+-            // Only the last native column and row move (the samples there all take the place of its corner, which the console reads);
+-            // at 1x `rect` is false. An upscaled picture read back by its own samples (a full-screen effect drawn in strips) is left
+-            // alone, as for sprites: its samples lie inside the native pixels it covers, and flattening them would make each strip's
+-            // last column blocky.
+-            if (rect && EDGE_CLAMP && !upscaled_source) {
+-                let ax = ceil(rx0);
+-                let ay = ceil(ry0);
+-                qx = clamp(qx, ax, max(ax, ceil(rx1) - 1.0));
+-                qy = clamp(qy, ay, max(ay, ceil(ry1) - 1.0));
++            // Only rectangle halves need native-centre coverage and atlas clamps.
++            // Keep the common interpolation below for the same depth rounding.
++            var qx = px;
++            var qy = py;
++            if (!rect) {
++                if (!edge_in(s0, inclusive & 1u) || !edge_in(s1, inclusive & 2u) ||
++                    !edge_in(c2, inclusive & 4u)) {
++                    return;
++                }
++            } else {
++                let a0 = (x1 == x2 || y1 == y2);
++                let a1 = (x2 == x0 || y2 == y0);
++                let a2 = (x0 == x1 || y0 == y1);
++                let ce0 = cross2(x1 - cx, y2 - cy, x2 - cx, y1 - cy) * inv;
++                let ce1 = cross2(x2 - cx, y0 - cy, x0 - cx, y2 - cy) * inv;
++                let ce2 = cross2(x0 - cx, y1 - cy, x1 - cx, y0 - cy) * inv;
++                // Such a half covers a sample only when the console pixel's centre lies in the whole rectangle, i.e. the triangle's
++                // bounding box (left and top inclusive, as the edge rule): the half's own two straight edges are only two of the
++                // rectangle's four. Tested on those two alone, the half below a diagonal took the samples next to its far corner whose
++                // pixel centre is in the rectangle to its left or above, while that rectangle took them too (its pixel), and the
++                // samples there that neither half wanted stayed empty: every shared edge of a mesh of 2D pieces drew a line, bright
++                // where an added glow was drawn twice (Medal of Honor: Vanguard's muzzle flash at 4x, public #114).
++                let rx0 = min(x0, min(x1, x2));
++                let rx1 = max(x0, max(x1, x2));
++                let ry0 = min(y0, min(y1, y2));
++                let ry1 = max(y0, max(y1, y2));
++                if ((cx < rx0 || cx >= rx1 || cy < ry0 || cy >= ry1)) {
++                    return;
++                }
++                // Inside the rectangle the diagonal decides at the sample (the two halves meet there at the finer resolution); a sample
++                // outside the rectangle (past its right or bottom edge, in a pixel whose centre is inside) belongs to the half that holds
++                // the pixel's centre, as on the console, and takes its colour, texture coordinates and depth from that centre, not from
++                // beyond the shape. Both halves see the same rectangle, so each such sample is taken by exactly one of them; a sliver
++                // whose straight edge passes a pixel centre does not spread into the rows beyond it (lines along the rain ripples).
++                let inside = px >= rx0 && px < rx1 && py >= ry0 && py < ry1;
++                let in0 = a0 || edge_in(select(ce0, s0, inside), inclusive & 1u);
++                let in1 = a1 || edge_in(select(ce1, s1, inside), inclusive & 2u);
++                let in2 = a2 || edge_in(select(ce2, c2, inside), inclusive & 4u);
++                if (!in0 || !in1 || !in2) {
++                    return;
++                }
++                let extended = !inside;
++                qx = select(px, cx, extended);
++                qy = select(py, cy, extended);
++                // The finer samples of the last native pixel row and column lie past its corner (x + 1/SCALE ...), where a 2D piece's
++                // texture coordinates run on beyond the texels the console reads: the neighbour on the texture sheet (another letter,
++                // another icon, the sheet's border) shows as a thin line along the piece's right and bottom edges, filtered or not (lines
++                // around text and in menus at 2x and up). As for sprites: the colour, texture coordinates and depth are taken within the
++                // native pixels the rectangle covers, so its edges end on its own texels as at native size; inside it nothing changes.
++                // Only the last native column and row move (the samples there all take the place of its corner, which the console reads);
++                // at 1x `rect` is false. An upscaled picture read back by its own samples (a full-screen effect drawn in strips) is left
++                // alone, as for sprites: its samples lie inside the native pixels it covers, and flattening them would make each strip's
++                // last column blocky.
++                if (EDGE_CLAMP && !upscaled_source) {
++                    let ax = ceil(rx0);
++                    let ay = ceil(ry0);
++                    qx = clamp(qx, ax, max(ax, ceil(rx1) - 1.0));
++                    qy = clamp(qy, ay, max(ay, ceil(ry1) - 1.0));
++                }
+             }
+             let w0 = cross2(x1 - qx, y2 - qy, x2 - qx, y1 - qy) * inv;
+             let w1 = cross2(x2 - qx, y0 - qy, x0 - qx, y2 - qy) * inv;
+@@ -1585,7 +1675,7 @@
              let t2 = vertex_tex(p, 2u);
              var t = weighted4(t0, t1, t2, w0, w1, w2);
              t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
@@ -558,7 +737,7 @@
              at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
          }
          case 1u {
-@@ -1761,7 +1829,15 @@
+@@ -1761,7 +1851,15 @@
  
  @compute @workgroup_size(64)
  fn resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -575,7 +754,7 @@
      if (i >= 1048576u) {
          return;
      }
-@@ -1799,7 +1875,7 @@
+@@ -1799,7 +1897,7 @@
      let t2 = vertex_tex(p, 2u);
      var t = weighted4(t0, t1, t2, w0, w1, w2);
      t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
