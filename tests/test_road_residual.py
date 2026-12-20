@@ -8,7 +8,7 @@ from road_shadow import coverage, interior_dropouts, evaluate
 from road_smoke import check as smoke_check
 from road_supersample import kernel
 from road_projection import stats as projection_stats, check as projection_check
-from road_edges import passes, BOXES, excursions
+from road_edges import passes, BOXES, excursions, check_four_taps
 
 
 class ProjectedMask(unittest.TestCase):
@@ -46,6 +46,15 @@ class ProjectedMask(unittest.TestCase):
 
 
 class ResidualExcursions(unittest.TestCase):
+    def test_lower_average_cannot_hide_a_flash(self):
+        ref = {k:[[100],[100],[100]] for k in BOXES}
+        old = dict(ref,bend=[[100],[132],[100]],far=[[100],[132],[100]])
+        mild = dict(ref,bend=[[100],[115],[100]])
+        flash = dict(mild,far=[[100],[84],[100]])
+        self.assertTrue(passes(ref,old,flash))
+        self.assertFalse(check_four_taps(ref,old,flash))
+        self.assertTrue(check_four_taps(ref,old,mild))
+
     def test_motion_and_constant_offset_cancel(self):
         motion = [[40],[150],[12],[50]]
         self.assertEqual(excursions(motion,[[r[0]+15] for r in motion]),(0,0,0))

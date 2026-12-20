@@ -540,7 +540,7 @@
                      s.fpsm == 0u && s.zpsm == 0x30u && s.fbmsk == 0x7F000000u &&
                      has(s, F_TME) && has(s, F_ABE) && mode(s, 12u, 8u) == 0x46u &&
                      s.tpsm == 0u && s.tbp != s.fbp && s.tw == s.th && (s.tw == 7u || s.tw == 8u);
-@@ -1210,32 +1222,62 @@
+@@ -1210,32 +1222,75 @@
      return true;
  }
  
@@ -564,7 +564,9 @@
 +           dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
 +    let zero = vec4<f32>(0.0);
 +    if (AF_TAPS == 0u || !has(s, F_TME) || has(s, F_FST) || upscaled_source ||
-+        (has(s, F_ABE) && (AF_TAPS != 1u || (s.tpsm != PSMT8 && s.tpsm != PSMT4))) ||
++        (has(s, F_ABE) && ((s.tpsm != PSMT8 && s.tpsm != PSMT4) ||
++            (AF_TAPS != 1u && (AF_TAPS != 4u || SCALE == 1u ||
++             has(s, F_ZMSK) || has(s, F_TCC) || !has(s, F_BILINEAR))))) ||
 +        s.tbp == s.fbp || abs(t.z) < 0.000001 || (a.z == b.z && a.z == c.z) ||
 +        s.tw < 5u || s.th < 5u || !af_region(mode(s, 24u, 2u), s.minu, s.maxu, 1u << s.tw) ||
 +        !af_region(mode(s, 26u, 2u), s.minv, s.maxv, 1u << s.th)) { return zero; }
@@ -608,7 +610,11 @@
 +    if (!(hi > 1.5 * lo && hi < 16384.0)) { return zero; }
 +    let dir = select(vec2<f32>(xy, hi - diag.x), vec2<f32>(hi - diag.y, xy), d >= 0.0);
 +    let length = min(sqrt(hi), f32(AF_TAPS) * 2.5) * smoothstep(1.5, 3.0, hi / lo);
-+    let axis = normalize(dir) * length;
++    // Fade in depth-writing indexed blends as they recede. Leave
++    // particles, sprites and alpha-textured overlays on their original path.
++    let fade = select(1.0, smoothstep(4.0, 16.0, hi), has(s, F_ABE));
++    let unit = normalize(dir);
++    let axis = unit * (length * fade);
      let edge = min(uv, 1.0 - uv) * texels;
 -    if (any((edge < abs(offset) + 0.5) & vec2<bool>(mode(s, 24u, 2u) != 0u, mode(s, 26u, 2u) != 0u))) { return zero; }
 -    return offset;
@@ -618,14 +624,21 @@
 +    // With four taps the sampler clamps each bilinear neighbour. Keep
 +    // filtering through UV seams instead of snapping to one texture read.
 +    if (AF_TAPS == 2u && SCALE > 1u && any((edge < abs(axis) * 0.5 + 0.5) & vec2<bool>(mode(s, 24u, 2u) == 1u, mode(s, 26u, 2u) == 1u))) { return zero; }
-+    return vec4<f32>(axis, 0.0, 0.0);
++    var across = vec2<f32>(0.0);
++    if (AF_TAPS == 4u && SCALE > 1u) {
++        // Bilinear reconstruction already covers one texel. Distribute
++        // the same four samples across the remaining short-axis variance.
++        let span = min(4.0, sqrt(max(0.0, hi - gap - 1.0)));
++        across = vec2<f32>(-unit.y, unit.x) * (span * fade * smoothstep(1.5, 3.0, hi / lo));
++    }
++    return vec4<f32>(axis, across);
 +}
 +
 +fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, axis: vec4<f32>) {
      let ux = u32(x);
      let uy = u32(y);
      let z = select(min(at.z, s.zmax), at.z, NATIVE32 != 0u);
-@@ -1308,15 +1350,42 @@
+@@ -1308,15 +1363,47 @@
                      lv = nv * f32(1u << l.th);
                  }
              }
@@ -669,14 +682,19 @@
 +                if (count > 1u) { l.flags = l.flags | F_BILINEAR; }
 +                for (var tap = 0u; tap < count; tap++) {
 +                    let fraction = (f32(tap) + 0.5) / f32(count) - 0.5;
-+                    let delta = axis.xy * (fraction / f32(1u << n));
++                    var delta = axis.xy * (fraction / f32(1u << n));
++                    if (AF_TAPS == 4u && SCALE > 1u) {
++                        // Symmetric pairs along both axes, in eighths of the footprint.
++                        let offset = vec4<f32>(0.125, -0.375, 0.375, -0.125)[tap];
++                        delta = (axis.xy * fraction + axis.zw * offset) / f32(1u << n);
++                    }
 +                    let texel = sample(l, lu + delta.x, lv + delta.y, k);
 +                    c = select(texel, blend_levels(c, texel, 1.0 / f32(tap + 1u)), tap > 0u);
 +                }
              }
              if (i == 0u) {
                  t = c;
-@@ -1422,7 +1491,20 @@
+@@ -1422,7 +1509,20 @@
                  let av = select(select(zero, cd, ba == 1u), cs, ba == 0u);
                  let bv = select(select(zero, cd, bb == 1u), cs, bb == 0u);
                  let dv = select(select(zero, cd, bd == 1u), cs, bd == 0u);
@@ -698,7 +716,7 @@
              }
              if (colclamp) {
                  o = clamp(o, vec3<i32>(0), vec3<i32>(255));
-@@ -1487,7 +1569,7 @@
+@@ -1487,7 +1587,7 @@
      // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource)
      let kind = data[p + 1u] & 0xFFu;
      upscaled_source = (data[p + 1u] & 0x100u) != 0u;
@@ -707,7 +725,7 @@
      var at: Attr;
      sharp_sprite = false;
      switch kind {
-@@ -1518,55 +1600,65 @@
+@@ -1518,55 +1618,65 @@
              let upright = x0 == x1 || x1 == x2 || x2 == x0;
              let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
              let rect = SCALE > 1u && flat && upright && level && has(s, F_TME);
@@ -822,7 +840,7 @@
              }
              let w0 = cross2(x1 - qx, y2 - qy, x2 - qx, y1 - qy) * inv;
              let w1 = cross2(x2 - qx, y0 - qy, x0 - qx, y2 - qy) * inv;
-@@ -1585,7 +1677,7 @@
+@@ -1585,7 +1695,7 @@
              let t2 = vertex_tex(p, 2u);
              var t = weighted4(t0, t1, t2, w0, w1, w2);
              t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
@@ -831,7 +849,7 @@
              at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
          }
          case 1u {
-@@ -1653,6 +1745,14 @@
+@@ -1653,6 +1763,14 @@
                  ux = clamp(ux, ax, max(ax, ceil(max(x0, x0 + dx)) - 1.0));
                  uy = clamp(uy, ay, max(ay, ceil(max(y0, y0 + dy)) - 1.0));
              }
@@ -846,7 +864,7 @@
              var tx = 0.0;
              var ty = 0.0;
              if (dx != 0.0) {
-@@ -1761,7 +1861,15 @@
+@@ -1761,7 +1879,15 @@
  
  @compute @workgroup_size(64)
  fn resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -863,7 +881,7 @@
      if (i >= 1048576u) {
          return;
      }
-@@ -1799,7 +1907,7 @@
+@@ -1799,7 +1925,7 @@
      let t2 = vertex_tex(p, 2u);
      var t = weighted4(t0, t1, t2, w0, w1, w2);
      t.w = bary1(t0.w, t1.w, t2.w, w1, w2);

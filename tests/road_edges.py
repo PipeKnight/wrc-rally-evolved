@@ -30,6 +30,18 @@ def excursions(reference, candidate):
     return n8,n16,peak
 
 
+def check_four_taps(ref, baseline, candidate):
+    """Keep the original seam test separate from the four-tap acceptance check."""
+    if not passes(ref, baseline, candidate):
+        return False
+    for key in ('bend','far'):
+        old = excursions(ref[key], baseline[key])
+        new = excursions(ref[key], candidate[key])
+        if new[1] or any(a>b for a,b in zip(new,old)):
+            return False
+    return True
+
+
 def passes(ref, baseline, candidate):
     old,new = [{k:difference(ref[k],clip[k]) for k in BOXES} for clip in (baseline,candidate)]
     # Compare moving road pixels, guard against reducing detail and against
@@ -51,6 +63,8 @@ def passes(ref, baseline, candidate):
 
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--four-taps',action='store_true',
+                     help='Require no isolated residuals of 16 or more on either road patch')
     cli.add_argument('scale',type=int,choices=(2,3,4,6,8))
     for name in ('dense8','baseline','candidate'):
         cli.add_argument(name,type=Path)
@@ -64,5 +78,5 @@ if __name__ == '__main__':
             print(path.name,key,'%.3f %.3f %d %d'%row,
                   'isolated >=8, >=16, peak',*excursions(ref[key],trial[key]))
         measurements.append(trial)
-    if not passes(ref,*measurements):
+    if not (check_four_taps if opt.four_taps else passes)(ref,*measurements):
         raise SystemExit('Scaled texture regression check failed')

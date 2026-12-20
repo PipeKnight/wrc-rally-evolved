@@ -31,13 +31,13 @@ def kernel(scale, centered):
     return [(x,y,a*b) for y,a in offsets for x,b in offsets]
 
 
-def series(folder, scale, centered=False, crops=None):
+def series(folder, scale, centered=False, crops=None, *, fields=range(5793,5807)):
     crops = CROPS if crops is None else crops
     by_crop = {name: [] for name in crops}
     w, h = 512*scale, 510*scale
     weights = [(3*(y*w+x),weight) for x,y,weight in kernel(scale, centered)]
     divisor = sum(weight for _,weight in weights)*256
-    for i in range(5793,5807):
+    for i in fields:
         path = folder / f'frame_{i:05d}.ppm'
         magic, size, maximum, data = path.read_bytes().split(b'\n',3)
         if (magic, size, maximum, len(data)) != (b'P6', f'{w} {h}'.encode(), b'255', w*h*3):

@@ -29,6 +29,24 @@ For the final patch, compare all RGB bytes of fields 5797–5803 with four taps 
 
 The no-capture Vulkan trials on 528 intervals averaged 42.47 → 44.39 FPS with two taps and 41.11 → 46.72 FPS with four taps. These are individual runs under varying host load. The faster four-tap run still needed 11.71 seconds for 10.94 seconds of sound. Full-speed 6× remains open.
 
+### Four samples across the road surface
+
+At 2× and above with `--road-filter 4`, the samples span both axes of a receding texture. Bilinear filtering covers the first texel of the shorter axis. Four symmetric offsets cover any remaining width without adding texture reads. Indexed blends with depth writes, bilinear filtering and no texture alpha gradually enter this path as the surface recedes. The two-tap option, 1× and Quality retain their previous sampling patterns.
+
+Use the previous four-tap shader from 0e1520f as the control. Run `python tests/road_edges.py SCALE DENSE8 CONTROL UPDATED --four-taps` on PAL fields 5793–5806, using the same camera and inputs. The check compares both road patches against the centered reference, rejects any isolated luma error excursion of 16 or more on either patch, and checks shadow, wheel, paint and stripe detail.
+
+| Scale | Bend excursions ≥8 | Bend excursions ≥16 | Peak excursion |
+|---|---:|---:|---:|
+| 2× | 195 → 122 | 3 → 0 | 23 → 15 |
+| 3× | 17 → 0 | 0 → 0 | 13 → 7 |
+| 4× | 6 → 0 | 0 → 0 | 11 → 7 |
+| 6× | 0 → 0 | 0 → 0 | 6 → 6 |
+| 8× | 0 → 0 | 0 → 0 | 4 → 3 |
+
+These are sample counts from the Vulkan bend clip. At 2×, a separate patch of closer asphalt (267,161)–(311,200) had five excursions ≥8 compared with four previously, with a peak of nine in both runs. The 1× four-tap and 2× two-tap control crops matched exactly.
+
+At the house in fields 54834–54854, use `road_supersample.series` with `centered=True` and `fields=range(54834,54855)`. The road (319,158)–(379,189) and shadow (76,371)–(116,407) had no excursions ≥16 at 2× or 4× in either build. The fence (65,121)–(124,170) still had 67 at 2× and zero at 4×. This test includes changes around silhouette edges. It cannot establish the cause of those changes.
+
 ### Four taps at texture boundaries
 
 Run PAL fields 5793–5806 with `--road-filter 4` before and after the change. Use the dense 8× reference and `road_edges.py` command described below with the four-tap baseline from e93f270. Keep the two-tap control separate. The original filter disabled all taps when one side of the projected footprint reached a clamped texture boundary. Four-tap sampling now keeps the same kernel while the sampler clamps each neighbour.
