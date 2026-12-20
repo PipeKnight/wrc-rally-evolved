@@ -58,6 +58,13 @@ Direct3D 12. UHD 770 Vulkan averaged 30.08 → 28.75 FPS with substantial
 audio stretching in both runs. This cost on integrated graphics needs
 further measurement.
 
+The final revision 36 shader looks up the neighbour only when a tap goes
+outside the strip. A second UHD 770 comparison in alternating order
+(original, deferred, deferred, original) measured 26.79, 28.14, 28.51
+and 27.51 FPS. Revision 35 then ran at 24.65 FPS under changing host load.
+All 114 raw 1× pairs before and after deferring the lookup were identical
+across the two RTX backends and Intel Vulkan.
+
 ## 6× triangle rendering
 
 The Windows 6× renderer can now use a shorter program for triangle batches

@@ -794,7 +794,7 @@
      // setup's table entry starts (word 0 is `mip`, words 1 to 6 the base pointer and buffer width of levels 1 to 6).
      mip: u32,
      mip_at: u32,
-+    road_peer: u32,
++    road_prim: u32,
  }
  
  const F_IIP: u32 = 1u;
@@ -1017,7 +1017,7 @@
                  if (has(s, F_FST)) {
                      lu = u / f32(1u << n);
                      lv = v / f32(1u << n);
-@@ -1308,15 +1457,67 @@
+@@ -1308,15 +1457,68 @@
                      lv = nv * f32(1u << l.th);
                  }
              }
@@ -1077,12 +1077,13 @@
 +                    // Generated mip levels have identical offsets on both strips.
 +                    let local = l.dec;
 +                    var vt = lv + delta.y;
-+                    if (split && (s.road_peer & 1u) != 0u) {
-+                        let height = f32(1u << l.th);
-+                        let top = (s.road_peer & 2u) == 0u;
-+                        if (select(vt >= height, vt < 0.0, top)) {
++                    let height = f32(1u << l.th);
++                    if (split && (vt < 0.0 || vt >= height)) {
++                        let link = road_link(s.road_prim);
++                        let top = vt < 0.0;
++                        if ((link & 3u) == select(3u, 1u, top)) {
 +                            let layer = (local & 0x0FFFFFFFu) - (s.dec & 0x0FFFFFFFu);
-+                            l.dec = (s.road_peer >> 2u) + layer;
++                            l.dec = (link >> 2u) + layer;
 +                            vt += select(-height, height, top);
 +                        }
 +                    }
@@ -1093,7 +1094,7 @@
              }
              if (i == 0u) {
                  t = c;
-@@ -1406,7 +1607,7 @@
+@@ -1406,7 +1608,7 @@
          if (has(s, F_ABE) && (!has(s, F_PABE) || (a & 0x80) != 0)) {
              var o = vec3<i32>(r, g, b);
              // With GS alpha 128, source-over returns the source exactly.
@@ -1102,7 +1103,7 @@
                  if (!have_dst) {
                      dst = read_frame(s, fl, k);
                  }
-@@ -1422,7 +1623,22 @@
+@@ -1422,7 +1624,22 @@
                  let av = select(select(zero, cd, ba == 1u), cs, ba == 0u);
                  let bv = select(select(zero, cd, bb == 1u), cs, bb == 0u);
                  let dv = select(select(zero, cd, bd == 1u), cs, bd == 0u);
@@ -1126,7 +1127,7 @@
              }
              if (colclamp) {
                  o = clamp(o, vec3<i32>(0), vec3<i32>(255));
-@@ -1482,14 +1698,37 @@
+@@ -1482,14 +1699,37 @@
      return w > 0.0 || (w == 0.0 && inclusive != 0u);
  }
  
@@ -1165,7 +1166,7 @@
      switch kind {
          case 0u {
              let x0 = fat(p + 4u);
-@@ -1518,55 +1757,72 @@
+@@ -1518,55 +1758,72 @@
              let upright = x0 == x1 || x1 == x2 || x2 == x0;
              let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
              let rect = SCALE > 1u && flat && upright && level && has(s, F_TME);
@@ -1287,7 +1288,7 @@
              }
              let w0 = cross2(x1 - qx, y2 - qy, x2 - qx, y1 - qy) * inv;
              let w1 = cross2(x2 - qx, y0 - qy, x0 - qx, y2 - qy) * inv;
-@@ -1585,7 +1841,7 @@
+@@ -1585,7 +1842,7 @@
              let t2 = vertex_tex(p, 2u);
              var t = weighted4(t0, t1, t2, w0, w1, w2);
              t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
@@ -1296,7 +1297,7 @@
              at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
          }
          case 1u {
-@@ -1653,6 +1909,14 @@
+@@ -1653,6 +1910,14 @@
                  ux = clamp(ux, ax, max(ax, ceil(max(x0, x0 + dx)) - 1.0));
                  uy = clamp(uy, ay, max(ay, ceil(max(y0, y0 + dy)) - 1.0));
              }
@@ -1311,7 +1312,7 @@
              var tx = 0.0;
              var ty = 0.0;
              if (dx != 0.0) {
-@@ -1723,12 +1987,63 @@
+@@ -1723,12 +1988,63 @@
              at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, data[p + 24u]);
          }
      }
@@ -1376,7 +1377,7 @@
      if (i >= prm(2u)) {
          return;
      }
-@@ -1761,11 +2076,26 @@
+@@ -1761,11 +2077,26 @@
  
  @compute @workgroup_size(64)
  fn resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -1404,7 +1405,7 @@
  }
  
  fn shade_native_triangle(p: u32, setups: u32, x: i32, y: i32, k: u32, px: f32, py: f32) {
-@@ -1785,10 +2115,28 @@
+@@ -1785,10 +2116,28 @@
      }
      let w2 = 1.0 - w0 - w1;
      let tz = z_at(p, sum2(fat(p + 25u), fat(p + 26u), w1, w2));
@@ -1432,12 +1433,12 @@
 +        }
 +    }
 +    var s = load_setup(base);
-+    s.road_peer = road_link(p);
++    s.road_prim = p;
 +    if (check && !early(s, x, y, k, tz)) { return; }
      rt_copy = false;
      upscaled_source = false;
      sharp_sprite = false;
-@@ -1799,7 +2147,7 @@
+@@ -1799,7 +2148,7 @@
      let t2 = vertex_tex(p, 2u);
      var t = weighted4(t0, t1, t2, w0, w1, w2);
      t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
@@ -1446,11 +1447,11 @@
  }
  
  @compute @workgroup_size(TILE, ROWS)
-@@ -1875,6 +2223,7 @@
+@@ -1875,6 +2224,7 @@
          }
          let si = data[p];
          var s = load_setup(setups + si * SETUP_WORDS);
-+        s.road_peer = road_link(p);
++        s.road_prim = p;
          if (HAS_MIP && mips != 0xFFFFFFFFu) {
              s.mip_at = mips + si * MIP_WORDS;
              s.mip = data[s.mip_at];
