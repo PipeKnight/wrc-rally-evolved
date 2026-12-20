@@ -11,6 +11,36 @@ from road_supersample import kernel
 from road_projection import stats as projection_stats, check as projection_check
 from road_edges import passes, BOXES, excursions, check_four_taps, check_native_mips, check_distant_road
 from road_edges import attribute_excursions, check_layers
+import road_seams
+
+
+class RoadJoins(unittest.TestCase):
+    def test_stripe_needs_a_reproduced_error_and_retained_detail(self):
+        stable = [[35]*5 for _ in range(3)]
+        peak = [[35]*5, [60]*5, [35]*5]
+        ref = dict.fromkeys(road_seams.BEND, stable)
+        old = dict(ref, stripe=peak, tarmac=peak)
+        self.assertTrue(road_seams.check_bend(ref, old, ref))
+        self.assertFalse(road_seams.check_bend(ref, ref, ref))
+        for key in ('wheel', 'paint', 'shadow', 'bend', 'far', 'stripe', 'tarmac'):
+            with self.subTest(key=key):
+                self.assertFalse(road_seams.check_bend(ref, old, dict(ref, **{key:peak})))
+        # A featureless stripe also removes the reversal but loses detail.
+        self.assertFalse(road_seams.check_bend(ref, old, dict(ref, stripe=[[5]*5]*3)))
+
+    def test_road_improvement_cannot_hide_a_changed_shadow(self):
+        stable = [[35]*5 for _ in range(3)]
+        peak = [[35]*5, [60]*5, [35]*5]
+        ref = dict.fromkeys(road_seams.HOUSE, stable)
+        old = dict(ref, road=peak)
+        self.assertTrue(road_seams.check_house(ref, old, ref))
+        self.assertFalse(road_seams.check_house(ref, old, dict(ref, shadow=peak)))
+
+    def test_smoke_must_remain_visible(self):
+        clip = [(40, 100, 156)] * 21
+        self.assertTrue(road_seams.smoke_samples(clip, [(40, 100, 156.01)] * 21))
+        for changed in ((40, 100, 140), (42, 100, 156), (40, 101, 156)):
+            self.assertFalse(road_seams.smoke_samples(clip, [changed] * 21))
 
 
 class EventAttribution(unittest.TestCase):

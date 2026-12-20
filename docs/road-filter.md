@@ -65,6 +65,39 @@ and 27.51 FPS. Revision 35 then ran at 24.65 FPS under changing host load.
 All 114 raw 1× pairs before and after deferring the lookup were identical
 across the two RTX backends and Intel Vulkan.
 
+## Lane markings across texture edges at 1×
+
+Renderer 37 also handles a bilinear sample whose centre is inside the
+texture but whose two rows straddle a verified edge. It uses the last row
+of one strip and the first row of the next. The existing two-tap mode
+uses this for the base road layer and matching overlay. The close-up
+region under the car keeps the original sampling. Unmatched edges keep
+the normal clamp. No frame history or screen coordinates are involved.
+
+Compare against renderer 36 with the same replay and default two taps.
+Use original PPM fields 5793–5806 for the bend and 54834–54854 for the
+house. DENSE8 is the centered 8× Quality reference for the same scene.
+
+~~~text
+python tests/road_seams.py bend DENSE8_BEND PREVIOUS_BEND CURRENT_BEND
+python tests/road_seams.py house DENSE8_HOUSE PREVIOUS_HOUSE CURRENT_HOUSE
+~~~
+
+| Adapter and API | Road at house | Near asphalt | Diagonal marking |
+|---|---:|---:|---:|
+| RTX 4070 Vulkan | 2 → 0 | 1 → 0 | 24 → 2 |
+| RTX 4070 Direct3D 12 | 2 → 0 | 1 → 0 | 25 → 3 |
+| UHD 770 Vulkan | 2 → 0 | 1 → 0 | 23 → 1 |
+
+These are residual reversals at or above 16 luma steps. The test also
+requires smaller brightness and motion errors relative to 8×. The
+distant road, bend, shadow and paint crops stayed identical. One wheel
+sample changed by one luma step. The visible road under translucent
+smoke changed slightly. The peak change in average green over the smoke
+patch between the two RTX Vulkan versions was 0.016 out of 255.
+The earlier `--layers` test isolates the distant filter and expects
+unchanged near pixels, so use it with revisions 32 and 36.
+
 ## 6× triangle rendering
 
 The Windows 6× renderer can now use a shorter program for triangle batches

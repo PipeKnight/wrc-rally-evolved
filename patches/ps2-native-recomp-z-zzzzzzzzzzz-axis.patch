@@ -1017,7 +1017,7 @@
                  if (has(s, F_FST)) {
                      lu = u / f32(1u << n);
                      lv = v / f32(1u << n);
-@@ -1308,15 +1457,68 @@
+@@ -1308,15 +1457,97 @@
                      lv = nv * f32(1u << l.th);
                  }
              }
@@ -1078,23 +1078,52 @@
 +                    let local = l.dec;
 +                    var vt = lv + delta.y;
 +                    let height = f32(1u << l.th);
-+                    if (split && (vt < 0.0 || vt >= height)) {
++                    // At the base level a bilinear footprint can straddle two
++                    // strips even when its centre is still inside the first.
++                    // Keep the original close-up sampling under the car.
++                    let edge_tap = SCALE == 1u && AF_TAPS == 2u && !split && n == 0u && at.z < 3145728u &&
++                        has(l, F_BILINEAR) && l.tw == 7u && l.th == 6u && l.tpsm == PSMT8 &&
++                        (l.flags == 0x6A03u || l.flags == 0x4A4Bu);
++                    var seam = false;
++                    var other = 0u;
++                    if ((split && (vt < 0.0 || vt >= height)) ||
++                        (edge_tap && (vt < 0.5 || vt >= height - 0.5))) {
 +                        let link = road_link(s.road_prim);
-+                        let top = vt < 0.0;
++                        let top = vt < 0.5;
 +                        if ((link & 3u) == select(3u, 1u, top)) {
 +                            let layer = (local & 0x0FFFFFFFu) - (s.dec & 0x0FFFFFFFu);
-+                            l.dec = (link >> 2u) + layer;
-+                            vt += select(-height, height, top);
++                            other = (link >> 2u) + layer;
++                            seam = edge_tap && vt >= -0.5 && vt < height + 0.5;
++                            if (!seam) {
++                                l.dec = other;
++                                vt += select(-height, height, top);
++                            }
 +                        }
 +                    }
-+                    let texel = sample(l, lu + delta.x, vt, k);
++                    var texel = 0u;
++                    if (seam) {
++                        let u = lu + delta.x - 0.5;
++                        let ix = i32(floor(u));
++                        let xa = texel_x(l, ix);
++                        let xb = texel_x(l, ix + 1);
++                        let top = vt < 0.5;
++                        let here = local & 0x0FFFFFFFu;
++                        let ra = select(here, other, top) + (((1u << l.th) - 1u) << l.tw);
++                        let rb = select(other, here, top);
++                        let last = arrayLength(&decoded) - 1u;
++                        texel = blend4(decoded[min(ra + xa, last)],decoded[min(ra + xb, last)],
++                                       decoded[min(rb + xa, last)],decoded[min(rb + xb, last)],
++                                       u - f32(ix), vt + 0.5 - select(height,0.0,top));
++                    } else {
++                        texel = sample(l, lu + delta.x, vt, k);
++                    }
 +                    l.dec = local;
 +                    c = select(texel, blend_levels(c, texel, 1.0 / f32(tap + 1u)), tap > 0u);
 +                }
              }
              if (i == 0u) {
                  t = c;
-@@ -1406,7 +1608,7 @@
+@@ -1406,7 +1637,7 @@
          if (has(s, F_ABE) && (!has(s, F_PABE) || (a & 0x80) != 0)) {
              var o = vec3<i32>(r, g, b);
              // With GS alpha 128, source-over returns the source exactly.
@@ -1103,7 +1132,7 @@
                  if (!have_dst) {
                      dst = read_frame(s, fl, k);
                  }
-@@ -1422,7 +1624,22 @@
+@@ -1422,7 +1653,22 @@
                  let av = select(select(zero, cd, ba == 1u), cs, ba == 0u);
                  let bv = select(select(zero, cd, bb == 1u), cs, bb == 0u);
                  let dv = select(select(zero, cd, bd == 1u), cs, bd == 0u);
@@ -1127,7 +1156,7 @@
              }
              if (colclamp) {
                  o = clamp(o, vec3<i32>(0), vec3<i32>(255));
-@@ -1482,14 +1699,37 @@
+@@ -1482,14 +1728,37 @@
      return w > 0.0 || (w == 0.0 && inclusive != 0u);
  }
  
@@ -1166,7 +1195,7 @@
      switch kind {
          case 0u {
              let x0 = fat(p + 4u);
-@@ -1518,55 +1758,72 @@
+@@ -1518,55 +1787,72 @@
              let upright = x0 == x1 || x1 == x2 || x2 == x0;
              let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
              let rect = SCALE > 1u && flat && upright && level && has(s, F_TME);
@@ -1288,7 +1317,7 @@
              }
              let w0 = cross2(x1 - qx, y2 - qy, x2 - qx, y1 - qy) * inv;
              let w1 = cross2(x2 - qx, y0 - qy, x0 - qx, y2 - qy) * inv;
-@@ -1585,7 +1842,7 @@
+@@ -1585,7 +1871,7 @@
              let t2 = vertex_tex(p, 2u);
              var t = weighted4(t0, t1, t2, w0, w1, w2);
              t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
@@ -1297,7 +1326,7 @@
              at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
          }
          case 1u {
-@@ -1653,6 +1910,14 @@
+@@ -1653,6 +1939,14 @@
                  ux = clamp(ux, ax, max(ax, ceil(max(x0, x0 + dx)) - 1.0));
                  uy = clamp(uy, ay, max(ay, ceil(max(y0, y0 + dy)) - 1.0));
              }
@@ -1312,7 +1341,7 @@
              var tx = 0.0;
              var ty = 0.0;
              if (dx != 0.0) {
-@@ -1723,12 +1988,63 @@
+@@ -1723,12 +2017,63 @@
              at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, data[p + 24u]);
          }
      }
@@ -1377,7 +1406,7 @@
      if (i >= prm(2u)) {
          return;
      }
-@@ -1761,11 +2077,26 @@
+@@ -1761,11 +2106,26 @@
  
  @compute @workgroup_size(64)
  fn resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -1405,7 +1434,7 @@
  }
  
  fn shade_native_triangle(p: u32, setups: u32, x: i32, y: i32, k: u32, px: f32, py: f32) {
-@@ -1785,10 +2116,28 @@
+@@ -1785,10 +2145,28 @@
      }
      let w2 = 1.0 - w0 - w1;
      let tz = z_at(p, sum2(fat(p + 25u), fat(p + 26u), w1, w2));
@@ -1438,7 +1467,7 @@
      rt_copy = false;
      upscaled_source = false;
      sharp_sprite = false;
-@@ -1799,7 +2148,7 @@
+@@ -1799,7 +2177,7 @@
      let t2 = vertex_tex(p, 2u);
      var t = weighted4(t0, t1, t2, w0, w1, w2);
      t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
@@ -1447,7 +1476,7 @@
  }
  
  @compute @workgroup_size(TILE, ROWS)
-@@ -1875,6 +2224,7 @@
+@@ -1875,6 +2253,7 @@
          }
          let si = data[p];
          var s = load_setup(setups + si * SETUP_WORDS);
