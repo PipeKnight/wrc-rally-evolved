@@ -92,6 +92,18 @@ def check_distant_road(ref, baseline, candidate):
                                     difference(ref['tape'],baseline['tape'])))
 
 
+def check_layers(ref, baseline, candidate):
+    """Require fewer candidate-only reversals as well as recovered detail."""
+    if not check_distant_road(ref, baseline, candidate):
+        return False
+    for key in ('far', 'bend'):
+        old, new = (attribute_excursions(ref[key], clip[key])
+                    for clip in (baseline, candidate))
+        if new['candidate'] >= old['candidate'] or new['reference'] > old['reference']:
+            return False
+    return True
+
+
 def check_four_taps(ref, baseline, candidate):
     """Keep the original seam test separate from the four-tap acceptance check."""
     if not passes(ref, baseline, candidate):
@@ -132,6 +144,8 @@ if __name__ == '__main__':
                       help='Test generated levels at 1x (two or four taps) or 2x (two taps)')
     mode.add_argument('--distance',action='store_true',
                       help='Compare native two-tap distance weighting against the previous road levels')
+    mode.add_argument('--layers',action='store_true',
+                      help='Compare native two-tap road layers with the pre-split control')
     cli.add_argument('scale',type=int,choices=(1,2,3,4,6,8))
     for name in ('dense8','baseline','candidate'):
         cli.add_argument(name,type=Path)
@@ -140,13 +154,13 @@ if __name__ == '__main__':
         cli.error('Use --road-mips at 1x for either tap count')
     if opt.road_mips and opt.scale > 2:
         cli.error('Generated road levels are only used at 1x or 2x')
-    if opt.distance and opt.scale != 1:
+    if (opt.distance or opt.layers) and opt.scale != 1:
         cli.error('Distance weighting is only enabled at 1x with two taps')
     check_levels = opt.road_mips or opt.scale == 1
     boxes = dict(BOXES)
     if check_levels:
         boxes['tarmac'] = (267,161,311,200)
-    if opt.distance:
+    if opt.distance or opt.layers:
         boxes['tape'] = (356,116,430,140)
     ref = series(opt.dense8,8,True,boxes)
     measurements=[]
@@ -161,5 +175,7 @@ if __name__ == '__main__':
     check = check_native_mips if check_levels else check_four_taps if opt.four_taps else passes
     if opt.distance:
         check = check_distant_road
+    if opt.layers:
+        check = check_layers
     if not check(ref,*measurements):
         raise SystemExit('Scaled texture regression check failed')

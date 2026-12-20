@@ -10,10 +10,20 @@ from road_posts import check as post_check
 from road_supersample import kernel
 from road_projection import stats as projection_stats, check as projection_check
 from road_edges import passes, BOXES, excursions, check_four_taps, check_native_mips, check_distant_road
-from road_edges import attribute_excursions
+from road_edges import attribute_excursions, check_layers
 
 
 class EventAttribution(unittest.TestCase):
+    def test_recovering_detail_alone_cannot_pass_as_a_flash_fix(self):
+        stable = [[35]*3 for _ in range(3)]
+        peak = [[35]*3, [60]*3, [35]*3]
+        ref = dict.fromkeys([*BOXES, 'tarmac', 'tape'], stable)
+        flashes = dict(ref, bend=peak, far=peak)
+        self.assertTrue(check_layers(ref, flashes, ref))
+        self.assertTrue(check_distant_road(flashes, ref, flashes))
+        self.assertFalse(check_layers(flashes, ref, flashes))
+        self.assertFalse(check_layers(ref, flashes, dict(ref, paint=peak)))
+
     def test_motion_and_missing_detail(self):
         # A shared moving line has no residual. The next four pixels
         # have a new flash, a missing line, opposite flashes and two

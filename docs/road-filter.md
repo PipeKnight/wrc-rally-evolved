@@ -1,20 +1,23 @@
 # Road detail and temporal checks
 
-## Keeping distant paint visible at 1×
+## Keeping distant paint and bends stable at 1×
 
 With the default two-tap filter, a distant lane marking can disappear when
 one texture sample covers most of the strip. At 1× the shader now splits each
 tap into a pair on steep 128×64 indexed road layers, then moves up to one mip
 level finer. The tap positions converge as the surface approaches the camera.
-This only affects generated mip levels in the two matching draw states.
+The base asphalt and the translucent overlay use the same gradient and
+depth tests so that the filter stays active as the road turns across the
+screen. This only affects generated mip levels in the two matching draw states.
 The base-only mip setting, other scales and explicit filter choices of
 off, four taps and Quality keep their previous sampling.
 
 Compare the same 14 Monte Carlo PAL fields (5793–5806) per backend with
 the centered, dense 8× capture. Use the same input and the same camera.
+PREVIOUS is the two-tap build before splitting the taps (renderer revision 32).
 
 ~~~text
-python tests/road_edges.py --distance 1 DENSE8 PREVIOUS CURRENT
+python tests/road_edges.py --layers 1 DENSE8 PREVIOUS CURRENT
 ~~~
 
 The test separates a jump in the difference between images from a jump
@@ -24,19 +27,22 @@ Count each pixel and middle field once. The threshold is 16 luma steps.
 
 | Region | Before | After | Before with a reversal only at 1× | After with a reversal only at 1× |
 |---|---:|---:|---:|---:|
-| Distant straight | 24 | 3 | 2 | 2 |
-| Bend | 46 | 34 | 15 | 15 |
+| Distant straight | 24 | 0 | 2 | 0 |
+| Bend | 46 | 11 | 15 | 3 |
 
 Both Vulkan and Direct3D 12 produced these counts. On the distant straight,
 19 of the original 24 errors coincided with a peak or dip only in the 8×
-reference. None of the three remaining errors did. The near asphalt, stripe,
+reference. The near asphalt, stripe,
 paint, wheel and shadow crops stayed identical to their controls. The six
-house crops also matched over 21 fields. This change recovers detail.
-The remaining flicker needs separate investigation.
+house crops also matched over 21 fields. A separate 11-field replay near
+field 14100 showed small changes around the rear glass (up to 8 RGB channel steps
+between successive filter revisions). The bend and trackside vegetation
+still need work. These are counts of pixel events in selected crops.
 
 Without frame capture, the 528-interval runs on an RTX 4070 measured 49.91
-to 49.84 FPS on Vulkan and 49.77 to 49.85 on Direct3D 12. None of these
-four runs exhausted the audio queue. This covers a short section of SS1.
+to 49.86 FPS on Vulkan and 49.77 to 49.61 on Direct3D 12. The new runs
+peaked at 20.90 and 82.56 ms respectively. Neither exhausted the audio
+queue. This covers a short section of SS1.
 
 ## 6× triangle rendering
 
