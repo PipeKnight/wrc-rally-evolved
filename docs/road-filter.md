@@ -43,7 +43,24 @@ At 4× with two filter taps, the old behavior gave 42,763 events, including 17,8
 
 The interior check requires a full neighborhood of darkened samples extending one native pixel in each direction in both neighboring fields. On the rebuilt 4× runner, 24,328 interior events fell to 11. All 11 retained eight levels of green-channel darkening against the paired control. The count with no measurable darkening fell from 24,317 to zero. This test excludes moving boundaries and cannot prove that the entire stage has no visible shimmer.
 
-The final paired runs measured zero complete interior dropouts at 1× Quality and 4× with two taps. At 1× the dark/light/dark counter including moving edges still recorded 373 events. At (170,462), the green channel went 48 → 16 → 64 over fields 5799–5801. With the projection removed, the same sample went 120 → 16 → 120. That transient survives removal of the shadow. Check geometry coverage there before changing depth tolerance again.
+Before the outline correction, paired runs measured zero complete interior dropouts at 1× Quality and 4× with two taps. At 1× the dark/light/dark counter including moving edges still recorded 373 events. At (170,462), the green channel went 48 → 16 → 64 over fields 5799–5801. With the projection removed, the same sample went 120 → 16 → 120. That transient survives removal of the shadow. Check geometry coverage there before changing depth tolerance again.
+
+## Shadow outline at higher scales
+
+The depth check above concerns holes inside the shadow. A separate problem made the outline crawl. During the in-place blur of the 128² or 256² mask, each scaled sprite used its own shifted texture coordinates. The final projection reads sample zero, so the offset accumulated through the blur. The fix evaluates only those mask sprites at native texel coordinates. It leaves the road, final projection, shadow depth test, HUD and other sprite coordinates alone.
+
+Use the same PAL chase replay, two taps and fields 5793–5806. The original "shadow edge" crop includes the left rear wheel. For this test use the asphalt to its left at x = 60–147 and y = 368–489. At each scale, subtract the green channel with the shadow on from the channel with only the projection suppressed. Match the upper-left subsample of every native pixel. This measures the projection at the same position, before window scaling.
+
+1. Prepare the native and upscaled control clips as described above. For the old scaled shader, remove only the assignment of the mask sprite coordinates to cx and cy. Leave the depth tie and smoke fixes enabled.
+2. Verify that the entire projection-disabled captures match before and after the edit. The private runner checked 15 fields per scale including field 5807.
+3. Run `python tests/road_projection.py 4 NATIVE_CLEAR NATIVE SCALED_CLEAR OLD FIXED` with unmodified PPM directories. Replace 4 with the tested scale. The positive control must reproduce a moving error. The corrected projection must match every native sample exactly.
+
+| Scale | Peak error before | Peak change error before | Change errors above 24 before | Peak error after | Peak change error after |
+|---|---:|---:|---:|---:|---:|
+| 2× | 32 | 24 | 0 | 0 | 0 |
+| 3×, 4×, 6× and 8×, each | 80 | 56 | 747 | 0 | 0 |
+
+These are sample counts, not a count of visible flashes. In each of the five Windows Vulkan runs, 150,304 samples matched the strength of the native projection. At 4× a trial changing only sprite filtering left 43 change errors above 24. Correcting only coordinates matched all samples. The test does not establish temporal stability of the native mask or of the rest of the stage.
 
 ## A flash across the shadow and car at 16:32.20
 
@@ -68,7 +85,7 @@ The first test requires a visible baseline flash and compares mean green levels 
 
 At 6× and 8× the controls used the same updated shader, with only the smoke fade or only the car shadow projection disabled. In the 21-field braking clip, 24 and 47 interior samples respectively crossed the ten-level threshold. All retained measurable darkening. These counts refer to individual high-resolution samples. They cannot be compared directly across scales or interpreted as visible flashes. Full-field readback on every frame stalls the GPU, so these captures are unsuitable for frame-rate comparisons.
 
-Paired controls before and after the change found zero complete interior projection dropouts at 1× Quality and 4× two taps. After the change, five and eleven samples respectively still crossed the ten-level threshold. The test measures this particular flash and cannot establish the absence of shimmering across the whole game. Two separate 1× Quality runs with capture disabled averaged 49.83 and 49.91 FPS over 545 and 855 intervals, with p99 frame times of 21.01 and 20.72 ms and zero audio underruns.
+Paired controls before and after the change found zero complete interior projection dropouts at 1× Quality and 4× two taps. Before the outline correction, five and eleven samples respectively still crossed the ten-level threshold after the smoke fix. The test measures this particular flash and cannot establish the absence of shimmering across the whole game. Two separate 1× Quality runs with capture disabled averaged 49.83 and 49.91 FPS over 545 and 855 intervals, with p99 frame times of 21.01 and 20.72 ms and zero audio underruns.
 
 ## Other sampling options
 
@@ -85,5 +102,7 @@ python tests/road_shimmer.py BASELINE_DIR FILTERED_DIR --check
 ~~~
 
 For each pixel, measure the middle field's luma excursion beyond the range of its two neighbors. This proxy includes natural motion. The test requires at least a 10% reduction on both road patches. On the local RTX 4070, PAL 1× Vulkan run, the scores were 6.122 → 5.171 and 8.255 → 6.712. The shadow edge measured 2.090 → 2.088, underbody 1.199 → 1.199 and paint 1.349 → 1.349. Increasing the shadow depth tolerance from one to four units changed none of 16 sampled images with the filter active. The original one-unit rule stays in place. These results leave other shadow scenes open.
+
+After the outline correction, repeat the house test with two taps. At 4× both projection-disabled controls matched across all 21 fields. At x = 32–149 and y = 292–444 the peak error in projected strength relative to 1× went from 56 to zero. The peak change error fell from 48 to zero and the count above 24 fell from 136 to zero. The full-resolution interior test now reports 100 weak crossings at 4×, up from 11. All 100 retain eight levels of darkening and none lose the projection. At 1× with two taps, six samples crossed the same threshold. The 4× test includes 16 subpixels per native pixel. The exact match only applies to corresponding sample positions.
 
 Measure throughput separately without frame dumps. The paired 529-interval clips returned 49.87 and 49.89 FPS with the filter, 49.87 and 49.92 FPS without it. No audio underruns occurred in those four runs. A separate earlier filtered run included a 277 ms stall. These short replays do not establish full-stage timing or performance on an integrated GPU.

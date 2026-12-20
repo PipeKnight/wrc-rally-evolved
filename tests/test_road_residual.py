@@ -7,6 +7,41 @@ from road_residual import difference, worst_transition
 from road_shadow import coverage, interior_dropouts, evaluate
 from road_smoke import check as smoke_check
 from road_supersample import kernel
+from road_projection import stats as projection_stats, check as projection_check
+
+
+class ProjectedMask(unittest.TestCase):
+    def test_motion_and_lost_shadow(self):
+        ref = [[0, 40, 64], [40, 64, 64], [64, 64, 64]]
+        old = projection_stats(ref, [[0, 40, 64], [0, 64, 64], [64, 64, 64]])
+        new = projection_stats(ref, ref)
+        self.assertEqual((old['over24'], old['flashes']), (1, 2))
+        self.assertEqual((new['strength'], new['temporal_peak']), (1, 0))
+        self.assertTrue(projection_check(old, new))
+        self.assertFalse(projection_check(new, new))
+        self.assertFalse(projection_check(old, projection_stats(ref, [[0]*3]*3)))
+        self.assertFalse(projection_check(old, projection_stats(ref, [[x-4 for x in row] for row in ref])))
+
+    def test_dropouts_and_constant_offset_are_different(self):
+        ref = [[40], [40], [40]]
+        offset = projection_stats(ref, [[8], [8], [8]])
+        self.assertEqual((offset['over24'], offset['flashes']), (3, 0))
+        self.assertEqual(projection_stats(ref, [[40], [8], [40]])['flashes'], 2)
+
+    def test_require_exact_field_match_even_at_2x(self):
+        ref = [[40], [40], [40]]
+        old = projection_stats(ref, [[32], [8], [32]])
+        self.assertEqual(old['flashes'], 0)
+        self.assertTrue(projection_check(old, projection_stats(ref, ref)))
+        self.assertFalse(projection_check(old, projection_stats(ref, [[39], [40], [41]])))
+
+    def test_require_complete_controls(self):
+        ref = [[64], [40]]
+        for trial in ([[64]], [[64], []], ref+[[40]]):
+            with self.assertRaises(ValueError):
+                projection_stats(ref, trial)
+        with self.assertRaises(ValueError):
+            projection_stats([[0], [0]], ref)
 
 
 class SupersampleGrid(unittest.TestCase):
