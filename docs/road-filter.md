@@ -13,6 +13,22 @@ A lower reversal score alone cannot prove that a moving image is free of visible
 
 The visual goal is **no visible shimmer during motion**. A short sequence with smaller numerical errors is a regression check only. No full-stage acceptance has been recorded.
 
+### 6× color and depth specialization
+
+On Windows with a discrete NVIDIA adapter running Vulkan or Direct3D 12, 6× can use the existing fixed 32-bit color and depth program for eligible batches. The guest still draws every sample. Eligibility requires PSMCT32 and PSMZ32, no mip table, no active scan mask, and the compute path without live hardware draws. A custom shader keeps the generic 6× path. Triangle-only shortcuts stay at 1×. To compare with the generic program, set `PS2_GS_NATIVE32=0` before launch. The other scales keep their prior selection rules.
+
+On the test RTX 4070, a private build replayed the same GPU commands and restored initial video memory before each run. Each row used 12 alternating pairs. All 72 pairs were faster, with matching full video memory fingerprints on the verification repeats. The table shows median reductions in replay time, including the restore. These measurements do not predict the frame rate of a full stage.
+
+| Monte Carlo field | Filter taps | Vulkan | Direct3D 12 |
+|---|---:|---:|---:|
+| 5788 | 4 | 8.93% | 6.48% |
+| 5797 | 2 | 8.93% | 6.88% |
+| 5801 | 4 | 9.30% | 6.79% |
+
+For the final patch, compare all RGB bytes of fields 5797–5803 with four taps and 54841–54847 with two taps against a generic build on the **same API**. The first clip covers the bend and the second covers the smoke and projected shadow near the house. The 28 comparisons matched at 3072 × 3060. Compare APIs separately because rasterization can differ across drivers.
+
+The no-capture Vulkan trials on 528 intervals averaged 42.47 → 44.39 FPS with two taps and 41.11 → 46.72 FPS with four taps. These are individual runs under varying host load. The faster four-tap run still needed 11.71 seconds for 10.94 seconds of sound. Full-speed 6× remains open.
+
 ### Four taps at texture boundaries
 
 Run PAL fields 5793–5806 with `--road-filter 4` before and after the change. Use the dense 8× reference and `road_edges.py` command described below with the four-tap baseline from e93f270. Keep the two-tap control separate. The original filter disabled all taps when one side of the projected footprint reached a clamped texture boundary. Four-tap sampling now keeps the same kernel while the sampler clamps each neighbour.
