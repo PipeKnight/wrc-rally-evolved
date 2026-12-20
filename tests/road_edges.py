@@ -10,8 +10,11 @@ BOXES = {'bend':(255,131,288,153), 'far':(232,121,264,135),
          'shadow':(73,403,132,463), 'wheel':(164,428,182,470)}
 
 
-def excursions(reference, candidate):
-    """Count isolated bright/dark residuals after subtracting matched motion."""
+def _jump(a, b, c):
+    return max(0, b - max(a, c), min(a, c) - b)
+
+
+def _errors(reference, candidate):
     if len(reference) < 3 or not reference[0]:
         raise ValueError('At least three aligned fields required')
     errors = []
@@ -19,11 +22,36 @@ def excursions(reference, candidate):
         if len(r) != len(reference[0]):
             raise ValueError('Inconsistent crop size')
         errors.append([x-y for x,y in zip(c,r,strict=True)])
+    return errors
+
+
+def attribute_excursions(reference, candidate, threshold=16):
+    """Split large residuals by which raw clip also has a reversal at that pixel.
+
+    Neither clip is ground truth for motion. A missing line in a stable output
+    and an extra bright spot in the same output can yield identical residuals.
+    """
+    errors = _errors(reference, candidate)
+    names = ('neither', 'candidate', 'reference', 'both')
+    counts = dict.fromkeys(names, 0)
+    for i in range(1, len(errors) - 1):
+        for j, triplet in enumerate(zip(errors[i-1], errors[i], errors[i+1])):
+            if _jump(*triplet) < threshold:
+                continue
+            left = _jump(candidate[i-1][j], candidate[i][j], candidate[i+1][j])
+            right = _jump(reference[i-1][j], reference[i][j], reference[i+1][j])
+            counts[names[int(left >= threshold) + 2 * int(right >= threshold)]] += 1
+    return counts
+
+
+def excursions(reference, candidate):
+    """Count isolated bright/dark residuals after subtracting matched motion."""
+    errors = _errors(reference, candidate)
     # A monotonic change or a static error is not an isolated flash.
     n8 = n16 = peak = 0
     for prev,mid,nxt in zip(errors,errors[1:],errors[2:]):
         for a,b,c in zip(prev,mid,nxt):
-            jump = max(0,b-max(a,c),min(a,c)-b)
+            jump = _jump(a,b,c)
             n8 += jump >= 8
             n16 += jump >= 16
             peak = max(peak,jump)
@@ -128,6 +156,7 @@ if __name__ == '__main__':
         for key,row in stats.items():
             print(path.name,key,'%.3f %.3f %d %d'%row,
                   'isolated >=8, >=16, peak',*excursions(ref[key],trial[key]))
+            print('  Raw reversals at residuals >=16', attribute_excursions(ref[key], trial[key]))
         measurements.append(trial)
     check = check_native_mips if check_levels else check_four_taps if opt.four_taps else passes
     if opt.distance:

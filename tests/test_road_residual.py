@@ -10,6 +10,26 @@ from road_posts import check as post_check
 from road_supersample import kernel
 from road_projection import stats as projection_stats, check as projection_check
 from road_edges import passes, BOXES, excursions, check_four_taps, check_native_mips, check_distant_road
+from road_edges import attribute_excursions
+
+
+class EventAttribution(unittest.TestCase):
+    def test_motion_and_missing_detail(self):
+        # A shared moving line has no residual. The next four pixels
+        # have a new flash, a missing line, opposite flashes and two
+        # subthreshold changes whose difference reaches the threshold.
+        edge = [50] * 5
+        ref = [edge, [90, 50, 90, 70, 42], edge]
+        out = [edge, [90, 34, 50, 30, 58], edge]
+        expected = dict(neither=1, candidate=1, reference=1, both=1)
+        self.assertEqual(attribute_excursions(ref, out), expected)
+        self.assertEqual(sum(expected.values()), excursions(ref, out)[1])
+
+    def test_aligned_inputs_required(self):
+        ref = [[22], [22], [22]]
+        for test in (ref[:-1], ref + [[22]], [[22], [], [22]]):
+            with self.assertRaises(ValueError):
+                attribute_excursions(ref, test)
 
 
 class PostShadow(unittest.TestCase):

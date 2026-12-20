@@ -1,5 +1,43 @@
 # Road detail and temporal checks
 
+## Keeping distant paint visible at 1×
+
+With the default two-tap filter, a distant lane marking can disappear when
+one texture sample covers most of the strip. At 1× the shader now splits each
+tap into a pair on steep 128×64 indexed road layers, then moves up to one mip
+level finer. The tap positions converge as the surface approaches the camera.
+This only affects generated mip levels in the two matching draw states.
+The base-only mip setting, other scales and explicit filter choices of
+off, four taps and Quality keep their previous sampling.
+
+Compare the same 14 Monte Carlo PAL fields (5793–5806) per backend with
+the centered, dense 8× capture. Use the same input and the same camera.
+
+~~~text
+python tests/road_edges.py --distance 1 DENSE8 PREVIOUS CURRENT
+~~~
+
+The test separates a jump in the difference between images from a jump
+in each original clip. For example, a white line crossing dark asphalt
+can create a peak in the reference alone if the lower resolution loses it.
+Count each pixel and middle field once. The threshold is 16 luma steps.
+
+| Region | Before | After | Before with a reversal only at 1× | After with a reversal only at 1× |
+|---|---:|---:|---:|---:|
+| Distant straight | 24 | 3 | 2 | 2 |
+| Bend | 46 | 34 | 15 | 15 |
+
+Both Vulkan and Direct3D 12 produced these counts. On the distant straight,
+19 of the original 24 errors coincided with a peak or dip only in the 8×
+reference. None of the three remaining errors did. The near asphalt, stripe,
+paint, wheel and shadow crops stayed identical to their controls. The six
+house crops also matched over 21 fields. This change recovers detail.
+The remaining flicker needs separate investigation.
+
+Without frame capture, the 528-interval runs on an RTX 4070 measured 49.91
+to 49.84 FPS on Vulkan and 49.77 to 49.85 on Direct3D 12. None of these
+four runs exhausted the audio queue. This covers a short section of SS1.
+
 ## 6× triangle rendering
 
 The Windows 6× renderer can now use a shorter program for triangle batches
