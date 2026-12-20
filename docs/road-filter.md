@@ -2,16 +2,34 @@
 
 ## Quality mode and acceptance
 
-Run the same Monte Carlo input and clock with `--road-filter quality`. The WRC picker offers Off, 2, 4 and Quality. Two remains the default. Quality samples both principal directions of a perspective pixel's projected footprint. At 1× it uses at least one texel of width on each active axis and up to 8 by 4 samples. At higher scales the cap is 16 by 8 with no minimum width. The filter uses the current frame alone and can cost more GPU time on distant surfaces.
+Run the same Monte Carlo input and clock with `--road-filter quality`. The WRC picker offers Off, 2, 4 and Quality. Two remains the default. Quality samples both principal directions of a perspective pixel's projected footprint. At 1× it uses 2 by 2 to 8 by 4 samples on active footprints. The minimum width tapers off as the surface approaches the camera. At higher scales the cap is 16 by 8 with no minimum width. The filter uses the current frame alone and can cost more GPU time on distant surfaces.
 
 A lower reversal score alone cannot prove that a moving image is free of visible shimmer. Retain the same load state, clock, camera, scale, viewport and field numbers, and compare the following separately.
 
 * Run `python tests/road_residual.py REFERENCE BASELINE QUALITY` against a synchronized denser texture reference. Keep the same footprint and exclusions, increase density to 2 samples per texel and raise caps to 32 by 16. This reference has the same geometric sampling limitations as the test shader.
-* Run `python tests/road_supersample.py RAW_4X BASELINE QUALITY` with 2048×2040 fields from a separate 4× run at the same camera pose. The script compares a 4×4 block average with the 512×510 fields. Treat geometry coverage and subpixel alignment differences as part of this comparison. Never mix widescreen captures with 4:3.
+* Run `python tests/road_supersample.py --centered RAW_4X BASELINE QUALITY` with 2048×2040 fields from a separate 4× run at the same camera pose. For perspective triangles the 1× sample lies on the integer pixel grid. The reference integrates one pixel around this coordinate with half weight at each endpoint. Without the flag the historical 4×4 block average is shifted by 0.375 native pixels along each axis. Sprites use a separate alignment rule. Never mix widescreen captures with 4:3.
 * Check the luma change error between adjacent fields, its 99th percentile and maximum, and the spatial error. An image that loses texture detail can score well on reversal alone. Inspect the road near the bumper, the bend, distant foliage, boundary tape, shadow, paint, text and gauges during motion. Repeat on other stages and in a replay.
 * Measure speed without saving fields. Verify 50 Hz game time, elapsed audio and recovery after pauses. Keep performance separate from visual acceptance.
 
 The visual goal is **no visible shimmer during motion**. A short sequence with smaller numerical errors is a regression check only. No full-stage acceptance has been recorded.
+
+### Monte Carlo SS1, fields 5793–5806
+
+The table gives the mean absolute error in luma change between adjacent fields against the centered 4× reference. Lower is better. The previous Quality filter broadened the footprint to at least one texel. That reduced the reversal score near the car but lost detail there. The current version tapers this width and retains at least two samples per active axis at 1×.
+
+| Patch | Off | Previous Quality | Current Quality |
+|---|---:|---:|---:|
+| Near asphalt | 3.140 | 3.594 | 2.653 |
+| Road | 6.148 | 3.004 | 2.731 |
+| Bend | 14.323 | 5.928 | 4.318 |
+| Shadow edge | 2.877 | 2.315 | 2.274 |
+| Paint | 1.084 | 0.843 | 0.849 |
+
+Use `--locate` with `--centered` to print the field and location of each peak. The old filter rejected the entire footprint when it touched a clamp boundary. Quality at 1× now lets the sampler clamp each tap. At (276,141) on fields 5799 and 5800 the old luma values were 97 and 218. The new values are 152 and 151. The largest bend residual fell from 106 to 46 levels, now at (240,148) between fields 5803 and 5804. The shadow coverage test below measures a separate failure. The largest shadow-edge residual remains 62 at (170,462) between 5800 and 5801.
+
+The embedded shader matched all 14 candidate fields byte for byte in each of the two tested modes. At native scale the two-tap filter also lets the sampler clamp each tap. The peak road residual fell from 50 to 33 there, but the bend peak stayed at 97. Use Quality for that scene if the GPU can sustain the workload.
+
+The final native Vulkan runs on the RTX 4070 without field capture averaged 49.92 FPS (529 intervals, 20.11 ms p99, 20.49 ms peak) in Quality and 49.89 FPS (20.17 ms p99, 37.24 ms peak) with two taps. Neither run exhausted the audio queue.
 
 ## Separate the shadow from the road
 
@@ -24,6 +42,8 @@ The car shadow uses subtractive blending and a depth comparison. Some projected 
 At 4× with two filter taps, the old behavior gave 42,763 events, including 17,884 in the worst field. The corrected test shader gave 6,719 and 753 respectively. At 1× disabling the original tolerance raised the total from 346 to 2,701. Disabling deinterlacing produced identical bytes across all 14 native fields in this scene. Recheck other cameras and stages before drawing a wider conclusion.
 
 The interior check requires a full neighborhood of darkened samples extending one native pixel in each direction in both neighboring fields. On the rebuilt 4× runner, 24,328 interior events fell to 11. All 11 retained eight levels of green-channel darkening against the paired control. The count with no measurable darkening fell from 24,317 to zero. This test excludes moving boundaries and cannot prove that the entire stage has no visible shimmer.
+
+The final paired runs measured zero complete interior dropouts at 1× Quality and 4× with two taps. At 1× the dark/light/dark counter including moving edges still recorded 373 events. At (170,462), the green channel went 48 → 16 → 64 over fields 5799–5801. With the projection removed, the same sample went 120 → 16 → 120. That transient survives removal of the shadow. Check geometry coverage there before changing depth tolerance again.
 
 ## Other sampling options
 

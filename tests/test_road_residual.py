@@ -3,8 +3,23 @@ import sys
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from road_residual import difference
+from road_residual import difference, worst_transition
 from road_shadow import coverage, interior_dropouts
+from road_supersample import kernel
+
+
+class SupersampleGrid(unittest.TestCase):
+    def test_centered_reference_does_not_shift_a_ramp(self):
+        samples = kernel(4, True)
+        total = sum(w for x,y,w in samples)
+        self.assertEqual(total,64)
+        self.assertEqual(sum((60+2*x+3*y)*w for x,y,w in samples),60*total)
+        self.assertEqual(kernel(1, True),[(0,0,1)])
+
+    def test_old_offset_reproducible(self):
+        self.assertEqual(kernel(4, False),[(x,y,1) for y in range(4) for x in range(4)])
+        with self.assertRaises(ValueError):
+            kernel(3, True)
 
 
 class ShadowCoverage(unittest.TestCase):
@@ -27,6 +42,11 @@ class ShadowCoverage(unittest.TestCase):
 
 
 class RoadResidual(unittest.TestCase):
+    def test_find_the_first_bad_transition_amid_normal_motion(self):
+        ref = [[0,0],[150,10],[0,20],[101,30]]
+        actual = [[0,0],[150,10],[0,80],[101,30]]
+        self.assertEqual(worst_transition(ref,actual),(1,1))
+
     def test_motion_common_to_both_sequences_cancels(self):
         motion = [[40,100],[100,40],[40,100]]
         self.assertEqual(difference(motion,motion),(0,0,0,0))

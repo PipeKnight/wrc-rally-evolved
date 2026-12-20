@@ -31,7 +31,7 @@
 +    // Limits alone cannot tell us whether the driver still has space.
 +    wgpuDevicePushErrorScope(g_device, WGPUErrorFilter_OutOfMemory);
 +    pending.vram = make_buffer(scratch / 2, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
-+    pending.scratch = make_buffer(scratch, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
++    pending.scratch = make_buffer(scratch, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
 +    pending.readback = make_buffer(scratch / 2, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
 +    if (!scope_ok() || !pending.vram || !pending.scratch || !pending.readback ||
 +        os::env("PS2_TEST_REJECT_ULTRA") == "1") {
@@ -243,7 +243,36 @@
      if (new_scale == g_scale || g_mode == Mode::off || !g_device) {
          ps2::set_video_scale(g_scale);
          return;
-@@ -6518,6 +6644,32 @@
+@@ -6499,9 +6625,27 @@
+         }
+     }
+ #endif
++    // Resolve the previous sample zero and expand it on the device. Leave
++    // instrumentation, custom shaders and the Auto Scale path untouched.
++    bool expand = false;
++    if (new_scale >= 6 && !stat::g_on && !g_tex_overrides_enabled &&
++        !g_tex_dump_enabled && os::env("PS2_GS_SHADER").empty()) {
++        const auto mode = os::env("PS2_GPU_SCALE_COPY");
++        expand = mode == "1";
++#ifdef _WIN32
++        if (mode.empty() && g_vendor_id == 0x10de) {
++            WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
++            if (wgpuAdapterGetInfo(g_adapter, &info) == WGPUStatus_Success) {
++                expand = info.adapterType == WGPUAdapterType_DiscreteGPU &&
++                    (info.backendType == WGPUBackendType_D3D12 || info.backendType == WGPUBackendType_Vulkan);
++                wgpuAdapterInfoFreeMembers(info);
++            }
++        }
++#endif
++    }
+     std::vector<std::uint32_t> base_vram;
+     WGPUBuffer resolved = nullptr;
+-    if (on_device) {
++    if (on_device || expand) {
+         // Resolve exactly as download() would. Retain the old scratch buffer
+         // until its contents have been queued for the new native VRAM.
+         flush_all();
+@@ -6518,6 +6662,32 @@
      drop_stream();
      // the depth round trip's copies stay: each knows its scale, so a read still gives the game its bytes and a put-back at the new scale is refused
  
@@ -276,7 +305,16 @@
      g_scale = new_scale;
      ps2::set_video_scale(g_scale);
      g_copy_words = (1u << 20) * g_scale * g_scale;
-@@ -6537,7 +6689,9 @@
+@@ -6526,7 +6696,7 @@
+     g_strips = tiles::strips() != 0;
+ 
+     if (g_vram) wgpuBufferRelease(g_vram);
+-    if (g_scratch && !on_device) wgpuBufferRelease(g_scratch);
++    if (g_scratch && !on_device && !expand) wgpuBufferRelease(g_scratch);
+     // Releasing active 2x programs here can block the first native frame.
+     // Park one set after draining submissions. The prepared native set
+     // replaces the empty slots below. A later manual change releases it.
+@@ -6537,7 +6707,9 @@
          std::fprintf(stderr, "[gpu] Auto scale retained previous programs\n");
      }
      if (g_readback) wgpuBufferRelease(g_readback);
@@ -287,7 +325,7 @@
          g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
          g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
          g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
-@@ -6564,8 +6718,6 @@
+@@ -6564,19 +6736,21 @@
          native_programs.exchange();
          native_programs.clear();
          std::fprintf(stderr, "[gpu] Auto scale reused native programs\n");
@@ -296,7 +334,25 @@
      }
  
      g_have_previous = false;
-@@ -6598,7 +6750,7 @@
+-    if (on_device) {
+-        copy_buffer(resolved, 0, g_vram, 0, kMemorySize);
++    if (on_device || expand) {
++        copy_buffer(resolved, 0, expand ? g_scratch : g_vram, 0, kMemorySize);
++        if (expand) {
++            dispatch_linear(kResolve, g_copy_words, push_params({0x80000000u}));
++            submit();
++        }
+         wgpuBufferRelease(resolved);
+         // Same invalidation as write_state() for a native image with no CLUT change.
+         ++g_picture_epoch;
+         dec_reset();
+         std::fill(std::begin(g_rendered), std::end(g_rendered), false);
+-        std::fprintf(stderr, "[gpu] Auto scale resolved VRAM on device\n");
++        std::fprintf(stderr, expand ? "[gpu] expanded VRAM on device\n" : "[gpu] Auto scale resolved VRAM on device\n");
+     } else {
+         write_state(base_vram, 1, {});
+     }
+@@ -6598,7 +6772,7 @@
  }
  
  void apply_pending_scale() {
@@ -328,7 +384,7 @@
                      s.fpsm == 0u && s.zpsm == 0x30u && s.fbmsk == 0x7F000000u &&
                      has(s, F_TME) && has(s, F_ABE) && mode(s, 12u, 8u) == 0x46u &&
                      s.tpsm == 0u && s.tbp != s.fbp && s.tw == s.th && (s.tw == 7u || s.tw == 8u);
-@@ -1210,32 +1210,51 @@
+@@ -1210,32 +1210,62 @@
      return true;
  }
  
@@ -340,14 +396,22 @@
 -    if (!ROAD_AF || !has(s, F_TME) || has(s, F_FST) || upscaled_source || has(s, F_ABE) || s.tbp == s.fbp ||
 -        abs(t.z) < 0.000001 || (a.z == b.z && a.z == c.z) || s.tw < 5u || s.th < 5u) { return zero; }
 +// Compute the major axis of the local texel footprint from the STQ Jacobian.
-+// Leave sprites, UI, blended decals, clamped regions and render targets alone.
++// A region clamp is enforced on each bilinear tap by texel_x/texel_y.
++// A region repeat is a tile only when the mask is contiguous and the origin aligned.
++fn af_region(m: u32, mn: u32, mx: u32, size: u32) -> bool {
++    if (m < 2u) { return true; }
++    if (m == 2u) { return mx >= mn + 31u && mx < size; }
++    return mn >= 31u && (mn & (mn + 1u)) == 0u && (mn & mx) == 0u && (mn | mx) < size;
++}
++
 +fn af_axis(s: Setup, t: vec4<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>,
 +           dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
 +    let zero = vec4<f32>(0.0);
 +    if (AF_TAPS == 0u || !has(s, F_TME) || has(s, F_FST) || upscaled_source ||
 +        (has(s, F_ABE) && (AF_TAPS != 1u || (s.tpsm != PSMT8 && s.tpsm != PSMT4))) ||
 +        s.tbp == s.fbp || abs(t.z) < 0.000001 || (a.z == b.z && a.z == c.z) ||
-+        s.tw < 5u || s.th < 5u || mode(s, 24u, 2u) > 1u || mode(s, 26u, 2u) > 1u) { return zero; }
++        s.tw < 5u || s.th < 5u || !af_region(mode(s, 24u, 2u), s.minu, s.maxu, 1u << s.tw) ||
++        !af_region(mode(s, 26u, 2u), s.minv, s.maxv, 1u << s.th)) { return zero; }
      let texels = vec2<f32>(f32(1u << s.tw), f32(1u << s.th));
      let uv = t.xy / t.z;
      let scale = texels / (t.z * f32(SCALE));
@@ -376,11 +440,14 @@
 +        let raw = select(vec2<f32>(xy, hi - diag.x), vec2<f32>(hi - diag.y, xy), d >= 0.0);
 +        var dir = vec2<f32>(1.0,0.0);
 +        if (gap > 0.00001) { dir = normalize(raw); }
-+        let floor_width = select(0.0, 1.0, SCALE == 1u);
++        // Taper broadening off as the surface approaches the camera.
++        let floor_width = select(0.0, smoothstep(0.5, 2.0, hi), SCALE == 1u);
 +        let major = dir * min(24.0, max(floor_width, sqrt(hi)));
 +        let minor = vec2<f32>(-dir.y, dir.x) * min(10.0, sqrt(max(floor_width, hi - gap)));
 +        let edge = min(uv, 1.0 - uv) * texels;
-+        if (any((edge < (abs(major) + abs(minor)) * 0.5 + 0.5) & vec2<bool>(mode(s, 24u, 2u) != 0u, mode(s, 26u, 2u) != 0u))) { return zero; }
++        // At native resolution a hard edge cutoff toggled the filter on road markings.
++        // Let each tap honor the texture's clamp instead.
++        if (SCALE > 1u && any((edge < (abs(major) + abs(minor)) * 0.5 + 0.5) & vec2<bool>(mode(s, 24u, 2u) == 1u, mode(s, 26u, 2u) == 1u))) { return zero; }
 +        return vec4<f32>(major,minor);
 +    }
 +    let lo = max(1.0, hi - gap);
@@ -394,7 +461,7 @@
 -}
 -
 -fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, axis: vec2<f32>) {
-+    if (any((edge < abs(axis) * 0.5 + 0.5) & vec2<bool>(mode(s, 24u, 2u) != 0u, mode(s, 26u, 2u) != 0u))) { return zero; }
++    if (SCALE > 1u && any((edge < abs(axis) * 0.5 + 0.5) & vec2<bool>(mode(s, 24u, 2u) == 1u, mode(s, 26u, 2u) == 1u))) { return zero; }
 +    return vec4<f32>(axis, 0.0, 0.0);
 +}
 +
@@ -402,7 +469,7 @@
      let ux = u32(x);
      let uy = u32(y);
      let z = select(min(at.z, s.zmax), at.z, NATIVE32 != 0u);
-@@ -1308,15 +1327,39 @@
+@@ -1308,15 +1338,40 @@
                      lv = nv * f32(1u << l.th);
                  }
              }
@@ -418,8 +485,9 @@
 +            if (AF_TAPS == 1u) {
 +                let grid = axis / f32(1u << n);
 +                let density = select(1.5, 1.25, SCALE == 1u);
-+                let ucount = u32(clamp(ceil(length(grid.xy) * density), 1.0, select(16.0, 8.0, SCALE == 1u)));
-+                let vcount = u32(clamp(ceil(length(grid.zw) * density), 1.0, select(8.0, 4.0, SCALE == 1u)));
++                let min_grid = select(1.0, 2.0, SCALE == 1u && any(grid != vec4<f32>(0.0)));
++                let ucount = u32(clamp(ceil(length(grid.xy) * density), min_grid, select(16.0, 8.0, SCALE == 1u)));
++                let vcount = u32(clamp(ceil(length(grid.zw) * density), min_grid, select(8.0, 4.0, SCALE == 1u)));
 +                if (ucount * vcount > 1u) {
 +                    l.flags = l.flags | F_BILINEAR;
 +                    var accum = vec4<u32>(0u);
@@ -450,7 +518,7 @@
              }
              if (i == 0u) {
                  t = c;
-@@ -1487,7 +1530,7 @@
+@@ -1487,7 +1542,7 @@
      // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource)
      let kind = data[p + 1u] & 0xFFu;
      upscaled_source = (data[p + 1u] & 0x100u) != 0u;
@@ -459,7 +527,7 @@
      var at: Attr;
      sharp_sprite = false;
      switch kind {
-@@ -1585,7 +1628,7 @@
+@@ -1585,7 +1640,7 @@
              let t2 = vertex_tex(p, 2u);
              var t = weighted4(t0, t1, t2, w0, w1, w2);
              t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
@@ -468,7 +536,24 @@
              at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
          }
          case 1u {
-@@ -1799,7 +1842,7 @@
+@@ -1761,7 +1816,15 @@
+ 
+ @compute @workgroup_size(64)
+ fn resolve(@builtin(global_invocation_id) gid: vec3<u32>) {
+-    let i = prm(0u) + gid.x + gid.y * 64u * 1024u;
++    let index = gid.x + gid.y * 64u * 1024u;
++    // A native image is exactly 1M words. The flag is outside all VRAM offsets.
++    if (prm(0u) == 0x80000000u) {
++        if (index < 1048576u * SCALE * SCALE) {
++            atomicStore(&vram[index], scratch[index / (SCALE * SCALE)]);
++        }
++        return;
++    }
++    let i = prm(0u) + index;
+     if (i >= 1048576u) {
+         return;
+     }
+@@ -1799,7 +1862,7 @@
      let t2 = vertex_tex(p, 2u);
      var t = weighted4(t0, t1, t2, w0, w1, w2);
      t.w = bary1(t0.w, t1.w, t2.w, w1, w2);

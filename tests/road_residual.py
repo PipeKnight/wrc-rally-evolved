@@ -25,6 +25,22 @@ def difference(reference, candidate):
     return rms, mean(changes), changes[int(0.99*len(changes))], max(changes)
 
 
+def worst_transition(reference, candidate):
+    """Return field and pixel offsets for the first largest change error."""
+    if len(reference) != len(candidate) or len(reference) < 2:
+        raise ValueError('Two aligned sequences required')
+    best = -1
+    for i in range(len(reference)-1):
+        for j,(r,s,a,b) in enumerate(zip(reference[i],reference[i+1],
+                                         candidate[i],candidate[i+1],strict=True)):
+            error = abs((s-r)-(b-a))
+            if error>best:
+                best,location = error,(i,j)
+    if best<0:
+        raise ValueError('Empty crop')
+    return location
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('reference', type=Path)
