@@ -131,17 +131,20 @@
                      !g_live && !hw::enabled() && mip_offset == 0xFFFFFFFFu;
      if (native32) {
          for (std::size_t i = 0; i < b.setups.size(); i += kSetupWords) {
-@@ -3030,7 +3048,8 @@
+@@ -3030,8 +3048,10 @@
              }
          }
      }
 -    // Mixed batches and small batches use the general native-scale program.
-+    // The triangle-only shader assumes native sample positions. Keep
-+    // the regular coverage and interpolation code for every scaled batch.
-     const bool native_tri = native32 && g_raster_native_tri[0] && b.only_triangles && prims >= 64;
+-    const bool native_tri = native32 && g_raster_native_tri[0] && b.only_triangles && prims >= 64;
++    // The short triangle path has no sprite, atlas or feedback handling.
++    // Reject the whole batch when any of its primitives needs that handling.
++    const bool native_tri = native32 && g_raster_native_tri[0] && b.only_triangles &&
++                            (g_scale == 6 || prims >= 64);
      g_commands.push_back({kRaster, std::min(groups, 1024u), (groups + 1023) / 1024, param, mip_offset != 0xFFFFFFFFu, lists.strips || g_split, native32, native_tri});
      g_shape_params.push_back(param);
-@@ -4979,6 +4998,105 @@
+     if (job) {  // the helper has the records; the slots wait for its numbers
+@@ -4979,6 +4999,105 @@
  };
  static NativePrograms native_programs;
  
@@ -247,7 +250,7 @@
  bool init(Mode m) {
      if (m == Mode::off) return false;
      if (const std::string v = os::env("PS2_BATCH_LOG"); !v.empty()) {
-@@ -5070,7 +5188,7 @@
+@@ -5070,7 +5189,7 @@
              g_bench.reps = std::clamp<unsigned long long>(reps, 1, 500);
          }
      }
@@ -256,7 +259,7 @@
      ps2::set_video_scale(g_scale);
  #ifdef _WIN32
      // Reuse the native-scale Vulkan kernels only on the tested DXC path.
-@@ -5109,6 +5227,11 @@
+@@ -5109,6 +5228,11 @@
  #endif
      g_scale_edges = os::env("PS2_SCALE_EDGES") != "0";
      g_copy_words = (1u << 20) * g_scale * g_scale;
@@ -268,7 +271,7 @@
      if (const int tile = std::atoi(os::env("PS2_TILE").c_str()); tile == 4 || tile == 8 || tile == 16) g_tile = tile;
      g_native_tile_bounds = g_intel_vulkan && !hw::enabled() && os::env("PS2_GS_TILE_BOUNDS") != "0";
      g_strips = os::env("PS2_GPU_STRIPS") == "1";
-@@ -5124,7 +5247,7 @@
+@@ -5124,7 +5248,7 @@
      g_split = (strips_env == "2" || split_intel_default) && (g_tile == 4 || g_tile == 8) && !hw::enabled();
      g_split_why = split_intel_default ? "Intel default; PS2_GPU_STRIPS=0 turns it off" : "PS2_GPU_STRIPS=2";
      g_field_words = (1u << 19) * g_scale * g_scale;
@@ -277,7 +280,7 @@
      std::vector<std::uint32_t> tables;
      swizzle_tables(tables);
      g_swizzle = tables;
-@@ -5132,7 +5255,7 @@
+@@ -5132,7 +5256,7 @@
      g_tables = make_buffer(tables.size() * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
      wgpuQueueWriteBuffer(g_queue, g_tables, 0, tables.data(), tables.size() * 4);
      g_clut = make_buffer(static_cast<std::uint64_t>(kClutSlots) * kClutEntries * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
@@ -286,7 +289,7 @@
      g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
      init_tex_overrides();
      const std::uint64_t decoded_words = static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + (g_tex_overrides_enabled ? kDecodedOverrideWords : 0);
-@@ -5143,7 +5266,7 @@
+@@ -5143,7 +5267,7 @@
      g_dec_stat = !os::env("PS2_DECODE_CACHE_STAT").empty();
      dec_reset();
      g_cache_copy.assign(kCacheWords, 0);
@@ -295,7 +298,7 @@
      native_buffers.clear();
  #ifdef _WIN32
      if (g_scale == 2 && g_prime_startup_uploads && !hw::enabled() && !hwcache::g_on &&
-@@ -5190,7 +5313,47 @@
+@@ -5190,7 +5314,47 @@
          if (!native_programs.ready) native_programs.clear();
          else std::fprintf(stderr, "[gpu] Auto scale prepared native programs\n");
      }
@@ -344,7 +347,7 @@
      ensure_capacity();
      if (hw::enabled() && !g_bench.configured && os::env("PS2_GPU_HW_LIVE") != "0") {  // PS2_GPU_HW=1 without the bench draws the running game's plain shapes on the card
          hw::Context hc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_cache, g_layout, {}, kUpload, kLoadClut, kRaster, kDecode, kSnapshot, g_scale, nullptr, bytes_of_vram(), kGsShader};
-@@ -5273,14 +5436,21 @@
+@@ -5273,14 +5437,21 @@
  #endif
      // a shader loaded with PS2_GS_SHADER may lack the later constants; TILE, EXPLICIT_FMA, SHARP, EDGE_CLAMP and HAS_MIP are listed only when it declares them
      const bool has_tile = shader_text.empty() || shader_text.find("override TILE") != std::string::npos;
@@ -370,7 +373,7 @@
      const bool has_mip = shader_text.empty() || shader_text.find("override HAS_MIP") != std::string::npos;
      const bool has_sharp = shader_text.empty() || shader_text.find("override SHARP") != std::string::npos;
      const bool has_edges = shader_text.empty() || shader_text.find("override EDGE_CLAMP") != std::string::npos;
-@@ -5323,11 +5493,12 @@
+@@ -5323,11 +5494,12 @@
          };
          set(native32, "NATIVE32", native_tri ? 2.0 : 1.0);
          set(true, "SCALE", static_cast<double>(scale));
@@ -384,7 +387,7 @@
          set(road_options && entry == kRaster, "MIP_MODE", static_cast<double>(mip_mode));
          set(has_mip, "HAS_MIP", mip ? 1.0 : 0.0);
          set(has_strips, "STRIPS", strips && !g_split ? 1.0 : 0.0);  // (the plain programs get false and TILE rows)
-@@ -5388,9 +5559,9 @@
+@@ -5388,9 +5560,9 @@
      const auto build_base = [&]() {
          for (int i = 0; i < kPipelines; ++i) {
              g_pipelines[i] = make_pipeline(i, false);
@@ -397,7 +400,7 @@
          return true;
      };
      bool base_ok = false;
-@@ -5410,12 +5581,26 @@
+@@ -5410,12 +5582,26 @@
          release_module();
          return false;
      }
@@ -426,16 +429,22 @@
          } else {
              for (auto &pipeline : g_raster_native32) {
                  if (pipeline) wgpuComputePipelineRelease(pipeline);
-@@ -5423,7 +5608,7 @@
+@@ -5423,12 +5609,12 @@
              }
          }
      }
 -    if (g_raster_native32[0] && os::env("PS2_GS_NATIVE_TRIANGLES") != "0" &&
-+    if (scale == 1 && g_raster_native32[0] && os::env("PS2_GS_NATIVE_TRIANGLES") != "0" &&
++    if ((scale == 1 || scaled_full32) && g_raster_native32[0] && os::env("PS2_GS_NATIVE_TRIANGLES") != "0" &&
          (shader_text.empty() || shader_text.find("NATIVE32 == 2u") != std::string::npos)) {
          g_raster_native_tri[0] = make_pipeline(kRaster, false, false, true, true);
          if (strips) g_raster_native_tri[1] = make_pipeline(kRaster, false, true, true, true);
-@@ -5449,7 +5634,7 @@
+         if (g_raster_native_tri[0] && (!strips || g_raster_native_tri[1])) {
+-            std::fprintf(stderr, "[gpu] native-scale triangle-only specialization\n");
++            std::fprintf(stderr, "[gpu] %dx triangle-only specialization\n", scale);
+         } else {
+             for (auto &pipeline : g_raster_native_tri) {
+                 if (pipeline) wgpuComputePipelineRelease(pipeline);
+@@ -5449,7 +5635,7 @@
      // of live audio. Ordinary menu boots can overlap compilation with the intro.
      const auto warm_mip = os::env("PS2_GS_WAIT_MIP");
      if (has_mip && warm_mip != "0" &&
@@ -444,7 +453,7 @@
          g_raster_mip_thread && g_raster_mip_thread->joinable()) {
          g_raster_mip_thread->join();
          g_raster_mip_ready.store(true, std::memory_order_release);
-@@ -5514,6 +5699,23 @@
+@@ -5514,6 +5700,23 @@
          miny = box[1];
          maxx = box[2];
          maxy = box[3];
@@ -468,16 +477,27 @@
          break;
      }
      case 6: {
-@@ -5721,7 +5923,7 @@
+@@ -5721,7 +5924,18 @@
      rec[2] = static_cast<std::uint32_t>(minx) | (static_cast<std::uint32_t>(miny) << 16);
      rec[3] = static_cast<std::uint32_t>(maxx) | (static_cast<std::uint32_t>(maxy) << 16);
      const bool fresh_batch = b.prims.empty();
 -    b.only_triangles &= (rec[1] & kKindMask) == 0;
 +    b.only_triangles &= (rec[1] & (kKindMask | kStripCoverage)) == 0;
++    if (g_scale == 6 && b.only_triangles && g_raster_native_tri[0]) {
++        // Match shade_at's scaled rectangle test. A horizontal and a vertical
++        // edge at constant Z need native-centre coverage and clamped texels.
++        if (rec[1] & kUpscaledSource) {
++            b.only_triangles = false;
++        } else if ((flags & 2u) && v[0].z == v[1].z && v[1].z == v[2].z) {
++            const bool flat = v[0].y == v[1].y || v[1].y == v[2].y || v[2].y == v[0].y;
++            const bool upright = v[0].x == v[1].x || v[1].x == v[2].x || v[2].x == v[0].x;
++            if (flat && upright) b.only_triangles = false;
++        }
++    }
      b.prims.append(rec, kPrimWords);
      // Every kStreamStep shapes of a big batch go to the tile helper at once (tiles.hpp), so its lists are mostly built when the batch ends.
      if (const std::size_t words = b.prims.size(); words % (kPrimWords * tiles::kStreamStep) == 0) {
-@@ -6473,7 +6675,12 @@
+@@ -6473,7 +6687,12 @@
  std::uint32_t scale() { return g_scale; }
  
  void set_scale(std::uint32_t new_scale) {
@@ -491,7 +511,7 @@
      if (new_scale == g_scale || g_mode == Mode::off || !g_device) {
          ps2::set_video_scale(g_scale);
          return;
-@@ -6499,9 +6706,27 @@
+@@ -6499,9 +6718,27 @@
          }
      }
  #endif
@@ -520,7 +540,7 @@
          // Resolve exactly as download() would. Retain the old scratch buffer
          // until its contents have been queued for the new native VRAM.
          flush_all();
-@@ -6518,6 +6743,32 @@
+@@ -6518,6 +6755,32 @@
      drop_stream();
      // the depth round trip's copies stay: each knows its scale, so a read still gives the game its bytes and a put-back at the new scale is refused
  
@@ -553,7 +573,7 @@
      g_scale = new_scale;
      ps2::set_video_scale(g_scale);
      g_copy_words = (1u << 20) * g_scale * g_scale;
-@@ -6526,7 +6777,7 @@
+@@ -6526,7 +6789,7 @@
      g_strips = tiles::strips() != 0;
  
      if (g_vram) wgpuBufferRelease(g_vram);
@@ -562,7 +582,7 @@
      // Releasing active 2x programs here can block the first native frame.
      // Park one set after draining submissions. The prepared native set
      // replaces the empty slots below. A later manual change releases it.
-@@ -6537,7 +6788,9 @@
+@@ -6537,7 +6800,9 @@
          std::fprintf(stderr, "[gpu] Auto scale retained previous programs\n");
      }
      if (g_readback) wgpuBufferRelease(g_readback);
@@ -573,7 +593,7 @@
          g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
          g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
          g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
-@@ -6564,19 +6817,21 @@
+@@ -6564,19 +6829,21 @@
          native_programs.exchange();
          native_programs.clear();
          std::fprintf(stderr, "[gpu] Auto scale reused native programs\n");
@@ -600,7 +620,7 @@
      } else {
          write_state(base_vram, 1, {});
      }
-@@ -6598,7 +6853,7 @@
+@@ -6598,7 +6865,7 @@
  }
  
  void apply_pending_scale() {

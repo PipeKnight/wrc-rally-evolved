@@ -1,5 +1,33 @@
 # Road detail and temporal checks
 
+## 6× triangle rendering
+
+The Windows 6× renderer can now use a shorter program for triangle batches
+on discrete NVIDIA adapters using Direct3D 12 or Vulkan. This reuses the
+32-bit color and depth checks. Mip tables, scan masks, sprites, scaled
+texture feedback and textured rectangle halves still use the general
+path. A rectangle can look like a pair of triangles, but its edge pixels
+need different sampling to avoid seams. The shader cache keeps the extra
+program with the other 6× shaders. Set `PS2_GS_NATIVE_TRIANGLES=0` before
+launch to compare against the ordinary 32-bit path.
+
+On an RTX 4070, compare a Monte Carlo SS1 replay with the switch disabled
+and enabled. Capture raw 3072×3060 PPMs from the same clock, state and
+controller input. All 72 pairs matched byte for byte in these checks.
+
+| API | Road taps | PAL fields | Scene |
+|---|---|---|---|
+| Direct3D 12 | 2 | 54834–54854 | House |
+| Vulkan | 2 | 5793–5807 | Bend |
+| Direct3D 12 | 4 | 5793–5807 | Bend |
+| Vulkan | 4 | 54834–54854 | House |
+
+For timing, disable frame capture. In two short two-tap comparisons the
+mean rose from 24.41 to 29.74 FPS on Direct3D 12 and from 31.44 to 34.10
+on Vulkan. Host load varied between runs. On Vulkan the slowest interval
+increased from 142 to 229 ms. Both APIs still stretched audio to follow
+game speed. Choose a lower scale if real-time driving is the priority.
+
 ## Roadside post shadows at native resolution
 
 Monte Carlo uses narrow textured triangles for shadows beside roadside posts.
