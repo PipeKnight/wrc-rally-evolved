@@ -1,5 +1,11 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.22
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.22)
+
+Choose 6× Ultra or 8× Extreme for higher internal resolution. The new road and mip filtering options help tune texture detail at a distance. The renderer checks GPU limits, warms up shaders and can return to 1× if a high scale fails. Windows setup also checks and repairs cached launcher files. Road filtering now follows matching texture seams and preserves distant road markings. Changes to the car shadow and smoke reduce flashing on Monte Carlo SS1. The Quality filter costs more GPU time. Some shimmer can still appear in motion. Eligible 6× scenes on discrete NVIDIA GPUs use a faster rendering path on Windows. The controls screen also shows driving hints.
+
 ## Changes in v0.2.21
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.21)
