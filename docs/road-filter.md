@@ -63,6 +63,10 @@ The first test requires a visible baseline flash and compares mean green levels 
 | 1× two taps | 7.92 → 1.25 | 7.55 → 1.63 | 147.58 → 147.53 |
 | 1× Quality | 7.86 → 1.26 | 7.57 → 1.68 | 147.36 → 147.30 |
 | 4× two taps | 7.99 → 1.29 | 7.52 → 1.61 | 148.15 → 148.10 |
+| 6× two taps | 8.00 → 1.29 | 7.51 → 1.63 | 148.25 → 148.20 |
+| 8× two taps | 8.00 → 1.29 | 7.49 → 1.63 | 148.29 → 148.24 |
+
+At 6× and 8× the controls used the same updated shader, with only the smoke fade or only the car shadow projection disabled. In the 21-field braking clip, 24 and 47 interior samples respectively crossed the ten-level threshold. All retained measurable darkening. These counts refer to individual high-resolution samples. They cannot be compared directly across scales or interpreted as visible flashes. Full-field readback on every frame stalls the GPU, so these captures are unsuitable for frame-rate comparisons.
 
 Paired controls before and after the change found zero complete interior projection dropouts at 1× Quality and 4× two taps. After the change, five and eleven samples respectively still crossed the ten-level threshold. The test measures this particular flash and cannot establish the absence of shimmering across the whole game. Two separate 1× Quality runs with capture disabled averaged 49.83 and 49.91 FPS over 545 and 855 intervals, with p99 frame times of 21.01 and 20.72 ms and zero audio underruns.
 
