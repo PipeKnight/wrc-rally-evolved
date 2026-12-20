@@ -45,6 +45,27 @@ The interior check requires a full neighborhood of darkened samples extending on
 
 The final paired runs measured zero complete interior dropouts at 1× Quality and 4× with two taps. At 1× the dark/light/dark counter including moving edges still recorded 373 events. At (170,462), the green channel went 48 → 16 → 64 over fields 5799–5801. With the projection removed, the same sample went 120 → 16 → 120. That transient survives removal of the shadow. Check geometry coverage there before changing depth tolerance again.
 
+## A flash across the shadow and car at 16:32.20
+
+The house and fence in Monte Carlo SS1 give a second reproducible case. Start from the private checkpoint at field 54812, brake in chase view and collect fields 54834 through 54854. Keep the driver's inputs and clock identical. The green channel in a patch of asphalt inside the projection dropped from 28.2 to 20.4 in a single field. With the projection disabled it still dropped from 77.1 to 71.7. Turning off fog or changing AF did not isolate the flash. Removing only the 64 by 64 indexed smoke layer did. At 54843 a faint sprite covered the road and trunk at once. It disappeared at 54844.
+
+The WRC shader now fades the contribution of these translucent particles near the camera. It uses the game's increasing depth convention. The fade starts at 2²³ and ends at 7 × 2²² in GS depth units. It affects the source-over blend weight only. Strong particles, the subtractive car shadow and writes of the original alpha retain their guest values. This is a visual adjustment specific to WRC. Check other particle effects that can share this render state, particularly other cameras in rain or dust.
+
+~~~text
+python tests/road_smoke.py 1 BEFORE AFTER
+python tests/road_shadow.py --fields 54834 54854 --roi 0 280 375 507 1 AFTER_WITHOUT_SHADOW AFTER
+~~~
+
+The first test requires a visible baseline flash and compares mean green levels per field on a shadow patch, the trunk and the plume over the hood. A missing plume fails. The second test uses an independent control from the same build with just the shadow projection suppressed.
+
+| Vulkan | Peak shadow step | Peak trunk step | Mean plume level |
+|---|---:|---:|---:|
+| 1× two taps | 7.92 → 1.25 | 7.55 → 1.63 | 147.58 → 147.53 |
+| 1× Quality | 7.86 → 1.26 | 7.57 → 1.68 | 147.36 → 147.30 |
+| 4× two taps | 7.99 → 1.29 | 7.52 → 1.61 | 148.15 → 148.10 |
+
+Paired controls before and after the change found zero complete interior projection dropouts at 1× Quality and 4× two taps. After the change, five and eleven samples respectively still crossed the ten-level threshold. The test measures this particular flash and cannot establish the absence of shimmering across the whole game. Two separate 1× Quality runs with capture disabled averaged 49.83 and 49.91 FPS over 545 and 855 intervals, with p99 frame times of 21.01 and 20.72 ms and zero audio underruns.
+
 ## Other sampling options
 
 Use `--road-filter off` to restore guest sampling, or `--road-filter 2` and `--road-filter 4` for lighter modes. The renderer also accepts `PS2_ROAD_AF=0`, `2`, `4` or `quality`. The two fixed-count modes estimate the major axis from the screen-space texture gradients across a perspective triangle. They use bilinear samples along that axis with a bounded offset when texels are smaller than a screen pixel. They follow the game's repeat addressing and skip sprites, flat UVs, constant-depth geometry, alpha blends including the projected car shadow, and upscaled render sources. They can affect opaque world textures other than the road.

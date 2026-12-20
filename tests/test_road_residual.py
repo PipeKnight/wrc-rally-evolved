@@ -4,7 +4,8 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from road_residual import difference, worst_transition
-from road_shadow import coverage, interior_dropouts
+from road_shadow import coverage, interior_dropouts, evaluate
+from road_smoke import check as smoke_check
 from road_supersample import kernel
 
 
@@ -22,7 +23,41 @@ class SupersampleGrid(unittest.TestCase):
             kernel(3, True)
 
 
+class SmokeFlash(unittest.TestCase):
+    def test_require_the_flash_and_preserve_the_plume(self):
+        fixed = [(20,31,147)]*21
+        before = fixed.copy()
+        before[9] = (28,38,148)
+        self.assertTrue(smoke_check(before,fixed))
+        self.assertFalse(smoke_check(fixed,fixed))
+        self.assertFalse(smoke_check(before,before))
+        self.assertFalse(smoke_check(before,[(20,31,74)]*21))
+        self.assertFalse(smoke_check(before,fixed[:-1]))
+
+
 class ShadowCoverage(unittest.TestCase):
+    def test_custom_clip_and_crop(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as root:
+            path = Path(root)
+            ref = path/'control'
+            ref.mkdir()
+            raw = b'P6\n512 510\n255\n' + b'\x80'*(512*510*3)
+            for n in range(54842,54845):
+                name = f'frame_{n}.ppm'
+                (ref/name).write_bytes(raw)
+                frame = bytearray(raw)
+                for y in range(410,413):
+                    for x in range(48,52):
+                        if n != 54843 or x != 50 or y != 411:
+                            frame[-(512*(510-y)-x)*3+1] = 32
+                (path/name).write_bytes(frame)
+            self.assertEqual(evaluate(ref,path,1,54842,54844,(48,410,52,413)),(1,1))
+            with self.assertRaises(ValueError):
+                evaluate(ref,path,1,54842,54843)
+            with self.assertRaises(ValueError):
+                evaluate(ref,path,1,54842,54844,(0,0,512,510))
+
     def test_interior_and_moving_edge(self):
         shadow = bytes([1]*9)
         hole = bytes([1]*4+[0]+[1]*4)

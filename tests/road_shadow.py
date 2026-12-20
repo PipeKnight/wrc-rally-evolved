@@ -19,16 +19,20 @@ def coverage(clear, normal, width, height, threshold=10):
     return sum(mask), holes, mask
 
 
-def read(path, scale):
+DEFAULT_ROI = (63,330,375,507)
+
+
+def read(path, scale, roi=DEFAULT_ROI):
     magic,size,limit,data = path.read_bytes().split(b'\n',3)
     w,h = 512*scale,510*scale
     if (magic,size,limit,len(data)) != (b'P6', f'{w} {h}'.encode(), b'255', 3*w*h):
         raise ValueError(f'Bad size or format at {path.name}')
     # Sample the sky above the car as a negative control for desync.
     sky = data[:3*w*64*scale]
-    roi = b''.join(data[3*(w*y+63*scale)+1:3*(w*y+375*scale):3]
-                   for y in range(330*scale,507*scale))
-    return sky,roi
+    left,top,right,bottom = roi
+    pixels = b''.join(data[3*(w*y+left*scale)+1:3*(w*y+right*scale):3]
+                      for y in range(top*scale,bottom*scale))
+    return sky,pixels
 
 
 def interior_dropouts(before, current, after, width, radius):
@@ -48,18 +52,23 @@ def interior_dropouts(before, current, after, width, radius):
     return count
 
 
-def evaluate(reference, folder, scale):
+def evaluate(reference, folder, scale, start=5793, end=5806, roi=DEFAULT_ROI):
+    left,top,right,bottom = roi
+    if not (0 <= left < right <= 512 and 64 <= top < bottom <= 510
+            and right-left >= 3 and bottom-top >= 3 and end-start >= 2 and start >= 0):
+        raise ValueError('Need three fields and a valid crop below the control area')
+    width,height = (right-left)*scale,(bottom-top)*scale
     fields = []
     weak_or_dark = []
     areas = []
     gaps = []
-    for frame in range(5793,5807):
+    for frame in range(start,end+1):
         name = f'frame_{frame:05d}.ppm'
-        control,a = read(reference/name,scale)
-        other,b = read(folder/name,scale)
+        control,a = read(reference/name,scale,roi)
+        other,b = read(folder/name,scale,roi)
         if control != other:
             raise ValueError(f'Negative control differs at {name}')
-        area, holes, mask = coverage(a,b,312*scale,177*scale)
+        area, holes, mask = coverage(a,b,width,height)
         areas.append(area/scale**2)
         gaps.append(holes)
         fields.append(mask)
@@ -69,23 +78,26 @@ def evaluate(reference, folder, scale):
     # A lit pixel between two dark fields can be real movement at a contour.
     flicker = [sum(x and not y and z for x,y,z in zip(*triplet))
                for triplet in zip(fields,fields[1:],fields[2:])]
-    core = [interior_dropouts(a,b,c,312*scale,scale)
+    core = [interior_dropouts(a,b,c,width,scale)
             for a,b,c in zip(fields,fields[1:],fields[2:])]
     # Keep the same dark neighbors. Count separately cases with no measurable
     # darkening at all, so quantized 8-level changes stay visible in the report.
-    lost = [interior_dropouts(a,b,c,312*scale,scale)
+    lost = [interior_dropouts(a,b,c,width,scale)
             for a,b,c in zip(fields,weak_or_dark[1:],fields[2:])]
     print(folder.name, 'area', round(min(areas)), round(max(areas)),
           'single-pixel gaps',sum(gaps), 'peak',max(gaps),
           'dark-light-dark',sum(flicker),'peak',max(flicker),
           'interior',sum(core),'peak',max(core),'no darkening',sum(lost))
+    return sum(core),sum(lost)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('scale',type=int,choices=[1,4])
+    parser.add_argument('scale',type=int,choices=[1,2,3,4,6,8])
+    parser.add_argument('--fields',type=int,nargs=2,default=(5793,5806),metavar=('FIRST','LAST'))
+    parser.add_argument('--roi',type=int,nargs=4,default=DEFAULT_ROI,metavar=('LEFT','TOP','RIGHT','BOTTOM'))
     parser.add_argument('no_shadow',type=Path)
     parser.add_argument('clips',type=Path,nargs='+')
     args=parser.parse_args()
     for folder in args.clips:
-        evaluate(args.no_shadow,folder,args.scale)
+        evaluate(args.no_shadow,folder,args.scale,*args.fields,args.roi)
