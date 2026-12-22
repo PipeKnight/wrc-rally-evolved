@@ -1,5 +1,11 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.23
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.23)
+
+At 2× and higher, small indexed HUD sprites that shrink their source textures can keep fine strokes inside each pixel. This does not replace the original fonts. Native-scale GPU readback now shares a submission with preceding draws when possible. The desktop runtime also gains stereo voice diagnostics. Manual resolution changes can reuse shader pipelines at 1× through 4×.
+
 ## Changes in v0.2.22
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.22)
