@@ -1,0 +1,44 @@
+--- a/runtime/src/vif.cpp
++++ b/runtime/src/vif.cpp
+@@ -422,6 +422,41 @@
+     std::uint32_t cycle = 0;
+     std::uint8_t *mem = dry ? g_dry_run : vu_data(unit);
+     const std::uint32_t wrap = vu_qwords(unit);
++    // A one-row fill cycle consumes no input. Mask 01 selects ROW in
++    // every lane, just like unmasked fill. Only mask row zero is used.
++    if (cl == 0 && wl == 1 && (!masked || (u.mask & 255u) == 0x55u)) {
++        for (std::uint32_t n = 0; n < num; ++n)
++            std::memcpy(mem + ((addr + n) & (wrap - 1)) * 16, u.row, 16);
++        u.num = 0;
++        return;
++    }
++    // Linear mode-zero writes with no lane masks or destination wrap.
++    const std::uint32_t offset = addr & (wrap - 1);
++    if (!masked && u.mode == 0 && wl == cl && num <= wrap - offset) {
++        auto *dst = mem + offset * 16;
++        if (vn == 3 && vl == 0) {
++            const auto from = reinterpret_cast<std::uintptr_t>(data);
++            const auto to = reinterpret_cast<std::uintptr_t>(dst);
++            if ((from < to ? to - from : from - to) >= num * 16) {
++                std::memcpy(dst, data, num * 16);
++                u.num = 0;
++                return;
++            }
++        }
++#if !defined(__SSE4_1__)
++        else if (vn == 0 && vl == 2) {
++            const auto *src = reinterpret_cast<const std::uint8_t *>(data);
++            const std::uint32_t sign = usn ? 0u : 128u;
++            for (std::uint32_t n = 0; n < num; ++n) {
++                const std::uint32_t word = (src[n] ^ sign) - sign;
++                const std::uint32_t lanes[] = {word, word, word, word};
++                std::memcpy(dst + n * 16, lanes, 16);
++            }
++            u.num = 0;
++            return;
++        }
++#endif
++    }
+     if (!masked && !(wl > cl) && !(vn == 3 && vl == 3)) {
+         kFastUnpack[u.mode][vl][vn][usn ? 1 : 0](mem, wrap - 1, addr, wl, cl - wl, reinterpret_cast<const std::uint8_t *>(data), num, u.row);
+         u.num = 0;

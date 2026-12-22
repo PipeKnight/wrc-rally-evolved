@@ -63,6 +63,26 @@ def check_bus(voices, bus, limit_ms):
     return [(v[0], b[3], v[2]) for v, b in zip(voices, bus) if b[3] >= limit_ms * 48]
 
 
+def bus_states(lines, core, first, last, bus):
+    """Optional occupancy counters in 32-sample batches within each 100 ms."""
+    spec = f'{core}:{first}-{last}'
+    states = {}
+    for line in lines:
+        if not line.startswith('[bus-state] '):
+            continue
+        parts = line.split()
+        if len(parts) != 6 or parts[2] != spec:
+            raise ValueError(f'Expected PS2_VOICE_BUS={spec} state')
+        stamp, active, gain, pitched = map(int, (parts[1], *parts[3:]))
+        if (stamp in states or not 0 <= gain <= active <= 4800 or
+                not 0 <= pitched <= active or (active | gain | pitched) % 32):
+            raise ValueError(f'Invalid bus state at window {stamp}')
+        states[stamp] = (active, gain, pitched)
+    if states and list(states) != [x[0] for x in bus]:
+        raise ValueError('Incomplete or misaligned bus state trace')
+    return states
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('log', type=Path)
@@ -89,10 +109,22 @@ def main():
         with args.log.open(encoding='utf-8', errors='replace') as source:
             bus = list(bus_windows(source, args.core, args.first, args.last))
         failures = check_bus(data, bus, args.max_quiet_ms)
+        with args.log.open(encoding='utf-8', errors='replace') as source:
+            states = bus_states(source, args.core, args.first, args.last, bus)
         print('Minimum stereo peaks', min(x[1] for x in bus), min(x[2] for x in bus),
               'longest quiet run', round(max(x[3] for x in bus) / 48, 3), 'ms')
         for stamp, length, other in failures:
             print(f'Window {stamp}, {length / 48:.2f} ms quiet, other voice peak {other}')
+        if states and failures:
+            # A quiet run can start in a previous window. Report each
+            # affected window once, without attributing the entire gap to it.
+            affected = {key for stamp, length, _ in failures
+                        for key in range(max(1, stamp - (length + 4799) // 4800), stamp + 1)}
+            for key in sorted(affected & states.keys()):
+                active, gain, pitched = states[key]
+                print(f'Window {key} of 100 ms, inactive {(4800-active)/48:.2f} ms, '
+                      f'active with zero volume registers {(active-gain)/48:.2f} ms, '
+                      f'active with zero pitch {(active-pitched)/48:.2f} ms')
         if failures:
             raise SystemExit(1)
 

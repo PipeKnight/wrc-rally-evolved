@@ -1,0 +1,53 @@
+--- a/runtime/src/iop/spu2.cpp
++++ b/runtime/src/iop/spu2.cpp
+@@ -740,6 +740,7 @@
+     struct Bus {
+         int core = -1, first = 0, last = 0;
+         unsigned quiet = 0, longest = 0;
++        unsigned active = 0, gain = 0, pitched = 0;
+         int peak[2] = {};
+     };
+     static Bus bus = [] {
+@@ -750,6 +751,10 @@
+             b.core < 0 || b.core > 1 || b.first < 0 || b.last < b.first || b.last >= 24) b.core = -1;
+         return b;
+     }();
++    // Count batches rather than voices. A newly keyed sample may be
++    // running at zero register volume during a bank change. Sweeps are
++    // potentially audible, even if the current sweep level is zero.
++    bool running = false, gain = false, pitched = false;
+     std::int32_t bank[kBatch][2];
+     if (trace_voices && bus.core >= 0) std::memset(bank, 0, sizeof bank);
+ 
+@@ -773,6 +778,11 @@
+             if (trace_voices && active_voice) {
+                 std::memcpy(previous, sum[c], sizeof previous);
+                 auto &level = levels[c][i];
++                if (bus.core == c && i >= bus.first && i <= bus.last) {
++                    running = true;
++                    gain |= (v.voll | v.volr) != 0;
++                    pitched |= v.pitch != 0;
++                }
+                 ++level.active;
+                 level.starts += v.key_on;
+                 level.last_ssa = v.ssa;
+@@ -830,6 +840,9 @@
+         peak_out = std::max({peak_out, std::abs(static_cast<std::int32_t>(out[n * 2])), std::abs(static_cast<std::int32_t>(out[n * 2 + 1]))});
+     }
+     if (trace_voices && bus.core >= 0) {
++        bus.active += running * kBatch;
++        bus.gain += gain * kBatch;
++        bus.pitched += pitched * kBatch;
+         for (unsigned n = 0; n < kBatch; ++n) {
+             const int l = std::abs(bank[n][0]), r = std::abs(bank[n][1]);
+             bus.peak[0] = std::max(bus.peak[0], l);
+@@ -843,6 +856,9 @@
+         if (bus.core >= 0) {
+             std::fprintf(stderr, "[bus] %u %d:%d-%d %d %d %u\n", window, bus.core, bus.first,
+                          bus.last, bus.peak[0], bus.peak[1], bus.longest);
++            std::fprintf(stderr, "[bus-state] %u %d:%d-%d %u %u %u\n", window, bus.core, bus.first,
++                         bus.last, bus.active, bus.gain, bus.pitched);
++            bus.active = bus.gain = bus.pitched = 0;
+             bus.peak[0] = bus.peak[1] = 0;
+             bus.longest = 0;  // keep quiet across window boundaries
+         }
