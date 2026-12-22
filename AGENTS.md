@@ -1,5 +1,7 @@
 # WRC: Rally Evolved project rules
 
+For WSL builds, sync sources and generated inputs into a project workspace under `$HOME` (e.g. `rsync -a`). Configure, build and test there, with build directories, intermediates and Cargo `--target-dir` on the native Linux filesystem. Avoid `/mnt/c` paths, including symlinks and cached paths. Copy only verified final artifacts back to C:. Remove obsolete WSL build directories after checking for active use and unique data.
+
 Write all documentation, code comments and release notes in English. Use PipeKnight <34810566+PipeKnight@users.noreply.github.com> as both author and committer for automated commits.
 
 Read the player's disc locally. Keep original discs, extracted game assets, translated game code, memory cards and test captures out of Git and public packages. Keep generated files under the ignored local directory. Reuse prepared builds and remove temporary copies that serve no further purpose.
