@@ -1,0 +1,54 @@
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -206,6 +206,10 @@
+         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
+         return false;
+     }
++    SDL_RendererInfo driver{};
++    if (SDL_GetRendererInfo(g_renderer, &driver) == 0 && driver.name)
++        std::fprintf(stderr, "[window] SDL driver %s, vsync flag %u\n", driver.name,
++                     unsigned((driver.flags & SDL_RENDERER_PRESENTVSYNC) != 0));
+     return true;
+ }
+ 
+@@ -1491,11 +1495,22 @@
+          const int scaled = static_cast<int>(aspect * 1080.f + 0.5f);
+          if (lw != scaled || lh != 1080) SDL_RenderSetLogicalSize(g_renderer, scaled, 1080);
+      }
+-     SDL_UpdateTexture(g_texture, nullptr, rgba, static_cast<int>(w * 4));
++    const bool log = ps2::hitch::on();
++    const auto upload = log ? ps2::hitch::now_ns() : 0;
++    SDL_UpdateTexture(g_texture, nullptr, rgba, static_cast<int>(w * 4));
++    const auto draw = log ? ps2::hitch::now_ns() : 0;
+     SDL_RenderClear(g_renderer);
+     SDL_RenderCopy(g_renderer, g_texture, nullptr, nullptr);
+     draw_menu_sdl();
++    const auto flip = log ? ps2::hitch::now_ns() : 0;
+     SDL_RenderPresent(g_renderer);
++    if (log) {
++        const auto end = ps2::hitch::now_ns();
++        if (double(end - upload) / 1e6 >= ps2::hitch::threshold_ms())
++            std::fprintf(stderr, "[hitch] SDL upload %.1f ms, draw %.1f ms, present %.1f ms, window flags 0x%x\n",
++                         double(draw - upload) / 1e6, double(flip - draw) / 1e6, double(end - flip) / 1e6,
++                         unsigned(SDL_GetWindowFlags(g_window)));
++    }
+ }
+ 
+ void present() {
+@@ -1504,7 +1519,15 @@
+         return;
+     }
+     std::uint32_t w = 0, h = 0;
+-    if (ps2::display_frame(g_pixels, w, h)) show_pixels(g_pixels.data(), w, h);
++    const bool log = ps2::hitch::on();
++    const auto start = log ? ps2::hitch::now_ns() : 0;
++    const bool changed = ps2::display_frame(g_pixels, w, h);
++    if (log) {
++        const double ms = double(ps2::hitch::now_ns() - start) / 1e6;
++        if (ms >= ps2::hitch::threshold_ms())
++            std::fprintf(stderr, "[hitch] SDL frame readback %.1f ms\n", ms);
++    }
++    if (changed) show_pixels(g_pixels.data(), w, h);
+ }
+ 
+ double audio_seconds() { return static_cast<double>(SDL_GetPerformanceCounter()) / static_cast<double>(SDL_GetPerformanceFrequency()); }

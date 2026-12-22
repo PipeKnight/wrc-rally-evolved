@@ -1,0 +1,37 @@
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1986,6 +1986,9 @@
+ 
+ // The sound device asks for its next block (its own thread): the pipe hands over the game's sound, stretched when the game is slow,
+ // and the tone for F5, F8 and F9 is mixed on top.
++// Only the device thread writes these counters. Read them after closing SDL.
++static std::uint64_t shutdown_frames = 0;
++static bool shutdown_fade = false;
+ void audio_callback(void *, Uint8 *stream, int length) {
+     static thread_local bool named = false;  // the sound device's own thread
+     if (!named) {
+@@ -1993,6 +1996,14 @@
+         ps2::crash::enter_thread(ps2::crash::Thread::Sound);
+     }
+     ps2::crash::test_poll(ps2::crash::Thread::Sound);
++    // A final card write or graphics teardown can outlive the last sample.
++    // Drain queued audio first, then use the existing click-free fade. Never
++    // enter this path for a slow or stalled race that can still produce sound.
++    if (ps2::halted() && (shutdown_fade || g_pipe->queued_ms() <= length / 192.0 + 5.0)) {
++        shutdown_fade = true;
++        shutdown_frames += static_cast<std::uint64_t>(length) / 4;
++        g_pipe->hold_menu_audio(true);
++    }
+     g_pipe->render(reinterpret_cast<std::int16_t *>(stream), static_cast<std::size_t>(length) / 4, audio_seconds(), mix_beep);
+ }
+ 
+@@ -2031,6 +2042,9 @@
+         SDL_CloseAudioDevice(g_audio);  // the device thread stops here
+         g_audio = 0;
+         write_audio_dumps();
++        if (shutdown_frames)
++            std::fprintf(stderr, "[audio] %.3f s of device callbacks after the final buffer drained during shutdown\n",
++                         static_cast<double>(shutdown_frames) / 48000.0);
+         const ps2sound::PipeStats s = g_pipe->stats();
+         const double wall = s.first >= 0.0 ? s.last - s.first : 0.0;
+         std::fprintf(stderr, "[audio] the device got %.2f s of sound in %.2f s; the queue ran dry %llu times (about %.2f s of silence in between), %llu samples dropped\n",

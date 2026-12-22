@@ -1,0 +1,64 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -4991,12 +4991,13 @@
+ 
+ // Cache the 1x return path independently of Auto's reserved native buffers.
+ // Keep pipelines only, and still reserve memory transactionally on every switch.
+-static NativePrograms ultra_programs[3];
++// Keep the regular fixed scales too. Each slot holds pipelines only.
++static NativePrograms ultra_programs[6];
+ static NativePrograms &fixed_programs(unsigned scale) {
+-    return ultra_programs[scale == 1 ? 2 : scale == 8 ? 1 : 0];
++    return ultra_programs[scale <= 4 ? scale - 1 : scale == 6 ? 4 : 5];
+ }
+ static bool activate_scale(unsigned scale) {
+-    if (scale == 1 || scale >= 6) {
++    if (os::env("PS2_GS_SHADER").empty() && os::env("PS2_AUTO_SCALE") != "1") {
+         auto &slot = fixed_programs(scale);
+         if (slot.ready) {
+             slot.exchange();
+@@ -5226,14 +5227,20 @@
+     }
+     if (g_scale <= 4 && !compile_pipelines(g_scale)) return false;
+     const auto warm = os::env("PS2_PREWARM_ULTRA");
+-    if ((warm == "1" || (warm.empty() && g_scale >= 6)) && !hw::enabled() && !g_bench.configured &&
++    // The first switch in the pause menu otherwise compiles the new pipelines
++    // on the audio producer. Keep Low Spec and QA overrides on a single scale.
++    const bool regular = g_scale <= 4 && os::env("PS2_NO_VU_THREAD") != "1" &&
++        os::env("PS2_PREWARM_STANDARD") != "0" && warm != "0";
++    if ((regular || warm == "1" || (warm.empty() && g_scale >= 6)) && !hw::enabled() && !g_bench.configured &&
+         os::env("PS2_GS_SHADER").empty() && os::env("PS2_AUTO_SCALE") != "1") {
+         WGPULimits limits = WGPU_LIMITS_INIT;
+         if (wgpuDeviceGetLimits(g_device, &limits) == WGPUStatus_Success) {
+             NativePrograms active;
+             active.exchange();
+-            for (unsigned scale : {6u, 8u, 1u}) {
+-                if (scale == 1 && g_scale < 6) continue;
++            for (unsigned scale : {1u, 2u, 3u, 4u, 6u, 8u}) {
++                if (scale == 1 && native_programs.ready) continue;
++                if (scale >= 6 && g_scale < 6 && warm != "1") continue;
++                if (scale < 6 && !regular && !(scale == 1 && g_scale >= 6)) continue;
+                 const auto bytes = 2ull * kMemorySize * scale * scale;
+                 if (scale == g_scale || unavailable_program(scale) ||
+                     bytes > limits.maxStorageBufferBindingSize || bytes > limits.maxBufferSize) continue;
+@@ -6570,12 +6577,19 @@
+             std::fprintf(stderr, "[gpu] pipeline rollback to %ux\n", g_scale);
+             return;
+         }
+-        if ((g_scale >= 6 || (g_scale == 1 && new_scale >= 6)) && os::env("PS2_GS_SHADER").empty()) {
++        if (os::env("PS2_GS_SHADER").empty() && os::env("PS2_AUTO_SCALE") != "1") {
+             auto &slot = fixed_programs(g_scale);
+             std::swap(previous, slot);
+             slot.ready = true;
+         }
+         previous.clear();
++    } else if (os::env("PS2_GS_SHADER").empty() && os::env("PS2_AUTO_SCALE") != "1") {
++        // The native set will replace the active set below. Keep the latter
++        // for the next manual switch instead of releasing it during play.
++        auto &slot = fixed_programs(g_scale);
++        slot.clear();
++        slot.exchange();
++        slot.ready = true;
+     }
+     g_scale = new_scale;
+     ps2::set_video_scale(g_scale);

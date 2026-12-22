@@ -1,0 +1,30 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -6800,6 +6800,7 @@
+     post::g_present_texture = nullptr;
+     if (log.on) log.lap(log.submit);
+     if (!post::g_presented_async) {  // else the submit thread presents it and releases the texture (post)
++        const auto flip_from = PresentLog::Clock::now();
+ #ifndef __EMSCRIPTEN__
+         ps2::hitch::enter_present_stage("presenting the picture (wgpuSurfacePresent)");
+         {
+@@ -6809,9 +6810,17 @@
+ #endif
+         ps2::hitch::enter_present_stage(nullptr);
+         if (log.on) log.lap(log.present);
+-        if (const double ms = std::chrono::duration<double, std::milli>(PresentLog::Clock::now() - submit_from).count(); ms > kSlowMs) {
++        const auto finished = PresentLog::Clock::now();
++        using Millis = std::chrono::duration<double, std::milli>;
++        if (const double ms = Millis(finished - submit_from).count(); ms > kSlowMs) {
+             static unsigned slow = 0;
+-            if (slow < 20 || slow % 100 == 0) std::fprintf(stderr, "[present] submitting and presenting a picture took %.0f ms (slow %u)\n", ms, slow + 1);
++            if (slow < 20 || slow % 100 == 0) {
++                std::fprintf(stderr, "[present] submitting and presenting a picture took %.0f ms (slow %u)\n", ms, slow + 1);
++                // Keep the combined event for older launchers. These wall times
++                // include scheduling waits, not just GPU execution.
++                std::fprintf(stderr, "[present] submit %.1f ms, present %.1f ms\n",
++                             Millis(flip_from - submit_from).count(), Millis(finished - flip_from).count());
++            }
+             ++slow;
+         }
+         wgpuTextureViewRelease(target);

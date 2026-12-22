@@ -1,0 +1,52 @@
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -213,6 +213,14 @@
+     return true;
+ }
+ 
++// Full hitch tracing forces synchronous GPU submission. Time SDL separately.
++static double sdl_timing_limit() {
++    static const double limit = ps2::os::env("PS2_SDL_TIMING") == "1" && !std::getenv("PS2_HITCH_LOG")
++        ? 250.0 : ps2::hitch::threshold_ms();
++    return limit;
++}
++
++
+ #ifdef __APPLE__
+ void destroy_metal_view() {
+     if (!g_metal_view) return;
+@@ -1503,7 +1511,8 @@
+          const int scaled = static_cast<int>(aspect * 1080.f + 0.5f);
+          if (lw != scaled || lh != 1080) SDL_RenderSetLogicalSize(g_renderer, scaled, 1080);
+      }
+-    const bool log = ps2::hitch::on();
++    const double limit = sdl_timing_limit();
++    const bool log = limit > 0.0;
+     const auto upload = log ? ps2::hitch::now_ns() : 0;
+     SDL_UpdateTexture(g_texture, nullptr, rgba, static_cast<int>(w * 4));
+     const auto draw = log ? ps2::hitch::now_ns() : 0;
+@@ -1514,7 +1523,7 @@
+     SDL_RenderPresent(g_renderer);
+     if (log) {
+         const auto end = ps2::hitch::now_ns();
+-        if (double(end - upload) / 1e6 >= ps2::hitch::threshold_ms())
++        if (double(end - upload) / 1e6 >= limit)
+             std::fprintf(stderr, "[hitch] SDL upload %.1f ms, draw %.1f ms, present %.1f ms, window flags 0x%x\n",
+                          double(draw - upload) / 1e6, double(flip - draw) / 1e6, double(end - flip) / 1e6,
+                          unsigned(SDL_GetWindowFlags(g_window)));
+@@ -1527,12 +1536,13 @@
+         return;
+     }
+     std::uint32_t w = 0, h = 0;
+-    const bool log = ps2::hitch::on();
++    const double limit = sdl_timing_limit();
++    const bool log = limit > 0.0;
+     const auto start = log ? ps2::hitch::now_ns() : 0;
+     const bool changed = ps2::display_frame(g_pixels, w, h);
+     if (log) {
+         const double ms = double(ps2::hitch::now_ns() - start) / 1e6;
+-        if (ms >= ps2::hitch::threshold_ms())
++        if (ms >= limit)
+             std::fprintf(stderr, "[hitch] SDL frame readback %.1f ms\n", ms);
+     }
+     if (changed) show_pixels(g_pixels.data(), w, h);

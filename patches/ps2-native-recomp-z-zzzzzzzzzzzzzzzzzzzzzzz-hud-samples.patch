@@ -1,0 +1,16 @@
+--- a/runtime/src/gs/gpu/gs.wgsl
++++ b/runtime/src/gs/gpu/gs.wgsl
+@@ -1714,5 +1714,12 @@
+             let direct = s.tpsm == 0x00u || s.tpsm == 0x01u || s.tpsm == 0x02u || s.tpsm == 0x0Au || s.tpsm >= 0x30u;
+             // (a bilinear read of an upscaled picture is exact one to one by itself: snapped, all its samples would read the same spot)
+-            let point = has(s, F_TME) && !is_hd_override && (!has(s, F_BILINEAR) || (direct && !upscaled_source)) && !mip_levels(s);
++            // A minified indexed HUD can store several texels per native
++            // pixel. Snapping every subpixel to that pixel loses whole digit
++            // strokes. Keep subpixel coordinates within the existing edge
++            // clamp. Leave 1:1 sprites, direct copies and mip chains alone.
++            let refine = SCALE > 1u && SHARP != 0u && !direct && !upscaled_source && !is_hd_override &&
++                abs(dx) <= 256.0 && abs(dy) <= 256.0 && !mip_levels(s) &&
++                (abs(du) > abs(dx) * 1.01 || abs(dv) > abs(dy) * 1.01);
++            let point = !refine && has(s, F_TME) && !is_hd_override && (!has(s, F_BILINEAR) || (direct && !upscaled_source)) && !mip_levels(s);
+             let near_x = abs(abs(du) - abs(dx)) <= abs(dx) * 0.05;
+             let near_y = abs(abs(dv) - abs(dy)) <= abs(dy) * 0.05;
