@@ -1,0 +1,66 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -3158,7 +3158,13 @@
+     g_pre.push_back(op);
+ }
+ 
+-void submit(WGPUTextureView present_view);
++// Keep a readback after all preceding draws in the same command buffer.
++struct ReadbackCopy {
++    WGPUBuffer destination;
++    std::uint32_t offset, bytes;
++    bool encoded = false;
++};
++void submit(WGPUTextureView present_view, ReadbackCopy *copy = nullptr);
+ 
+ std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uint32_t lead_bits) {
+     Image &im = g_image;
+@@ -3686,7 +3692,7 @@
+ }
+ 
+ // Browsers copy writes above about 1 MiB through a slower path, so large uploads go in pieces.
+-void submit(WGPUTextureView present_view = nullptr) {
++void submit(WGPUTextureView present_view = nullptr, ReadbackCopy *copy) {
+     const auto write_blit = [] {  // present()'s parameters, when this submit does not hand them to the job
+         if (!post::g_blit_pending) return;
+         post::drain();
+@@ -3806,6 +3812,10 @@
+         wt::Scope s(wt::kEndPass);
+         wgpuComputePassEncoderEnd(pass);
+         wgpuComputePassEncoderRelease(pass);
++    }
++    if (copy) {
++        wgpuCommandEncoderCopyBufferToBuffer(enc, g_vram, copy->offset, copy->destination, 0, copy->bytes);
++        copy->encoded = true;
+     }
+     if (measure) {
+         wgpuCommandEncoderResolveQuerySet(enc, g_queries, 0, 2, g_query_resolve, 0);
+@@ -5951,15 +5961,21 @@
+     flush_all();
+     if (g_live) hw::live_position(static_cast<std::uint32_t>(g_commands.size())), hw::live_reader(offset, static_cast<std::uint64_t>(offset) + bytes);
+     if (g_scale != 1) dispatch_linear(kResolve, bytes / 4, push_params({offset / 4}));
+-    submit();
++    ReadbackCopy copy{g_pending.buffer, offset, bytes};
++    static const bool combine = os::env("PS2_FAST_FIFO") != "0";
++    // The submit thread must finish queuing the copy before the map request.
++    // Empty and profiling submissions fall back to the standalone encoder.
++    submit(nullptr, combine && g_scale == 1 && !g_live && !g_bench.configured ? &copy : nullptr);
+     post::drain();
+     wt::Scope s(wt::kCopy);
+-    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
+-    wgpuCommandEncoderCopyBufferToBuffer(enc, g_scale == 1 ? g_vram : g_scratch, offset, g_pending.buffer, 0, bytes);
+-    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+-    wgpuQueueSubmit(g_queue, 1, &cmd);
+-    wgpuCommandBufferRelease(cmd);
+-    wgpuCommandEncoderRelease(enc);
++    if (!copy.encoded) {
++        WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
++        wgpuCommandEncoderCopyBufferToBuffer(enc, g_scale == 1 ? g_vram : g_scratch, offset, g_pending.buffer, 0, bytes);
++        WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
++        wgpuQueueSubmit(g_queue, 1, &cmd);
++        wgpuCommandBufferRelease(cmd);
++        wgpuCommandEncoderRelease(enc);
++    }
+     g_pending.memory = memory;
+     g_pending.offset = offset;
+     g_pending.bytes = bytes;
