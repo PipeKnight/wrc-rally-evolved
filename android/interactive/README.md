@@ -34,3 +34,6 @@ keys, APKs with translations, disc data, saves or captures in this tree.
   and the already installed personal build. It uses real touch events timed from field logs.
   Check captures for movement before reporting any race results. This is not a deterministic
   steering replay and does not qualify an endurance run.
+* Use `py -3 -B touch-report.py DIRECTORY APK FIRST LAST` to reconcile private captures and
+  PCM counters with a segment delimited by two actual field markers. The speed estimate
+  uses guest fields over wall time. It does not count displayed frames or audible glitches.

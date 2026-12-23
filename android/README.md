@@ -2,6 +2,10 @@
 
 [Nine-game performance roadmap](racing-performance.md) · [Interactive TOCA builds and measurements](toca-mobile-2026-12-23.md) · [Shared Android renderer and private translation inputs](interactive/README.md)
 
+The first [interactive touch runs](toca-mobile-2026-12-23.md#short-touch-routes-on-the-delivered-apks)
+reached 92.90% PAL in TOCA 2 and 73.61% NTSC in TOCA 3 over 1,000 fields each. Both had
+audio underruns. The steering experiments below use separate pilot builds.
+
 **Latest TOCA 2 result with sound:** [VU1 cleanup](stage-6-2026-12-22.md#dtm-cleanup-decision) improved speed in all three pairs, with a median gain of 5.08%. Median speed reached 96.63% of PAL and median race underruns fell from 742 to 325. Use this version for new DTM combinations. It still needs three qualifying clean minutes before endurance testing.
 
 With steering and game audio, [TOCA 2](stage-6-2026-12-22.md#dtm-with-game-audio--23-december) reached 92.42–95.39% PAL and [TOCA 3](stage-6-2026-12-22.md#world-tour-with-game-audio--23-december) reached 67.67–69.78% NTSC in three clean minutes each. Both had underruns. See [CPU and raster workload checks](stage-6-2026-12-22.md#vif1-and-vu1-demand) before comparing producers. Both titles have independently replayed [20-minute Linux steering recordings](stage-6-2026-12-22.md#longer-grids). On Android, qualify the first minute on each grid's own protected APK before running the long tape.

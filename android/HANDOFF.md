@@ -1,5 +1,9 @@
 # Android engineering handoff · 23 December 2026
 
+**Paused after the interactive builds.** The [two personal APKs](toca-mobile-2026-12-23.md#accelerated-personal-builds)
+have been installed and tested. Keep the [reviewed restart plan](serial-restart-20261223.ps1)
+offline until work resumes. Its default invocation checks the private inputs without starting ADB.
+
 **Current audible DTM control:** [VU1 cleanup v2 `080301`](stage-6-2026-12-22.md#dtm-cleanup-decision) passed all three pairs (+5.076% median speed gain; 91.850 → 96.628% PAL). Race xruns fell to 353 / 282 / 325. Retain the new control for combinations and keep the already specified independent stock tests. `--serial-from` rechecks promotion before a separate entry. `[9000,9300)` worsened in the three clean pairs, and even high-clock `[10900,11100)` still averaged 22.918 ms in the candidate profile.
 
 **One phone queue:** `local/android/serial-20261223-0805.jsonl` stopped before DTM group. Three [audited memory refusals](stage-6-2026-12-22.md#serial-queue-and-recovery) require fresh starts, with `--reviewed` hashes and `--wait-memory`. Preserve the two failed watcher transcripts. The [watcher](toca_review.py) handles closed leases only. Never resume an incomplete series. Both stock installs were checked. Keep the two [reviewed split histories](toca_queue.py) and the [bundle trials](stage-6-2026-12-22.md#adjacent-vif1-commands) in the next queue. Only a promoted split can authorize `--worker-from`.
