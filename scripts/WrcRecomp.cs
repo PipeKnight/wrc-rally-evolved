@@ -23,12 +23,13 @@ internal static class WrcRecomp
         "WRC: Rally Evolved Recomp\n\n" +
         "WrcRecomp.exe [--disc PATH] [--data-dir PATH] [--setup-dir PATH]\n" +
         "              [--prepare | --inspect-disc | --direct]\n" +
-        "              [--fullscreen | --windowed] [--widescreen] [--wide-camera]\n" +
+        "              [--fullscreen | --windowed] [--original-aspect | --widescreen | --wide-camera]\n" +
         "              [--presentation standard|sdl] [--vsync auto|on|off]\n" +
         "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4|6|8|auto|low-spec|low-spec-single]\n" +
         "              [--road-filter off|2|4|quality] [--mip-filter guest|base|blend]\n" +
         "              [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]\n" +
-        "              [--frame-limit N] [--headless] [--no-save]\n\n" +
+        "              [--frame-limit N] [--headless] [--no-save] [--edge-aa]\n\n" +
+        "--edge-aa starts with the Crisp + edges display filter for this session. F2 changes the look.\n" +
         "Choose a retail PlayStation 2 ISO. The launcher builds the runner locally.\n" +
         "Use --version to print the launcher version.";
 
@@ -63,7 +64,7 @@ internal static class WrcRecomp
 
     // Only the interactive portable launcher asks. Automation and Easy Setup
     // keep their explicit layout and never open a controls dialog.
-    private static string PickDisc(string previous, bool chooseLayout, out string selectedLayout, out string selectedScale, bool allowPreset, List<string> options)
+    private static string PickDisc(string previous, bool chooseLayout, out string selectedLayout, out string selectedScale, bool allowPreset, List<string> options, DiscDisplay screen)
     {
         selectedLayout = null;
         selectedScale = null;
@@ -96,10 +97,12 @@ internal static class WrcRecomp
             panel.Controls.Add(new Label { Text = chooseLayout
                 ? "Paste a path or browse, then choose controls to play."
                 : "Paste a path or browse, then press Play.", AutoSize = true });
+            screen.Attach(panel);
             var low = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
             low.Items.AddRange(new[] { "Default graphics", "Low Spec (1x, fewer workers)",
                                        "Low Spec (1x, single core)", "Auto (2x to 1x)",
-                                       "Native PS2 (1x)", "2x", "3x", "4x", "6x Ultra", "8x Extreme" });
+                                       "Native PS2 (1x)", "2x", "3x", "4x", "6x Ultra", "8x Extreme",
+                                       "2x + edge smoothing", "3x + edge smoothing" });
             low.DropDownWidth = 340;
             low.MaxDropDownItems = low.Items.Count;
             low.SelectedIndex = 0;
@@ -137,11 +140,13 @@ internal static class WrcRecomp
             }
             panel.Controls.Add(new Label { Text = "F6 calibrates. For force, choose the F7 option and arm in a stage.", AutoSize = true });
             if (form.ShowDialog() != DialogResult.OK || form.Tag == null) return null;
+            screen.Accept();
             if (!options.Contains("-RoadFilter"))
                 AddOption(options, "-RoadFilter", new[] { "off", "2", "4", "quality" }[road.SelectedIndex]);
             if (mip.SelectedIndex > 0) AddOption(options, "-MipFilter", mip.SelectedIndex == 1 ? "base" : "blend");
             selectedScale = new string[] { null, "low-spec", "low-spec-single", "auto",
-                                     "1", "2", "3", "4", "6", "8" }[low.SelectedIndex];
+                                     "1", "2", "3", "4", "6", "8", "2", "3" }[low.SelectedIndex];
+            if (low.SelectedIndex >= 10) Environment.SetEnvironmentVariable("PS2_LOOK", "crisp_edges");
             if (chooseLayout) selectedLayout = InteractiveLayout((int)form.Tag);
             return path.Text.Trim().Trim('"');
         }
@@ -197,7 +202,7 @@ internal static class WrcRecomp
         string setup = null;
         string mode = "Play";
         bool direct = false;
-        bool fullscreen = false;
+        string display = null, picture = null;
         var options = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
@@ -209,10 +214,12 @@ internal static class WrcRecomp
                 case "--prepare": mode = "Prepare"; break;
                 case "--inspect-disc": mode = "Inspect"; break;
                 case "--direct": direct = true; break;
-                case "--fullscreen": fullscreen = true; break;
-                case "--windowed": fullscreen = false; break;
-                case "--wide-camera": options.Add("-WideCamera"); break;
-                case "--widescreen": options.Add("-Widescreen"); break;
+                case "--fullscreen":
+                case "--windowed": display = args[i]; break;
+                case "--wide-camera":
+                case "--original-aspect":
+                case "--widescreen": picture = args[i]; break;
+                case "--edge-aa": Environment.SetEnvironmentVariable("PS2_LOOK", "crisp_edges"); break;
                 case "--no-save": options.Add("-NoSave"); break;
                 case "--headless": options.Add("-Headless"); break;
                 case "--frame-limit": AddOption(options, "-FrameLimit", Value(args, ref i)); break;
@@ -266,6 +273,10 @@ internal static class WrcRecomp
         string build = BuildDirectory(setup, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), direct);
         if (build != setup) Console.WriteLine("Using a local build cache because the setup path contains brackets.");
         setup = build;
+        bool portable = !direct && mode == "Play" && !options.Contains("-Headless") &&
+            Environment.GetEnvironmentVariable("RECOMPLAUNCHER") != "1";
+        var screen = new DiscDisplay(data, portable || (disc == null && !direct && mode == "Play"),
+                                     display, picture, options.Contains("-WindowSize"));
         string lastDisc = Path.Combine(data, "disc.txt");
         bool interactive = disc == null && !direct && mode == "Play";
         if (interactive)
@@ -274,7 +285,7 @@ internal static class WrcRecomp
             bool chooseLayout = args.Length == 0 && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PS2_PAD_PROFILE"));
             string selected;
             string selectedScale;
-            disc = PickDisc(previous, chooseLayout, out selected, out selectedScale, !options.Contains("-RenderScale"), options);
+            disc = PickDisc(previous, chooseLayout, out selected, out selectedScale, !options.Contains("-RenderScale"), options, screen);
             if (selectedScale != null) AddOption(options, "-RenderScale", selectedScale);
             if (disc == null) return 0;
             if (selected != null) AddOption(options, "-ControllerLayout", selected);
@@ -283,6 +294,13 @@ internal static class WrcRecomp
             throw new ArgumentException("Choose a readable retail PS2 DVD ISO.");
         if (direct && mode != "Play") throw new ArgumentException("--direct is a play option.");
 
+        bool fullscreen = screen.Mode == "--fullscreen";
+        if (screen.Picture == "--wide-camera") options.Add("-WideCamera");
+        if (screen.Picture == "--widescreen") options.Add("-Widescreen");
+        if (portable && !fullscreen && (options.Contains("-WideCamera") || options.Contains("-Widescreen")) &&
+            !options.Contains("-WindowSize") && !options.Contains("low-spec") && !options.Contains("low-spec-single") &&
+            String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PS2_WINDOW_SIZE")))
+            AddOption(options, "-WindowSize", "1280x720");
         string support = InstallSupport(data);
         if (direct)
         {
@@ -460,5 +478,53 @@ internal static class WrcRecomp
         }
         result.Append('\\', slashes * 2);
         return result.Append('"').ToString();
+    }
+}
+
+// Standalone display preferences. Managed and diagnostic launches keep their own defaults.
+internal sealed class DiscDisplay
+{
+    internal string Mode, Picture;
+    readonly string file;
+    readonly bool fixedMode, fixedPicture;
+    ComboBox modes, pictures;
+    static readonly string[] Modes = { "--fullscreen", "--windowed" };
+    static readonly string[] Pictures = { "--wide-camera", "--widescreen", "--original-aspect" };
+
+    internal DiscDisplay(string data, bool standalone, string mode, string picture, bool sized)
+    {
+        file = Path.Combine(data, "display.txt");
+        Mode = mode;
+        Picture = picture;
+        if (!standalone) return;
+        fixedMode = mode != null || sized;
+        fixedPicture = picture != null;
+        string[] saved = File.Exists(file) ? File.ReadAllLines(file) : new string[0];
+        if (Mode == null)
+            Mode = sized ? Modes[1] : saved.Length == 2 && Array.IndexOf(Modes, saved[0]) >= 0 ? saved[0] : Modes[0];
+        if (!fixedPicture)
+            Picture = saved.Length == 2 && Array.IndexOf(Pictures, saved[1]) >= 0 ? saved[1] : Pictures[0];
+    }
+
+    internal void Attach(FlowLayoutPanel panel)
+    {
+        modes = new ComboBox { Width = 340, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = !fixedMode };
+        modes.Items.AddRange(new[] { "Display: Fullscreen", "Display: Windowed" });
+        modes.SelectedIndex = Array.IndexOf(Modes, Mode);
+        pictures = new ComboBox { Width = 340, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = !fixedPicture };
+        pictures.Items.AddRange(new[] { "Picture: Fit race camera to screen (up to 32:9)",
+                                        "Picture: Request 16:9", "Picture: Original 4:3" });
+        pictures.SelectedIndex = Array.IndexOf(Pictures, Picture);
+        panel.Controls.Add(modes);
+        panel.Controls.Add(pictures);
+    }
+
+    internal void Accept()
+    {
+        if (!fixedMode) Mode = Modes[modes.SelectedIndex];
+        if (!fixedPicture) Picture = Pictures[pictures.SelectedIndex];
+        if (fixedMode || fixedPicture) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        File.WriteAllLines(file, new[] { Mode, Picture });
     }
 }
