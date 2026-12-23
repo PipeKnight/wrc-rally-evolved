@@ -1,5 +1,7 @@
 # Android pilots, 23 December 2026
 
+**High priority · approved, pending:** [Port GT3 Revisited touch controls across all nine games](backlog.md#high-priority-port-gt3-revisited-touch-controls). See the [delivery backlog](backlog.md) for the review of the original feasibility study.
+
 [Nine-game performance roadmap](racing-performance.md) · [Interactive TOCA builds and measurements](toca-mobile-2026-12-23.md) · [Shared Android renderer and private translation inputs](interactive/README.md)
 
 The first [interactive touch runs](toca-mobile-2026-12-23.md#short-touch-routes-on-the-delivered-apks)

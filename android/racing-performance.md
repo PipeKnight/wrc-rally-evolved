@@ -1,5 +1,7 @@
 # How to speed up PS2 racing games on Android
 
+**High priority · approved, pending:** [Port GT3 Revisited touch controls](backlog.md#high-priority-port-gt3-revisited-touch-controls). Track [delivery checks](backlog.md) separately from the performance stages below.
+
 **Interactive builds, 23 December.** Both [personal ARM64 APKs](toca-mobile-2026-12-23.md#short-touch-routes-on-the-delivered-apks) reached the race on the Xiaomi 13 Ultra. In short, unsteered touch runs, TOCA 2 reached 92.90% PAL with 169 additional AAudio underruns and TOCA 3 reached 73.61% NTSC with 1,032. These 1,000-field samples are distinct from the steered pilot runs below. Both releases remain pending.
 
 **23 December 2026.** All nine games have reached driving on the Xiaomi 13 Ultra. None has passed a continuous 20-minute Android race with steering and audio. [TOCA 2's three clean minutes with sound](stage-6-2026-12-22.md#dtm-with-game-audio--23-december) reached **92.42–95.39% PAL** with 446–587 underruns. The worst 100 fields consistently fell in `[10800,11300)`, where geometry traffic increases sharply. [TOCA 3 at Oschersleben](stage-6-2026-12-22.md#world-tour-with-game-audio--23-december) reached **67.67–69.78% NTSC** with 4,099–4,258 underruns. The producer took over 26 ms/field early in the race against a 16.67 ms budget. Compare the CPU changes independently on the same recorded inputs. Linux author and fixed replay matched both [20-minute routes](stage-6-2026-12-22.md#longer-grids): 23.65 km in DTM and 24.59 km in Clio Cup.
@@ -358,7 +360,7 @@ Capture eight fields starting at 10820 and another eight at 11020. For each of t
 
 #### Stage 5C checklist
 
-Use the [per-game checklists and first ARM64 diagnostics](stage-5c-2026-12-21.md#first-phone-routes) below. All four drove the full script once. Zero, Drift 2 and Racer 3 passed all 125 available image checks; Drift needs its 25 PNGs. Racer 3 also needs a fresh post-join counter and acquisition check. Check the box next to a game's name only after all four checks below pass.
+Use the [per-game checklists and first ARM64 diagnostics](stage-5c-2026-12-21.md#first-phone-routes) below. All four drove the full script once. All 150 image checks passed, including 25 recovered Drift images. Racer 3 still needs a fresh post-join counter and acquisition check. Check the box next to a game's name only after all four checks below pass.
 
 - [ ] Language, video mode and the actual ELF are confirmed. A negative test with the wrong disc or a different revision prevents an incompatible cache from loading.
 - [ ] The sequence “boot → garage → race → replay → menu” has run twice on both PC and ARM64 without a hang, blank screen or skipped transition. The game-specific check in the table above is complete.
@@ -387,6 +389,8 @@ Check stream startup, short writes and errors from `AAudioStream_write`, audio f
 Check multiple camera views, weather, shadows, transparency, bodywork, collisions, a grid start and the finish. Test multitouch and a gamepad: verify partial pressure, full pressure, release and steering together with throttle, brake and button inputs at the guest protocol level. Then test pause, screen rotation, backgrounding, surface restoration, saving and loading from a cold start. Before claiming compatibility, repeat on another GPU family and a second executable for each game ([acceptance criteria](HANDOFF.md)).
 
 #### Stage 6 checklist
+
+This is the shared pilot checklist. For [TOCA release acceptance](backlog.md#decisions-that-changed-since-19-december), every cold and warm run must last 20 minutes and pass the full limits on the exact APK. Both titles must pass before either ships.
 
 Use one checklist per **game × executable × device × driver × build** combination. Use normal cooling and 1× game speed for the final measurements.
 

@@ -4,6 +4,8 @@
 have been installed and tested. Keep the [reviewed restart plan](serial-restart-20261223.ps1)
 offline until work resumes. Its default invocation checks the private inputs without starting ADB.
 
+**High priority when work resumes:** [Direct GT3 Revisited controls port](backlog.md#high-priority-port-gt3-revisited-touch-controls) for the shared Android host. Review [remaining delivery checks](backlog.md#other-open-work-from-the-feasibility-study) alongside performance work. The original delivery stages and the performance stages use different numbering and acceptance criteria.
+
 **Current audible DTM control:** [VU1 cleanup v2 `080301`](stage-6-2026-12-22.md#dtm-cleanup-decision) passed all three pairs (+5.076% median speed gain; 91.850 → 96.628% PAL). Race xruns fell to 353 / 282 / 325. Retain the new control for combinations and keep the already specified independent stock tests. `--serial-from` rechecks promotion before a separate entry. `[9000,9300)` worsened in the three clean pairs, and even high-clock `[10900,11100)` still averaged 22.918 ms in the candidate profile.
 
 **One phone queue:** `local/android/serial-20261223-0805.jsonl` stopped before DTM group. Three [audited memory refusals](stage-6-2026-12-22.md#serial-queue-and-recovery) require fresh starts, with `--reviewed` hashes and `--wait-memory`. Preserve the two failed watcher transcripts. The [watcher](toca_review.py) handles closed leases only. Never resume an incomplete series. Both stock installs were checked. Keep the two [reviewed split histories](toca_queue.py) and the [bundle trials](stage-6-2026-12-22.md#adjacent-vif1-commands) in the next queue. Only a promoted split can authorize `--worker-from`.
@@ -97,7 +99,7 @@ Oschersleben reached driving, including grass. The original software sample was 
 
 ## Tokyo Xtreme Racer series
 
-The four [guarded cold pairs](stage-5c-2026-12-21.md#what-the-controls-establish) reached steering, replay and the menu on desktop with no EE or VU1 interpreter calls. The [first ARM64 routes](stage-5c-2026-12-21.md#first-phone-routes) matched the desktop guest clock endpoints with zero interpreter counts. Zero, Drift 2 and Racer 3 passed 125 native RGB comparisons. Recover or recapture Drift's 25 images. Racer 3 `161000` failed the graphics totals and acquisition checks; verify the [joined FIFO build](tokyo_racer.py) separately.
+The four [guarded cold pairs](stage-5c-2026-12-21.md#what-the-controls-establish) reached steering, replay and the menu on desktop with no EE or VU1 interpreter calls. The [first ARM64 routes](stage-5c-2026-12-21.md#first-phone-routes) matched the desktop guest clock endpoints with zero interpreter counts. All 150 native RGB comparisons passed, including 25 recovered Drift pictures. Racer 3 `161000` failed the graphics totals and acquisition checks; verify the [joined FIFO build](tokyo_racer.py) separately.
 
 | Title | Desktop cold pair · fields / exact pictures | Android moving interval |
 |---|---|---|
