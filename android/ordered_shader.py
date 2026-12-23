@@ -1,0 +1,1187 @@
+"""Specialize the staged 1x compute program; keep the original module for mode 0."""
+from profile_frontend import once
+
+
+def prefix_palette(src):
+    """Keep the original load_clut path for every other format or interval."""
+    anchor="    let before = data[first] * CLUT_ENTRIES;"
+    return once(src,anchor,anchor+"""
+    let width = prm(2u);
+    if (width != 0u) {
+        let start = wid.x * width;
+        let stop = min(start + width, count);
+        let prior = data[first + start*12u + 11u];
+        // PSMCT32 CSM1: the 8-bit index exchanges bits 3 and 4 before
+        // the GS swizzle. The 4-bit view has the same first 16 offsets.
+        let off = (k & 1u) | ((k & 6u) << 1u) | ((k & 8u) >> 2u) |
+                  ((k & 16u) << 2u) | ((k & 96u) >> 1u) | (k & 128u);
+        let upper = clut[before + k + 256u];
+        var lower = 0u;
+        if (k >= 16u && data[first + start*12u + 6u] == 0u) {
+            if (prior == CLUT_NONE) {
+                lower = clut[before + k];
+            } else {
+                lower = atomicLoad(&vram[(prior*64u + off) & 1048575u]);
+            }
+        }
+        for (var n = start; n < stop; n++) {
+            let r = first + n*12u;
+            if (k < 16u || data[r + 6u] != 0u) {
+                lower = atomicLoad(&vram[(data[r + 2u]*64u + off) & 1048575u]);
+            }
+            let dst = data[r + 1u]*CLUT_ENTRIES + k;
+            clut[dst] = lower;
+            clut[dst + 256u] = upper;
+        }
+        return;
+    }""")
+
+
+def native(src,split=True):
+    # No replacement textures in this build. At 1x the subpixel source,
+    # sharpening and HD paths are disabled. Keep texture and mip arithmetic.
+    start=src.index("    if (rt_copy) {",src.index("fn sample(s: Setup"))
+    end=src.index("\n    if (!has(s, F_BILINEAR))",start)
+    if "hd_shift" not in src[start:end] or "rt_copy = true" in src:
+        raise ValueError("review native sampling assumptions")
+    src=src[:start]+src[end:]
+    src=once(src,"let hd_shift = (s.dec >> 28u) & 7u;","let hd_shift = 0u;")
+    if not split: return src
+    begin=src.index("        // One level (two when")
+    end=src.index("        let tr = i32(t &",begin)
+    levels=once(src[begin:end],"        var t = 0u;","")
+    return src[:begin]+"""        var t = 0u;
+        if (!HAS_MIP || s.mip == 0u) {
+            t = sample(s, u, v, k);
+        } else {
+"""+levels+"        }\n"+src[end:]
+
+
+def owned(src):
+    # Only MOBILE32 batches with an injective pixel map and no possible
+    # texture alias. A thread commits to the original words before it exits.
+    src=once(src,"var<private> pix_zl: Loc;","""var<private> pix_zl: Loc;
+override OWN_COLOR: bool = false;
+var<private> owned_z: u32;
+var<private> owned_color: u32;
+fn old_depth(k: u32) -> u32 {
+    if (MOBILE32) { return owned_z; }
+    return load_at(pix_zl,k);
+}""")
+    src=once(src,"let old = load_at(pix_zl, k) &","let old = old_depth(k) &")
+    src=once(src,"        store(zl, k, z);","""        if (MOBILE32) {
+            owned_z = (owned_z & ~zl.mask) | (z & zl.mask);
+        } else { store(zl,k,z); }""")
+    src=once(src,"fn read_frame(s: Setup, l: Loc, k: u32) -> u32 {","""fn read_frame(s: Setup, l: Loc, k: u32) -> u32 {
+    if (MOBILE32 && OWN_COLOR) { return owned_color; }""")
+    src=once(src,"        var value = c;","""        if (OWN_COLOR) {
+            owned_color = (c & ~mask) | (owned_color & mask);
+            return;
+        }
+        var value = c;""")
+    anchor="    let xy = u32(x) | (u32(y) << 16u);"
+    src=once(src,anchor,anchor+"""
+    if (MOBILE32) {
+        owned_z = atomicLoad(&vram[pix_zl.word]);
+        if (OWN_COLOR) { owned_color = atomicLoad(&vram[pix_fl.word]); }
+    }
+    let before_z = owned_z;
+    let before_color = owned_color;""")
+    anchor="        shade_at(p, setups, mips, x, y, k, px, py);\n    }"
+    return once(src,anchor,anchor+"""
+    if (MOBILE32) {
+        if (owned_z != before_z) { atomicStore(&vram[pix_zl.word],owned_z); }
+        if (OWN_COLOR && owned_color != before_color) { atomicStore(&vram[pix_fl.word],owned_color); }
+    }""")
+
+
+def lean(src):
+    """A second module used only for eligible MOBILE32 raster commands."""
+    src=native(src,split=False)
+    # Both primitive builders clip the integer sample box to the scissor.
+    # Reject scan masks in the batch predicate. Test Z before loading Setup.
+    begin=src.index("fn early(")
+    end=src.index("\n}",begin)+2
+    src=src[:begin]+"""fn lean_early(p: u32, setups: u32, zin: u32) -> bool {
+    let k = 0u;
+    let setup_at = setups + data[p] * SETUP_WORDS;
+    let ztst = (data[setup_at + 7u] >> 8u) & 3u;
+    if (ztst == 1u) { return true; }
+    let z = min(zin, pix_zl.mask);
+    let old = load_at(pix_zl, k) & pix_zl.mask;
+    return z > old || (ztst == 2u && z == old);
+}"""+src[end:]
+    # No lines or points. Keep the original triangle edge/attribute arithmetic
+    # and the entire native sprite interpolation including fractional offsets.
+    begin=src.index("        case 2u {",src.index("fn shade_at("))
+    end=src.index("\n    }\n    plot(",begin)
+    src=src[:begin]+"        default { return; }"+src[end:]
+    for z in ("tz","data[p + 24u]"):
+        src=once(src,f"""            s = covered_setup(p, setup_base, mips);
+            if (!early(s, x, y, k, {z})) {{
+                return;
+            }}""",f"""            if (!lean_early(p, setup_base, {z})) {{ return; }}
+            s = covered_setup(p, setup_base, mips);""")
+    # The predicate checks the whole texture range at every LOD. No source
+    # can depend on the batch's outputs. Elide snapshot and HD sampling.
+    begin=src.index("fn in_snapshot(")
+    end=src.index("\n}",begin)+2
+    src=src[:begin]+"fn in_snapshot(word: u32) -> bool { return false; }"+src[end:]
+    begin=src.index("        case 0x02u,",src.index("fn convert("))
+    end=src.index("\n        default {",begin)
+    src=src[:begin]+"""        case 0x13u, 0x14u {
+            let idx = select(raw & 255u, (s.csa & 15u) * 16u + (raw & 15u), s.tpsm == 0x14u);
+            let e = clut[s.clut * CLUT_ENTRIES + idx];
+            if (s.cpsm <= 1u) { return e; }
+            return expand16(e, s);
+        }"""+src[end:]
+    begin=src.index("    if (has(s, F_DATE))",src.index("fn plot("))
+    end=src.index("    var r = i32(at.r);",begin)
+    src=src[:begin]+"""    let zte = true;
+    zl = pix_zl;
+"""+src[end:]
+    begin=src.index("    if (has(s, F_FGE))",src.index("fn plot("))
+    end=src.index("    if (write_fb) {",begin)
+    src=src[:begin]+"""    let write_fb = true;
+    let write_alpha = true;
+    var write_z = !has(s,F_ZMSK);
+    if (has(s,F_ATE)) {
+        let alpha_ok = u32(a) > s.aref || (mode(s,0u,3u) == 5u && u32(a) == s.aref);
+        if (!alpha_ok) {
+            if (mode(s,4u,2u) == 0u) { return; }
+            write_z = false;
+        }
+    }
+
+"""+src[end:]
+    return src
+
+
+def level_zero(src,modulate=False):
+    """Keep TEX1 filtering, but only sample level 0. Selection is per batch."""
+    src=once(src,"if (HAS_MIP && mips != 0xFFFFFFFFu)", "if (mips != 0xFFFFFFFFu)")
+    begin=src.index("        // One level (two when",src.index("fn plot("))
+    end=src.index("        let tr = i32(t &",begin)
+    src=src[:begin]+"""        var base = s;
+        if (s.mip != 0u) {
+            let pick = mip_pick(s,q);
+            base.flags = (s.flags & ~F_BILINEAR) | (pick.linear * F_BILINEAR);
+        }
+        let t = sample(base,u,v,k);
+"""+src[end:]
+    if not modulate: return src
+    begin=src.index("    let setup_at =",src.index("fn lean_early("))
+    end=src.index("\n}",begin)
+    src=src[:begin]+"    return min(zin,0xffffffu) >= (owned_z & 0xffffffu);"+src[end:]
+    for axis,dim in (("x","w"),("y","h")):
+        begin=src.index("    return u32(wrap_coord",src.index(f"fn texel_{axis}("))
+        end=src.index("\n}",begin)
+        src=src[:begin]+f"    return u32(clamp({axis}i,0,(1 << s.t{dim})-1));"+src[end:]
+    begin=src.index("    let ux = u32(x);",src.index("fn plot("))
+    end=src.index("\n}",begin)
+    # 0x44 = (Cs-Cd)*As/128+Cd, 0x09 = (Cd-0)*As/128+Cs.
+    # Keep signed shifts and unmasked alpha. FB_ONLY still commits color.
+    return src[:begin]+"""    let q = select(at.q,1.0,at.q==0.0);
+    let u = (at.s / q) * f32(1u << s.tw);
+    let v = (at.t / q) * f32(1u << s.th);
+    var base = s;
+    if (s.mip != 0u && mip_pick(s,q).linear == 0u) {
+        base.flags = s.flags & ~F_BILINEAR;
+    }
+    let t = sample(base,u,v,k);
+    let tex = vec4<i32>(i32(t&255u),i32((t>>8u)&255u),i32((t>>16u)&255u),i32(t>>24u));
+    let c = clamp((tex*vec4<i32>(i32(at.r),i32(at.g),i32(at.b),i32(at.a)))>>vec4<u32>(7u),
+                  vec4<i32>(0),vec4<i32>(255));
+    let dst = vec3<i32>(i32(owned_color&255u),i32((owned_color>>8u)&255u),i32((owned_color>>16u)&255u));
+    let add = mode(s,12u,8u)==9u;
+    let delta = select(c.xyz-dst,dst,add);
+    let rgb = clamp(((delta*c.w)>>vec3<u32>(7u))+select(dst,c.xyz,add),vec3<i32>(0),vec3<i32>(255));
+    owned_color = u32(rgb.x) | (u32(rgb.y)<<8u) | (u32(rgb.z)<<16u) | (u32(c.w)<<24u);
+    if (!has(s,F_ATE) || u32(c.w)>s.aref) {
+        owned_z = (owned_z & 0xff000000u) | min(at.z,0xffffffu);
+    }"""+src[end:]
+
+
+def prefix_modulate(src):
+    """Keep the original MODULATE path after the decoded CT32 sprites."""
+    # A sprite uses FST, repeat on both axes, nearest and MODULATE+TCC.
+    # ALPHA 0x89 uses only Cd and As. FBA affects stored alpha, not As.
+    start=src.index("        case 1u {",src.index("fn shade_at("))
+    begin=src.index("            let c = vertex_attr(p, 1u);",start)
+    end=src.index("\n        }",begin)
+    if "lean_early(" not in src[start:begin] or "lerp1(a.x, b.x, tx)" not in src[begin:end]:
+        raise ValueError("review prefix sprite Z and FST interpolation")
+    return src[:begin]+"""            let u = u32(i32(floor(lerp1(a.x, b.x, tx) / 16.0))) & ((1u << s.tw)-1u);
+            let v = u32(i32(floor(lerp1(a.y, b.y, ty) / 16.0))) & ((1u << s.th)-1u);
+            let tex = decoded[min(s.dec+(v<<s.tw)+u, arrayLength(&decoded)-1u)];
+            let alpha = min(255u, ((tex>>24u)*(data[p+13u]>>24u))>>7u);
+            let dst = vec3<u32>(owned_color,owned_color>>8u,owned_color>>16u) & vec3<u32>(255u);
+            let rgb = min(vec3<u32>(255u),(dst*alpha)>>vec3<u32>(7u));
+            owned_color = rgb.x | (rgb.y<<8u) | (rgb.z<<16u) | ((alpha|128u)<<24u);
+            return;"""+src[end:]
+
+
+def mixed_alpha(src):
+    """The same batch can contain KEEP, FB_ONLY and unblended writes."""
+    src=once(src,"    let add = mode(s,12u,8u)==9u;", """    let pass_alpha = !has(s,F_ATE) || u32(c.w)>s.aref;
+    if (!pass_alpha && mode(s,4u,2u)==0u) { return; }
+    let add = mode(s,12u,8u)==9u;""")
+    src=once(src,"    let rgb = clamp(((delta*c.w)", "    let blended = clamp(((delta*c.w)")
+    src=once(src,"    owned_color = u32(rgb.x)", """    let rgb = select(c.xyz,blended,has(s,F_ABE));
+    owned_color = u32(rgb.x)""")
+    return once(src,"    if (!has(s,F_ATE) || u32(c.w)>s.aref) {","    if (pass_alpha) {")
+
+
+def solid_material(src):
+    """Untextured triangles and sprites. Keep the original depth and RGBA interpolation."""
+    start=src.index("fn plot(")
+    end=src.index("\n}",start)
+    return src[:start]+"""fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
+    var rgb = vec3<i32>(i32(at.r),i32(at.g),i32(at.b));
+    if (has(s,F_ABE)) {
+        let dst = vec3<i32>(i32(owned_color&255u),i32((owned_color>>8u)&255u),i32((owned_color>>16u)&255u));
+        // 0x29: Cd*FIX/128+Cs. 0xa1: (Cd-Cs)*FIX/128. Shift before clamping.
+        let add = mode(s,12u,8u)==0x29u;
+        let diff = select(dst-rgb,dst,add);
+        rgb = clamp(((diff*i32(s.fix))>>vec3<u32>(7u))+select(vec3<i32>(0),rgb,add),
+                    vec3<i32>(0),vec3<i32>(255));
+    }
+    let word = u32(rgb.x) | (u32(rgb.y)<<8u) | (u32(rgb.z)<<16u) | (u32(i32(at.a))<<24u);
+    owned_color = (owned_color & s.fbmsk) | (word & ~s.fbmsk);
+    if (!has(s,F_ZMSK)) { owned_z = (owned_z & 0xff000000u) | min(at.z,0xffffffu); }"""+src[end:]
+
+
+def compact_hits(src):
+    """Only for private pixels. Each lane stops at its own next visible sample."""
+    # Keep the original three edge evaluations, depth rounding, and order. The
+    # inner loop skips uncovered and Z-rejected shapes before the wave enters
+    # material evaluation. No cross-pixel reads of the batch outputs are legal.
+    start=src.index("fn shade_at(")
+    test=src.index("            let x0 = fat(",start)
+    end=src.index("            s = covered_setup(",test)
+    coverage=src[test:end].replace("return;","continue;")
+    if coverage.count("continue;")!=2:
+        raise ValueError("review triangle coverage and early Z")
+    src=src[:test]+"""            let w0 = hit.weights.x;
+            let w1 = hit.weights.y;
+            let w2 = hit.weights.z;
+            let tz = hit.depth;
+"""+src[end:]
+    src=once(src,"            if (!lean_early(p, setup_base, data[p + 24u])) { return; }\n","")
+    src=once(src,"fn shade_at(p: u32, setup_base: u32,", """struct SampleHit {
+    prim: u32,
+    weights: vec3<f32>,
+    depth: u32,
+}
+
+fn shade_at(hit: SampleHit, setup_base: u32,""")
+    src=once(src,"    // Android coverage","    let p = hit.prim;")
+    start=src.index("    for (var h = first;",src.index("fn raster("))
+    end=src.index("        // The set-up is read again",start)
+    body=src[src.index("        let p = prims",start):end]
+    stop=src.index("\n    if (MOBILE32) {",end)
+    return src[:start]+"""    let setup_base = setups;
+    var cursor = first;
+    while (cursor < first + count) {
+        var hit: SampleHit;
+        var found = false;
+        while (cursor < first + count) {
+            let h = cursor;
+            cursor += 1u;
+"""+body+"""
+            if ((data[p + 1u] & 255u) == 1u) {
+                if (!lean_early(p, setup_base, data[p + 24u])) { continue; }
+                hit = SampleHit(p, vec3<f32>(0.0), data[p + 24u]);
+                found = true;
+                break;
+            }
+"""+coverage+"""
+            hit = SampleHit(p, vec3<f32>(w0,w1,w2), tz);
+            found = true;
+            break;
+        }
+        if (found) { shade_at(hit, setups, mips, x, y, k, px, py); }
+    }"""+src[stop:]
+
+
+def four_taps(src):
+    """Factor CT32/24 and indexed bilinear addressing across four taps."""
+    start=src.index("    if (s.dec == 0xFFFFFFFFu && s.tpsm <= 1u)",src.index("fn sample(s: Setup"))
+    end=src.index("\n}",start)
+    return src[:start]+"""    var taps: vec4<u32>;
+    if (s.dec != 0xFFFFFFFFu) {
+        let last = arrayLength(&decoded) - 1u;
+        let a = s.dec + (ya << s.tw);
+        let b = s.dec + (yb << s.tw);
+        taps = vec4<u32>(decoded[min(a+xa,last)], decoded[min(a+xb,last)],
+                         decoded[min(b+xa,last)], decoded[min(b+xb,last)]);
+    } else {
+        let base = s.tf.base >> 2u;
+        let stride = s.tf.per_row * 2048u;
+        if (s.tpsm <= 1u) {
+            let x1 = base + (xa >> 6u) * 2048u + spread_x(xa);
+            let x2 = base + (xb >> 6u) * 2048u + spread_x(xb);
+            let y1 = (ya >> 5u) * stride + spread_y(ya);
+            let y2 = (yb >> 5u) * stride + spread_y(yb);
+            taps = vec4<u32>(atomicLoad(&vram[(x1+y1)&1048575u]),atomicLoad(&vram[(x2+y1)&1048575u]),
+                             atomicLoad(&vram[(x1+y2)&1048575u]),atomicLoad(&vram[(x2+y2)&1048575u]));
+            if (s.tpsm == 1u) {
+                taps &= vec4<u32>(0xFFFFFFu);
+                let opaque = vec4<u32>(s.ta0 << 24u);
+                taps |= select(opaque,vec4<u32>(0u),(taps == vec4<u32>(0u)) & vec4<bool>(has(s,F_AEM)));
+            }
+        } else {
+            // T8 tables count bytes, T4 tables count nibbles.
+            let four = s.tpsm == 0x14u;
+            let ph = select(6u,7u,four);
+            let x1 = base + (xa >> 7u) * 2048u;
+            let x2 = base + (xb >> 7u) * 2048u;
+            let y1 = (ya >> ph) * stride;
+            let y2 = (yb >> ph) * stride;
+            let row1 = s.tf.table + ((ya & ((1u << ph)-1u)) << 7u);
+            let row2 = s.tf.table + ((yb & ((1u << ph)-1u)) << 7u);
+            let n = vec4<u32>(tables[row1+(xa&127u)],tables[row1+(xb&127u)],
+                              tables[row2+(xa&127u)],tables[row2+(xb&127u)]);
+            let page = vec4<u32>(x1+y1,x2+y1,x1+y2,x2+y2);
+            let addr4 = (page + (n >> vec4<u32>(select(2u,3u,four)))) & vec4<u32>(1048575u);
+            let raw = vec4<u32>(atomicLoad(&vram[addr4.x]),atomicLoad(&vram[addr4.y]),
+                                atomicLoad(&vram[addr4.z]),atomicLoad(&vram[addr4.w]));
+            let shifts = (n << vec4<u32>(select(3u,2u,four))) & vec4<u32>(31u);
+            let idx = (raw >> shifts) & vec4<u32>(select(255u,15u,four));
+            let pal = s.clut * CLUT_ENTRIES + select(0u,(s.csa & 15u)*16u,four);
+            taps = vec4<u32>(clut[pal+idx.x],clut[pal+idx.y],clut[pal+idx.z],clut[pal+idx.w]);
+            if (s.cpsm > 1u) {
+                taps = vec4<u32>(expand16(taps.x,s),expand16(taps.y,s),expand16(taps.z,s),expand16(taps.w,s));
+            }
+        }
+    }
+    return blend4(taps.x,taps.y,taps.z,taps.w,fx,fy);"""+src[end:]
+
+
+def vector_base(src):
+    """Keep the rounded channels in registers between filtering and MODULATE."""
+    begin=src.index("fn blend4(")
+    last=src.index("    return o.x |",begin)
+    blend=once(src[begin:last],"fn blend4(","fn filtered_channels(")
+    blend=once(blend," -> u32 {"," -> vec4<i32> {")
+    src=src[:begin]+blend+"    return vec4<i32>(o);\n}\n"+src[begin:]
+    begin=src.index("fn sample(s: Setup")
+    end=src.index("    let u = uin - 0.5;",begin)
+    src=src[:begin]+"""fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> vec4<i32> {
+    if (!has(s, F_BILINEAR)) {
+        let t = fetch(s, i32(floor(uin)), i32(floor(vin)), k);
+        return vec4<i32>(i32(t&255u),i32((t>>8u)&255u),i32((t>>16u)&255u),i32(t>>24u));
+    }
+"""+src[end:]
+    src=once(src,"return blend4(taps.x,","return filtered_channels(taps.x,")
+    begin=src.index("    let t = sample(base,u,v,k);")
+    end=src.index("    let c = clamp(",begin)
+    return src[:begin]+"    let tex = sample(base,u,v,k);\n"+src[end:]
+
+
+def indexed_material(src,unroll):
+    """Only CT32 palettes on private Z24, with the original LOD and rounding."""
+    begin=src.index("    let setup_at =",src.index("fn lean_early("))
+    end=src.index("\n}",begin)
+    src=src[:begin]+"    return min(zin,0xffffffu) >= (owned_z & 0xffffffu);"+src[end:]
+    begin=src.index("        if (s.tpsm <= 1u) {",src.index("    var taps: vec4<u32>;"))
+    end=src.index("            // T8 tables",begin)
+    src=src[:begin]+src[end:]
+    begin=src.index("            if (s.cpsm > 1u)",src.index("            // T8 tables"))
+    end=src.index("    return blend4(taps.x,",begin)
+    src=src[:begin]+"    }\n"+src[end:]
+    begin=src.index("fn plot(")
+    end=src.index("\n}",begin)
+    # Do not rescale level-zero UVs for smaller levels: dimensions can
+    # saturate at 1 independently, and integer region masks also shrink.
+    sample="""fn indexed_level(s: Setup, uv: vec2<f32>, n: u32) -> u32 {
+    var l = s;
+    if (n != 0u) { l = level_setup(s,n); }
+    return sample(l,uv.x*f32(1u<<l.tw),uv.y*f32(1u<<l.th),0u);
+}
+"""
+    pick="""    var t = indexed_level(base,uv,p.level);
+    if (p.frac > 0.0) {
+        t = blend_levels(t,indexed_level(base,uv,p.level+1u),p.frac);
+    }
+""" if unroll else """    var t = 0u;
+    for (var i = 0u; i < select(1u,2u,p.frac > 0.0); i++) {
+        let c = indexed_level(base,uv,p.level+i);
+        if (i == 0u) { t = c; } else { t = blend_levels(t,c,p.frac); }
+    }
+"""
+    return src[:begin]+sample+"""fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
+    let q = select(at.q,1.0,at.q==0.0);
+    let uv = vec2<f32>(at.s/q,at.t/q);
+    var p = Pick(0u,0.0,1u);
+    var base = s;
+    if (s.mip != 0u) {
+        p = mip_pick(s,q);
+        if (p.linear == 0u) { base.flags = s.flags & ~F_BILINEAR; }
+    }
+"""+pick+"""    let tex = vec4<i32>(i32(t&255u),i32((t>>8u)&255u),i32((t>>16u)&255u),i32(t>>24u));
+    let a = i32(at.a);
+    let lit = (tex * vec4<i32>(i32(at.r),i32(at.g),i32(at.b),a)) >> vec4<u32>(7u);
+    let highlight = mode(s,20u,2u)==3u;
+    let alpha = select(a,select(clamp(lit.w,0,255),tex.w,highlight),has(s,F_TCC));
+    if (has(s,F_ATE) && u32(alpha)<=s.aref) { return; }
+    var rgb = clamp(lit.xyz + vec3<i32>(select(0,a,highlight)),vec3<i32>(0),vec3<i32>(255));
+    if (has(s,F_ABE)) {
+        let dst = vec3<i32>(i32(owned_color&255u),i32((owned_color>>8u)&255u),i32((owned_color>>16u)&255u));
+        let left = select(rgb,vec3<i32>(0),mode(s,12u,2u)==2u);
+        let right = select(dst,vec3<i32>(0),mode(s,14u,2u)==2u);
+        rgb = clamp((((left-right)*alpha)>>vec3<u32>(7u))+dst,vec3<i32>(0),vec3<i32>(255));
+    }
+    let word = u32(rgb.x) | (u32(rgb.y)<<8u) | (u32(rgb.z)<<16u) | (u32(alpha)<<24u);
+    owned_color = (owned_color & s.fbmsk) | (word & ~s.fbmsk);
+    if (!has(s,F_ZMSK)) { owned_z = (owned_z & 0xff000000u) | min(at.z,0xffffffu); }"""+src[end:]
+
+
+def dual_material(src):
+    """Keep the original ordered coverage, GEQUAL and STQ. Skip only identity blends."""
+    src=indexed_material(src,True)
+    anchor="    let q = select(at.q,1.0,at.q==0.0);"
+    src=once(src,anchor,"""    let overlay = has(s,F_ABE);
+    let a = i32(at.a);
+    // No TCC, alpha write, or depth write in this pass. A zero
+    // coefficient leaves Cd unchanged even for a negative Cs-Cd.
+    if (overlay && a == 0) { return; }
+"""+anchor)
+    start=src.index("    let a = i32(at.a);",src.index("    let tex = vec4<i32>",src.index("fn plot(")))
+    stop=src.index("\n}",start)
+    return src[:start]+"""    let lit = (tex.xyz * vec3<i32>(i32(at.r),i32(at.g),i32(at.b))) >> vec3<u32>(7u);
+    var rgb = clamp(lit + vec3<i32>(select(a,0,overlay)),vec3<i32>(0),vec3<i32>(255));
+    var alpha = t & 0xff000000u;
+    if (overlay) {
+        let dst = vec3<i32>(i32(owned_color&255u),i32((owned_color>>8u)&255u),i32((owned_color>>16u)&255u));
+        rgb = clamp((((rgb-dst)*a)>>vec3<u32>(7u))+dst,vec3<i32>(0),vec3<i32>(255));
+        alpha = owned_color & 0xff000000u;
+    } else {
+        owned_z = (owned_z & 0xff000000u) | min(at.z,0xffffffu);
+    }
+    owned_color = u32(rgb.x) | (u32(rgb.y)<<8u) | (u32(rgb.z)<<16u) | alpha;"""+src[stop:]
+
+
+def inset(src):
+    """Private CT32 and one Z16S halfword. Keep the staged depth swizzle."""
+    src=indexed_material(src,False)
+    src=once(src,"return min(zin,0xffffffu) >= (owned_z & 0xffffffu);",
+             "return min(zin,65535u) >= owned_z;")
+    src=once(src,"if (!has(s,F_ZMSK)) { owned_z = (owned_z & 0xff000000u) | min(at.z,0xffffffu); }",
+             "owned_z = min(at.z,65535u);")
+    src=once(src,"        pix_zl = Loc((zbase + (offset ^ 1536u)) & 1048575u, 0u, data[setups + 39u]);",
+             "        pix_zl = addr(fmt_at(setups + 35u), sx, sy);")
+    src=once(src,"owned_z = atomicLoad(&vram[pix_zl.word]);","owned_z = load_at(pix_zl,0u);")
+    # Each invocation owns exactly one half. XOR only that half's changed
+    # bits, so two workgroups racing on the same word commute in either order.
+    return once(src,"if (owned_z != before_z) { atomicStore(&vram[pix_zl.word],owned_z); }",
+                "store_diff(pix_zl,0u,before_z,owned_z);")
+
+
+def sprite16(src):
+    """Masked 16-bit sprites. Preserve the staged pixel and snapshot address functions."""
+    begin=src.index("fn shade_at(")
+    head=src.index("\n",begin)
+    first=src.index("            let x0 = fat(",src.index("        case 1u {",head))
+    end=src.index("            let c = vertex_attr(",first)
+    body=src[first:end]
+    if "s = covered_setup(" not in body or "if (!early(" not in body:
+        raise ValueError("review sprite interpolation, scissor and Z")
+    stop=src.index("\n}",end)
+    # DECAL+TCC ignores the vertex colour. pack16(0x3fff) preserves the
+    # low byte. Equation 0x88 is (Cs-0)*As/128+0, including saturation.
+    return src[:head]+"""
+            var s: Setup;
+"""+body+"""            let u = i32(floor(lerp1(a.x, b.x, tx) / 16.0));
+            let v = i32(floor(lerp1(a.y, b.y, ty) / 16.0));
+            let ix = u32(u) & ((1u << s.tw) - 1u);
+            let iy = u32(v) & ((1u << s.th) - 1u);
+            let raw = load_texel(addr(s.tf, ix, iy), k);
+            let alpha = select(s.ta0, s.ta1, (raw & 32768u) != 0u);
+            var gb = raw & 0x7f00u;
+            if (has(s, F_ABE)) {
+                let g = min(31u, (((raw >> 5u) & 31u) * alpha) >> 7u);
+                let b5 = min(31u, (((raw >> 10u) & 31u) * alpha) >> 7u);
+                gb = ((g << 5u) | (b5 << 10u)) & 0x7f00u;
+            }
+            let old = load_at(pix_fl, k);
+            store_diff(pix_fl, k, old, (old & 255u) | gb | ((alpha & 128u) << 8u));"""+src[stop:]
+
+
+def high_lanes(src):
+    """Process whole disjoint CT16 blocks in word order, preserving the other three bytes."""
+    begin=src.index("    let group = wid.x",src.index("fn raster("))
+    end=src.index("\n}",begin)
+    return src[:begin]+"""    let group = wid.x + wid.y * 1024u;
+    if (group >= prm(3u)) { return; }
+    let setup = prm(2u);
+    let lane = lid.y * 8u + lid.x;
+    let fb = data[setup + 1u] * 64u;
+    var offset = group * 64u + lane;
+    var value = 0u;
+    if (data[setup + 14u] == 50u) {
+        let z = data[setup + 5u] * 64u;
+        value = atomicLoad(&vram[z + (offset ^ 1536u)]) << 16u;
+    } else {
+        let origin = data[prm(1u) + 2u];
+        let width = prm(3u) / select(224u, 320u, data[setup + 5u] == 8192u);
+        let page = group >> 5u;
+        let x = ((origin & 65535u) >> 6u) + page % width;
+        let y = (origin >> 22u) + page / width;
+        offset = (y * 8u + x) * 2048u + (offset & 2047u);
+        let raw = atomicLoad(&vram[12544u * 64u + offset]);
+        let alpha = select(data[setup + 20u] & 255u, 128u, (raw & 32768u) != 0u);
+        let g = (((raw >> 5u) & 31u) * alpha) >> 7u;
+        let b = (((raw >> 10u) & 31u) * alpha) >> 7u;
+        value = (g << 21u) | (b << 26u) | ((raw & 32768u) << 16u);
+    }
+    let dst = atomicLoad(&vram[fb + offset]);
+    atomicStore(&vram[fb + offset], (dst & 0xFFFFFFu) | (value & 0xFF000000u));"""+src[end:]
+
+
+def raw_prefix(src):
+    """Keep box checks and issue order, including suffix-only and edge tiles."""
+    begin=src.index("        case 1u {",src.index("fn shade_at("))
+    end=src.index("        default { return; }",begin)
+    if "lean_early(p, setup_base, data[p + 24u])" not in src[begin:end]:
+        raise ValueError("review raw sprite coverage")
+    # GEQUAL with saturated Z always passes; ZMSK is set. MODULATE
+    # uses vertex alpha 128, so As is the original CT32 high byte.
+    # ALPHA 0x89 = (Cd - 0) * As / 128 + 0. Apply FBA after blending.
+    return src[:begin]+"""        case 1u {
+            let alpha = owned_color >> 24u;
+            let dst = vec3<u32>(owned_color,owned_color>>8u,owned_color>>16u) & vec3<u32>(255u);
+            let rgb = min(vec3<u32>(255u),(dst*alpha)>>vec3<u32>(7u));
+            owned_color = rgb.x | (rgb.y<<8u) | (rgb.z<<16u) | ((alpha|128u)<<24u);
+            return;
+        }
+"""+src[end:]
+
+
+def overlay(src):
+    """Peel one decoded T8H sprite per tile, then walk the original mixed suffix."""
+    begin=src.index("    for (var h = first;",src.index("fn raster("))
+    if "let before_color = owned_color;" not in src[src.index("fn raster("):begin]:
+        raise ValueError("review private pixel initialization")
+    # FST endpoints are half a texel past integer coordinates on both axes.
+    # A GREATER failure skips the prefix only. The sprite always masks Z.
+    return src[:begin]+"""    if ((owned_z & 0xFFFFFFu) < 65535u) {
+        let tex = decoded[data[setups + 24u] + sy * 512u + sx];
+        let shift = vec3<u32>(0u,8u,16u);
+        let cs = vec3<i32>((vec3<u32>(tex) >> shift) & vec3<u32>(255u));
+        let cd = vec3<i32>((vec3<u32>(owned_color) >> shift) & vec3<u32>(255u));
+        let rgb = vec3<u32>(clamp(cs + (((cd-cs)*i32(tex >> 24u)) >> vec3<u32>(7u)),
+                                  vec3<i32>(0),vec3<i32>(255)));
+        let alpha = select(tex,owned_color,data[setups + 4u] != 0u) & 0xFF000000u;
+        owned_color = alpha | rgb.r | (rgb.g << 8u) | (rgb.b << 16u);
+    }
+""" + once(src[begin:],"for (var h = first;","for (var h = first + 1u;")
+
+
+def page_sweep(src):
+    """Linear CT32 and Z24 writes after proving full final column coverage."""
+    begin=src.index("    let group = wid.x",src.index("fn raster("))
+    end=src.index("\n}",begin)
+    if "@compute @workgroup_size(TILE, ROWS)\nfn raster(" not in src:
+        raise ValueError("review native 8x8 dispatch dimensions")
+    return src[:begin]+"""    let group = wid.x + wid.y * 1024u;
+    if (group >= prm(3u)) { return; }
+    let setup = prm(2u);
+    let pitch = data[setup + 2u];
+    let column = (group >> 5u) % pitch;
+    let sprite = prm(1u) + (pitch + column) * PRIM_WORDS;
+    let word = group * 64u + lid.y * 8u + lid.x;
+    let color = data[setup + 1u] * 64u + word;
+    let depth = data[setup + 5u] * 64u + word;
+    let high = atomicLoad(&vram[depth]) & 0xFF000000u;
+    atomicStore(&vram[color], data[sprite + 13u]);
+    atomicStore(&vram[depth], high | min(data[sprite + 24u], 0xFFFFFFu));"""+src[end:]
+
+
+def world_columns(src):
+    """Keep the original f32 vertical interpolation, bilinear rounding and signed GS shifts."""
+    begin=src.index("@compute @workgroup_size(TILE, ROWS)\nfn raster(")
+    end=src.index("\n}",begin)+2
+    return src[:begin]+"""fn column_rgb(c: u32) -> vec3<i32> {
+    return vec3<i32>(vec3<u32>(c, c >> 8u, c >> 16u) & vec3<u32>(255u));
+}
+fn column_tap(x: u32, y: u32) -> u32 {
+    let page = (x >> 6u) + (y >> 5u) * 8u;
+    return atomicLoad(&vram[12544u * 64u + page * 2048u + (spread_x(x) | spread_y(y))]);
+}
+@compute @workgroup_size(TILE, ROWS)
+fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let group = wid.x + wid.y * 1024u;
+    if (group >= prm(3u)) { return; }
+    let tile = prm(0u) + 2u * group;
+    let origin = data[tile];
+    let x = (origin & 65535u) * 8u + lid.x;
+    let y = (origin >> 16u) * 8u + lid.y;
+    let page = ((x >> 6u) + (y >> 5u) * 8u) * 2048u;
+    let offset = spread_x(x) | spread_y(y);
+    let color = data[prm(2u) + 1u] * 64u + page + offset;
+    let z = atomicLoad(&vram[7168u * 64u + page + (offset ^ 1536u)]) & 0xFFFFFFu;
+    let overlay = data[tile + 3u] - data[tile + 1u] == 2u;
+    if (z > 32767u && !overlay) { return; }
+    let dst = atomicLoad(&vram[color]);
+    var rgb = column_rgb(dst);
+    var alpha = dst >> 24u;
+    if (z <= 32767u) {
+        let u = f32(x) * 0.5 - 0.5;
+        // Keep the generic sprite's runtime division and lerp. Folding
+        // the height into a constant changes half ties on Adreno.
+        let p = prm(1u) + (x >> 5u) * PRIM_WORDS;
+        let ty = (f32(y) - fat(p + 5u)) / fat(p + 7u);
+        let v = lerp1(fat(p + 16u), fat(p + 19u), ty) / 16.0 - 0.5;
+        let xa = u32(max(floor(u), 0.0));
+        let xb = u32(floor(u) + 1.0);
+        let ya = u32(max(floor(v), 0.0));
+        let yb = u32(floor(v) + 1.0);
+        let t = blend4(column_tap(xa, ya), column_tap(xb, ya), column_tap(xa, yb),
+                       column_tap(xb, yb), u - floor(u), v - floor(v));
+        let src = column_rgb(t);
+        rgb = clamp((((rgb - src) * i32(alpha)) >> vec3<u32>(7u)) + src, vec3<i32>(0), vec3<i32>(255));
+        alpha = t >> 24u;
+    }
+    if (overlay) {
+        let add = data[prm(1u) + (16u + (x >> 5u)) * PRIM_WORDS + 13u];
+        let fix = i32(data[prm(2u) + 40u + 9u]);
+        rgb = min(((rgb * fix) >> vec3<u32>(7u)) + column_rgb(add), vec3<i32>(255));
+        alpha = add >> 24u;
+    }
+    atomicStore(&vram[color], u32(rgb.x) | (u32(rgb.y) << 8u) | (u32(rgb.z) << 16u) | (alpha << 24u));
+}"""+src[end:]
+
+
+def indexed_pipeline(code):
+    # The extra raster pipelines use the same layout. The mip table, if
+    # present, is still addressed through prm(9), independently of the key.
+    # Include the selector in both the submit and replay pipeline cache keys.
+    code=once(code,"bool mip = false;  // kRaster only:", "std::uint8_t mip = 0;  // 2 indexed or CT16, 3 solid. Original key 1:")
+    if code.count("bool current_mip = false, current_strips = false;")!=2:
+        raise ValueError("review raster pipeline changes")
+    code=code.replace("bool current_mip = false, current_strips = false;",
+                      "std::uint8_t current_mip = 0; bool current_strips = false;")
+    code=once(code,"WGPUComputePipeline g_raster_mip = nullptr;",
+              "WGPUComputePipeline g_solid = nullptr, g_material = nullptr, g_raster_mip = nullptr;")
+    code=once(code,"    if (!c.mip) return c.strips", """    if (c.mip==3) return g_solid;
+    if (c.mip==2) return g_material;
+    if (!c.mip) return c.strips""")
+    code=once(code,"WGPUComputePipeline mip{}, strips{}, strips_mip{};",
+              "WGPUComputePipeline mip{}, strips{}, strips_mip{}, material{}, solid{};")
+    code=once(code,"        std::swap(mip, g_raster_mip);",
+              "        std::swap(solid, g_solid);\n        std::swap(material, g_material);\n        std::swap(mip, g_raster_mip);")
+    code=once(code,"        if (mip) wgpuComputePipelineRelease(mip);",
+              """        if (solid) wgpuComputePipelineRelease(solid);
+        if (material) wgpuComputePipelineRelease(material);
+        if (mip) wgpuComputePipelineRelease(mip);""")
+    code=once(code,"    if (g_raster_mip) wgpuComputePipelineRelease(g_raster_mip);",
+              """    if (g_solid) wgpuComputePipelineRelease(g_solid);
+    g_solid=nullptr;
+    if (g_material) wgpuComputePipelineRelease(g_material);
+    g_material=nullptr;
+    if (g_raster_mip) wgpuComputePipelineRelease(g_raster_mip);""")
+    code=once(code,"bool mobile = false) {","bool mobile = false, WGPUShaderModule special = nullptr) {")
+    code=once(code,"        cd.compute.module = module;",
+              "        cd.compute.module = special ? special : mobile && compact ? (!mip && level_zero ? level_zero : compact) : module;")
+    anchor="        mobile_color32 = g_raster_strips && g_raster_strips_mip;"
+    return once(code,anchor,anchor+"""
+        if (material_module) {
+            const bool indexed=ordered_strip::indexed_mip() || ordered_strip::inset() || ordered_strip::overlay() || ordered_strip::raw() || ordered_strip::dual();
+            g_material=make_pipeline(kRaster,indexed,false,indexed || ordered_strip::prefix_modulate() || ordered_strip::tour() || ordered_strip::sweep(),material_module);
+            if (!g_material) return false;
+        }
+        if (solid_module) {
+            g_solid=make_pipeline(kRaster,false,false,true,solid_module);
+            if (!g_solid) return false;
+        }""")
+
+
+def indexed_swizzle(src):
+    """Replace only the four T8/T4 table reads. In-page word bit 3 is an XOR."""
+    begin=src.index("            let row1 = s.tf.table")
+    end=src.index("            let raw = vec4<u32>",begin)
+    if "let addr4 =" not in src[begin:end]: raise ValueError("review four-tap addressing")
+    src=src[:begin]+"""            let xs = vec4<u32>(xa,xb,xa,xb);
+            let ys = vec4<u32>(ya,ya,yb,yb);
+            let xw = (xs & 1u) | ((xs & 6u) << 1u);
+            let yw = ((ys & 1u) << 1u) | ((ys & 12u) << 2u) |
+                     (((ys << 2u) ^ (ys << 1u)) & 8u);
+            let high = select(xs,ys,four);
+            let low = select(ys,xs,four);
+            let blocks = ((high & 16u) << 2u) | ((high & 32u) << 3u) | ((high & 64u) << 4u) |
+                         ((low & select(16u,32u,four)) << select(3u,2u,four)) |
+                         ((low & select(32u,64u,four)) << select(4u,3u,four));
+            let page = vec4<u32>(x1+y1,x2+y1,x1+y2,x2+y2);
+            let addr4 = (page + (blocks | (xw ^ yw))) & 1048575u;
+"""+src[end:]
+    src=once(src,"            let shifts = (n << vec4<u32>(select(3u,2u,four))) & vec4<u32>(31u);",
+             """            let shifts = select(((xs & 8u) << 1u) | ((ys & 2u) << 2u),
+                                (xs & 24u) | ((ys & 2u) << 1u),four);""")
+    # WGSL bitwise operators use matching vector types on both sides.
+    start=src.index("            let xw = (xs & 1u)")
+    end=src.index("            let idx = (raw >> shifts)",start)
+    import re
+    block=re.sub(r"(&|<<) (select\(\d+u,\d+u,four\)|\d+u)",r"\1 vec4<u32>(\2)",src[start:end])
+    return src[:start]+block+src[end:]
+
+
+ELIGIBLE="""
+    if (ordered_strip::mode==ordered_strip::PrivateZ || ordered_strip::mode==ordered_strip::PrivatePair ||
+        ordered_strip::lean()) {
+        auto& stats=ordered_strip::batches;
+        ++stats.batches;
+        const auto n=b.prims.size()/kPrimWords;
+        stats.prims+=n;
+        if(!b.fbw || b.minx<0 || b.miny<0 || unsigned(b.maxx)>=64*b.fbw) {
+            ++stats.bounds; return false;
+        }
+        const auto color=pages(b.fbp,b.fbw,b.fpsm,b.minx,b.miny,b.maxx,b.maxy);
+        const auto depth=pages(b.zbp,b.fbw,b.zpsm,b.minx,b.miny,b.maxx,b.maxy);
+        if(color.hi>kMemorySize || depth.hi>kMemorySize || color.overlaps(depth.lo,depth.hi)) {
+            ++stats.alias; return false;
+        }
+        bool conflict=false,t8h=false,ct32=false;
+        for(const auto& t:g_batch_reads) {
+            if(t.hi>kMemorySize || t.overlaps(color.lo,color.hi) || t.overlaps(depth.lo,depth.hi)) {
+                const bool prefix=(ordered_strip::prefix_modulate() || ordered_strip::tour() ||
+                                   (ordered_strip::overlay() && b.setups[14]==27)) &&
+                                  n>kDecodePrims && b.prims.data()[1]==1;
+                if((!ordered_strip::feedback() && !prefix) || !b.ordered_shapes || b.zpsm!=PSMZ24 ||
+                   (b.any_mip && b.mips.size()!=b.setups.size()/kSetupWords*kMipWords)){
+                    ++stats.texture; return false;
+                }
+                conflict=true;
+                break;
+            }
+        }
+        if(ordered_strip::lean() && !b.ordered_shapes) { ++stats.kind; return false; }
+        for(size_t i=0;i<b.setups.size();i+=kSetupWords){
+            const auto f=b.setups[i],m=b.setups[i+7],fmt=b.setups[i+14];
+            if((f&2u) && (!ordered_strip::bounded_axis((m>>24)&3u,b.setups[i+15]&255u,b.setups[i+18]) ||
+                          !ordered_strip::bounded_axis((m>>26)&3u,b.setups[i+15]>>8,b.setups[i+19]))){
+                ++stats.texture; return false;
+            }
+            if(ordered_strip::lean()){
+                if(conflict && (f&2u)){
+                    const auto* s=b.setups.data()+i;
+                    const auto* mip=b.any_mip ? b.mips.data()+i/kSetupWords*kMipWords : nullptr;
+                    const auto tw=s[15]&255u,th=s[15]>>8;
+                    if(tw>10 || th>10){ ++stats.texture; return false; }
+                    // Reconstruct the original conservative range per setup,
+                    // including all higher levels. Do not edit g_batch_reads,
+                    // the snapshot, decode plan, or any batch boundary.
+                    const int w=std::max(1u<<tw,(s[18]>>16)+1);
+                    const int h=std::max(1u<<th,(s[19]>>16)+1);
+                    auto t=region(s[12],s[13],fmt,0,0,w-1,h-1);
+                    const auto top=mip ? mip_top_of(mip) : 0u;
+                    if(top){
+                        const auto levels=mip_range(s,mip,top);
+                        t.add(levels.lo,levels.hi);
+                    }
+                    if(t.hi>kMemorySize){ ++stats.texture; return false; }
+                    if(fmt==0x1b || t.overlaps(color.lo,color.hi) || t.overlaps(depth.lo,depth.hi)){
+                        if(!ordered_strip::feedback_source(s,mip ? *mip : 0u,kCachedWords+kDecodedWords)){
+                            ++stats.texture; return false;
+                        }
+                        t8h|=fmt==0x1b;
+                        ct32|=fmt==0;
+                    }
+                }
+                const auto alpha=m&7u;
+                if((f&(4u|128u)) || !(f&512u) || !(m&768u) || (m&(3u<<28)) ||
+                   ((f&64u) && ((alpha!=5 && alpha!=6) || (m&32u))) ||
+                   ((f&2u) && fmt!=0 && fmt!=1 && fmt!=0x13 && fmt!=0x14 && !(conflict && fmt==0x1b))){
+                    if(conflict) ++stats.texture; else ++stats.state;
+                    return false;
+                }
+            }
+        }
+        if(conflict){
+            if(!t8h && !ct32){ ++stats.texture; return false; }
+            if(ordered_strip::overlay()){
+                // Preserve the physical fallback classification and all
+                // baseline counters. The material key is selected separately.
+                overlay_safe=t8h && !ct32 && b.any_mip && ordered_strip::overlay_prefix(
+                    b.prims.data(),n,b.setups.data(),b.setups.size()/kSetupWords,
+                    b.mips.data(),kCachedWords+kDecodedWords);
+                ++stats.texture;
+                return false;
+            }
+            if(ordered_strip::prefix_modulate() || ordered_strip::tour()){
+                static_assert(kSetupWords==40 && kMipWords==8 && kPrimWords==28);
+                const auto prefix=ct32 && !t8h && n>kDecodePrims ? ordered_strip::modulate_prefix(
+                    b.prims.data(),n,b.setups.data(),b.setups.size()/kSetupWords,
+                    b.any_mip ? b.mips.data() : nullptr,kCachedWords+kDecodedWords,ordered_strip::tour()) : 0u;
+                // This is a subset of Feedback, not a second promotion.
+                // Keep all other decoded aliases on the general shader.
+                if(!prefix && !ordered_strip::feedback()){ ++stats.texture; return false; }
+                if(prefix){
+                    ++ordered_strip::prefix_batches;
+                    ordered_strip::prefix_prims+=n;
+                    ordered_strip::prefix_sprites+=prefix;
+                }
+            }
+            auto& p=ordered_strip::promoted;
+            ++p.batches;
+            p.prims+=n;
+            p.t8h+=t8h;
+            p.ct32+=ct32;
+        }
+        ++stats.eligible;
+        stats.selected+=n;
+    }
+"""
+
+
+def tile_materials(code):
+    """Use the same completed lists for immediate and worker-built draws."""
+    # Keep only a setup count in the command's trailing padding. The read
+    # footprint is transient; evaluate it before reset_batch. The submit's
+    # shape and setup stores may move, so recover pointers from offsets only
+    # after place_tiles has grown the arena, and before place_shapes rebases it.
+    anchor="    bool strips = false;  // kRaster only:"
+    end=code.index("\n",code.index(anchor))
+    code=code[:end]+"\n    std::uint16_t pending_setups = 0;"+code[end:]
+    anchor="void place_tiles(tiles::Job *job) {"
+    code=once(code,anchor,r"""void finish_material(Command& c,const tiles::Lists& lists,
+                     const std::uint32_t* shapes,const std::uint32_t* setups,
+                     std::uint32_t prims,std::uint32_t count){
+    if(lists.strips || !lists.tiles || lists.total<lists.tiles) return;
+    if(ordered_strip::raw()){
+        ++ordered_strip::raw_batches;
+        ordered_strip::raw_prims+=prims;
+        ordered_strip::raw_setups+=count;
+        ordered_strip::raw_tiles+=lists.tiles;
+        ordered_strip::raw_entries+=lists.total;
+        for(unsigned j=0;j<prims && !shapes[j*28];++j) ++ordered_strip::raw_sprites;
+    }else if(ordered_strip::overlay()){
+        if(lists.tiles!=setups[5]/2) return;
+        ++ordered_strip::overlay_batches;
+        ordered_strip::overlay_prims+=prims;
+        ordered_strip::overlay_setups+=count;
+        ordered_strip::overlay_tiles+=lists.tiles;
+        ordered_strip::overlay_entries+=lists.total;
+    }else if(ordered_strip::inset()){
+        ++ordered_strip::inset_batches;
+        ordered_strip::inset_prims+=prims;
+        ordered_strip::inset_setups+=count;
+        ordered_strip::inset_tiles+=lists.tiles;
+        ordered_strip::inset_entries+=lists.total;
+    }else if(ordered_strip::lanes()){
+        if(!ordered_strip::high_lanes(shapes,prims,setups,count,lists.tiles,lists.total)) return;
+        ++ordered_strip::lane_batches;
+        ordered_strip::lane_blocks+=lists.tiles;
+        (prims>=32 ? ordered_strip::lane_depth : ordered_strip::lane_blend)+=prims;
+    }else if(ordered_strip::columns()){
+        if(!ordered_strip::world_columns(shapes,prims,setups,count,lists.tiles,lists.total)) return;
+        ++ordered_strip::column_batches;
+        ordered_strip::column_double+=prims==32;
+    }else if(ordered_strip::sweep()){
+        if(!ordered_strip::page_sweep(shapes,prims,setups,count,lists.tiles)) return;
+        ++ordered_strip::sweep_batches;
+        ordered_strip::sweep_prims+=prims;
+        ordered_strip::sweep_pages+=lists.tiles/32;
+    }else return;
+    c.mip=2;
+}
+
+"""+anchor)
+    anchor="    tiles::release(job);"
+    code=once(code,anchor,"""    if(c.pending_setups){
+        finish_material(c,lists,g_shapes.words.data()+record[1],g_arena.data()+record[2],
+                        job->count.load(std::memory_order_relaxed),c.pending_setups);
+        c.pending_setups=0;
+        if(c.mip==2) ++ordered_strip::worker_materials;
+    }
+"""+anchor)
+    anchor="    g_shape_params.push_back(param);"
+    return once(code,anchor,"""    if(g_material && ordered_strip::tile_material() && !snapshot && !g_split &&
+       !g_strips && g_tile==8 && g_scale==1 && !lists.strips){
+        auto& c=g_commands.back();
+        const auto count=b.setups.size()/kSetupWords;
+        const bool mip=mip_offset!=~0u;
+        const bool candidate=c.strips ? (ordered_strip::sweep() && !mip && prims<=64) :
+            ordered_strip::raw() ? (mip==b.any_mip && (!mip || b.mips.size()==count*kMipWords) && ordered_strip::raw_prefix(
+                    b.prims.data(),prims,b.setups.data(),count,mip ? b.mips.data() : nullptr,g_batch_reads)) :
+            mip ? (overlay_safe || (ordered_strip::inset() && b.zpsm==58 &&
+                    ordered_strip::inset_triangles(b.prims.data(),prims,b.setups.data(),count,g_batch_reads))) :
+            ((ordered_strip::lanes() && b.fpsm==2) || ordered_strip::columns());
+        if(candidate && count && count<=65535){
+            if(job) c.pending_setups=static_cast<std::uint16_t>(count);
+            else finish_material(c,lists,b.prims.data(),b.setups.data(),prims,count);
+        }
+    }
+"""+anchor)
+
+
+def specialize(code,source):
+    # A C++ raw string in the staged unit avoids modifying the archived
+    # gs_wgsl.cpp.o or requiring its original code generation directory.
+    simple=native(source)
+    pair=owned(simple)
+    fast=lean(source)
+    cached=owned(fast)
+    taps=four_taps(cached)
+    anchor="        if (clut) g_commands.push_back({kLoadClut, (count + 15) / 16, 1, push_params({offset, count})});"
+    code=once(code,anchor,"""        if (clut) {
+            const auto width=ordered_strip::palette_width();
+            if (width && ordered_strip::plan_prefix(records,count,kClutSlots)) {
+                const auto groups=(count+width-1)/width;
+                ordered_strip::prefix_loads+=count;
+                ordered_strip::prefix_groups+=groups;
+                g_commands.push_back({kLoadClut,groups,1,push_params({offset,count,width})});
+            } else {
+                if (width) ordered_strip::prefix_fallback+=count;
+                g_commands.push_back({kLoadClut,(count+15)/16,1,push_params({offset,count})});
+            }
+        }""")
+    anchor="    g_commands.push_back({kRaster, std::min(groups, 1024u)"
+    code=once(code,anchor,"""    bool overlay_safe=false;
+    const auto feedback_before=ordered_strip::promoted.batches;
+    const auto prefix_before=ordered_strip::prefix_batches;
+"""+anchor)
+    code=once(code,"mobile_target32(b)});","mobile_target32(b,overlay_safe)});")
+    anchor="    g_shape_params.push_back(param);"
+    code=once(code,anchor,"""    if (ordered_strip::sprite16() && g_material && b.fpsm==2 &&
+            !g_commands.back().strips && mip_offset==~0u) {
+        bool ok=true;
+        for(size_t i=0;i<b.setups.size() && ok;i+=kSetupWords)
+            ok=ordered_strip::accepts_sprite16(b.setups.data()+i);
+        unsigned depth=0,blend=0;
+        for(size_t i=0;i<b.prims.size() && ok;i+=kPrimWords){
+            const auto* p=b.prims.data()+i;
+            if(p[1]!=1){ ok=false; break; }
+            const auto* s=b.setups.data()+p[0]*kSetupWords;
+            depth+=s[14]==0x32;
+            blend+=(s[0]&8)!=0;
+        }
+        if(ok){
+            g_commands.back().mip=2;
+            ++ordered_strip::sprite_batches;
+            ordered_strip::sprite_prims+=prims;
+            ordered_strip::sprite_depth+=depth;
+            ordered_strip::sprite_blend+=blend;
+            ordered_strip::sprite_snapshot+=snapshot!=0;
+        }
+    }
+    if (ordered_strip::tour() && g_commands.back().strips && prims>kDecodePrims) {
+        const bool prefix=ordered_strip::promoted.batches!=feedback_before;
+        if(prefix || ((!b.any_mip || mip_offset!=~0u) && ordered_strip::tour_triangles(
+                b.prims.data(),prims,b.setups.data(),b.setups.size()/kSetupWords,
+                mip_offset!=~0u ? b.mips.data() : nullptr))){
+            g_commands.back().mip=2;
+            if(!prefix){
+                ++ordered_strip::tour_batches;
+                ordered_strip::tour_prims+=prims;
+            }
+        }
+    } else if (ordered_strip::prefix_modulate() && ordered_strip::prefix_batches!=prefix_before) {
+        g_commands.back().mip=2;
+    } else if (ordered_strip::base_shader() && g_commands.back().strips) {
+        // Reuse the two MOBILE32 pipeline slots. The physical mip table and
+        // prm(9) do not change. The full pipeline accepts a missing table.
+        bool base_only=true;
+        for (size_t i=0; i<b.setups.size()/kSetupWords; ++i) {
+            const auto m=mip_offset==0xFFFFFFFFu ? 0u : b.mips[i*kMipWords];
+            if (!ordered_strip::accepts_level_zero(b.setups.data()+i*kSetupWords,m,
+                                                   ordered_strip::modulate(),ordered_strip::mixed_alpha())) {
+                base_only=false;
+                break;
+            }
+        }
+        g_commands.back().mip=!base_only;
+        if (base_only) {
+            ++ordered_strip::specialized;
+            ordered_strip::specialized_prims+=prims;
+        } else if (ordered_strip::dual() && mip_offset!=~0u &&
+                   ordered_strip::dual_material(b.setups.data(),b.setups.size()/kSetupWords)) {
+            g_commands.back().mip=2;
+            ++ordered_strip::dual_batches;
+            ordered_strip::dual_prims+=prims;
+            ordered_strip::dual_setups+=b.setups.size()/kSetupWords;
+        } else if (ordered_strip::indexed_mip()) {
+            bool indexed=true;
+            for (size_t i=0; i<b.setups.size(); i+=kSetupWords) {
+                if (!ordered_strip::accepts_indexed(b.setups.data()+i,ordered_strip::mixed_alpha())) { indexed=false; break; }
+            }
+            if (indexed) {
+                g_commands.back().mip=2;
+                ++ordered_strip::indexed_batches;
+                ordered_strip::indexed_prims+=prims;
+            } else if (ordered_strip::solid()) {
+                bool solid=true;
+                for (size_t i=0; i<b.setups.size(); i+=kSetupWords) {
+                    if (!ordered_strip::accepts_solid(b.setups.data()+i)) { solid=false; break; }
+                }
+                if (solid) {
+                    g_commands.back().mip=3;
+                    ++ordered_strip::solid_batches;
+                    ordered_strip::solid_prims+=prims;
+                }
+            }
+        }
+    }
+"""+anchor)
+    code=once(code,"struct Batch {","struct Batch {\n    bool ordered_shapes = true;")
+    anchor="    const bool fresh_batch = b.prims.empty();"
+    code=once(code,anchor,anchor+"""
+    if (ordered_strip::lean()) {
+        const bool ok=(rec[1]&kKindMask)<=1;
+        b.ordered_shapes=fresh_batch ? ok : b.ordered_shapes && ok;
+    }""")
+    # Evaluate eligibility after plan_decodes, with the full setup and mip
+    # range helpers in scope. A missing physical table cannot authorize reuse.
+    start=code.index("bool mobile_target32(const Batch &b) {")
+    end=code.index("\n}",start)+2
+    target=once(code[start:end],"bool mobile_target32(const Batch &b)","bool mobile_target32(const Batch &b,bool& overlay_safe)")
+    code=code[:start]+code[end:]
+    code=once(code,"void flush_batch() {",target+"\n\nvoid flush_batch() {")
+    code=once(code,"    ++rig_mobile_batches;",ELIGIBLE+"    ++rig_mobile_batches;")
+    anchor="    source.code = shader_text.empty() ? view(kGsShader) : WGPUStringView{shader_text.data(), shader_text.size()};"
+    code=once(code,anchor,anchor+"""
+    if(ordered_strip::palette_width()) source.code=view(kOrderedPalette);
+    if(ordered_strip::mode>=ordered_strip::Native && ordered_strip::mode<=ordered_strip::PrivatePair){
+        if(requested_scale!=1 || !shader_text.empty() || g_live || hw::enabled() ||
+                g_tex_overrides_enabled || g_tex_dump_enabled || os::env("PS2_MOBILE_POINT")=="1") return false;
+        source.code=ordered_strip::mode==ordered_strip::Native ? view(kOrderedNative) : view(kOrderedOwned);
+    }""")
+    anchor='    const char *trusted_why = "";'
+    code=once(code,anchor,anchor+"""
+    if(ordered_strip::mode>=ordered_strip::Trusted &&
+       (requested_scale!=1 || !shader_text.empty() || g_live || hw::enabled() ||
+        g_tex_overrides_enabled || g_tex_dump_enabled || os::env("PS2_MOBILE_POINT")=="1")) return false;""")
+    code=once(code,'os::env("PS2_GPU_TRUSTED"), &trusted_why',
+              '(ordered_strip::trusted() ? "1" : os::env("PS2_GPU_TRUSTED")), &trusted_why')
+    anchor="    const int scale = static_cast<int>(requested_scale), tile = g_tile;"
+    code=once(code,anchor,anchor+r"""
+    WGPUShaderModule compact=nullptr,level_zero=nullptr,material_module=nullptr,solid_module=nullptr;
+    if(ordered_strip::lean()){
+        switch(ordered_strip::mode){
+            case ordered_strip::LeanPair: source.code=view(kOrderedLeanPair); break;
+            case ordered_strip::Hits: source.code=view(kOrderedHits); break;
+            case ordered_strip::Taps:
+            case ordered_strip::TapsRing:
+            case ordered_strip::TapsSprite16:
+            case ordered_strip::ReuseSprite16:
+            case ordered_strip::PaletteSprite16:
+            case ordered_strip::ReuseUpload:
+            case ordered_strip::PaletteUpload:
+            case ordered_strip::TapsUpload:
+            case ordered_strip::ReuseFeedback:
+            case ordered_strip::PaletteFeedback:
+            case ordered_strip::TapsFeedback:
+            case ordered_strip::TapsTour:
+            case ordered_strip::TourUpload:
+            case ordered_strip::TourRing:
+            case ordered_strip::FeedbackPrefix:
+            case ordered_strip::FeedbackUpload:
+            case ordered_strip::FeedbackInset:
+            case ordered_strip::TapsPalette:
+            case ordered_strip::ReuseSweep:
+            case ordered_strip::TapsColumns:
+            case ordered_strip::ReuseLanes:
+            case ordered_strip::TapsLanes:
+            case ordered_strip::ReuseInset:
+            case ordered_strip::TapsInset:
+            case ordered_strip::ReuseOverlay:
+            case ordered_strip::ReuseRaw:
+            case ordered_strip::ReuseDual:
+            case ordered_strip::TapsOverlay:
+            case ordered_strip::PrefixModulate:
+            case ordered_strip::TapsZero:
+            case ordered_strip::TapsModulate:
+            case ordered_strip::TapsReuse:
+            case ordered_strip::IndexedMip:
+            case ordered_strip::IndexedUnroll:
+            case ordered_strip::IndexedVector:
+            case ordered_strip::MixedAlpha:
+            case ordered_strip::MixedSolid:
+            case ordered_strip::IndexedSolid:
+            case ordered_strip::ReusePaletteOne:
+            case ordered_strip::ReusePaletteEight:
+            case ordered_strip::TapsModulateReuse: source.code=view(kOrderedTaps); break;
+            case ordered_strip::TapsSwizzle: source.code=view(kOrderedTapsSwizzle); break;
+            case ordered_strip::HitsTaps: source.code=view(kOrderedHitsTaps); break;
+            case ordered_strip::PaletteOne:
+            case ordered_strip::PaletteEight:
+            case ordered_strip::DirectReuse:
+            case ordered_strip::ModulateReuse:
+            case ordered_strip::LevelZero:
+            case ordered_strip::Modulate: source.code=view(kOrderedLeanPair); break;
+            default: source.code=view(kOrderedLean); break;
+        }
+        compact=trusted ? wgpuDeviceCreateShaderModuleTrusted(g_device,&md,WGPUShaderRuntimeChecks_None)
+                        : wgpuDeviceCreateShaderModule(g_device,&md);
+        if(!compact) return false;
+        if(ordered_strip::base_shader()){
+            if(ordered_strip::trace || g_strips || g_split) return false;
+            if(ordered_strip::mixed_alpha()) source.code=view(kOrderedMixed);
+            else if(ordered_strip::mode==ordered_strip::IndexedVector) source.code=view(kOrderedVector);
+            else if(ordered_strip::mode>=ordered_strip::TapsZero)
+                source.code=ordered_strip::modulate() ? view(kOrderedTapsModulate) : view(kOrderedTapsZero);
+            else source.code=ordered_strip::modulate() ? view(kOrderedModulate) : view(kOrderedLevelZero);
+            level_zero=trusted ? wgpuDeviceCreateShaderModuleTrusted(g_device,&md,WGPUShaderRuntimeChecks_None)
+                               : wgpuDeviceCreateShaderModule(g_device,&md);
+            if(!level_zero) return false;
+            if(ordered_strip::solid()){
+                source.code=view(kOrderedSolid);
+                solid_module=trusted ? wgpuDeviceCreateShaderModuleTrusted(g_device,&md,WGPUShaderRuntimeChecks_None)
+                                     : wgpuDeviceCreateShaderModule(g_device,&md);
+                if(!solid_module) return false;
+            }
+        }
+        if(ordered_strip::indexed_mip() || ordered_strip::sprite16() || ordered_strip::prefix_modulate() || ordered_strip::tour() || ordered_strip::tile_material() || ordered_strip::dual()){
+            if(ordered_strip::trace || g_strips || g_split) return false;
+            source.code=ordered_strip::dual() ? view(kOrderedDual) :
+                        ordered_strip::raw() ? view(kOrderedRaw) :
+                        ordered_strip::overlay() ? view(kOrderedOverlay) :
+                        ordered_strip::inset() ? view(kOrderedInset) :
+                        ordered_strip::lanes() ? view(kOrderedLanes) :
+                        ordered_strip::columns() ? view(kOrderedColumns) :
+                        ordered_strip::sweep() ? view(kOrderedSweep) :
+                        ordered_strip::tour() ? view(kOrderedTour) :
+                        ordered_strip::prefix_modulate() ? view(kOrderedPrefix) :
+                        ordered_strip::sprite16() ? view(kOrderedSprite16) :
+                        ordered_strip::mode==ordered_strip::IndexedMip ? view(kOrderedIndexed) : view(kOrderedUnroll);
+            material_module=trusted ? wgpuDeviceCreateShaderModuleTrusted(g_device,&md,WGPUShaderRuntimeChecks_None)
+                                    : wgpuDeviceCreateShaderModule(g_device,&md);
+            if(!material_module) return false;
+        }
+    }
+    std::fprintf(stderr,"[ordered-shader] lean=%d trusted=%d tile=%d precise=%d\n",
+        int(compact!=nullptr),int(trusted),tile,int(ordered_strip::precise()));""")
+    code=tile_materials(indexed_pipeline(code))
+    code=once(code,'    std::fprintf(stderr, "[gpu] %d shaders compiled',
+              '    if(solid_module) wgpuShaderModuleRelease(solid_module);\n    if(material_module) wgpuShaderModuleRelease(material_module);\n    if(level_zero) wgpuShaderModuleRelease(level_zero);\n    if(compact) wgpuShaderModuleRelease(compact);\n    std::fprintf(stderr, "[gpu] %d shaders compiled')
+    code=once(code,"WGPUConstantEntry constants[10];","WGPUConstantEntry constants[11];")
+    anchor='        set(mobile, "MOBILE32", 1.0);'
+    code=once(code,anchor,anchor+'\n        set(mobile && ordered_strip::owns_color(),"OWN_COLOR",1.0);')
+    return ('static const char kOrderedNative[]=R"GSW('+simple+')GSW";\n'
+            'static const char kOrderedPalette[]=R"GSW('+prefix_palette(source)+')GSW";\n'
+            'static const char kOrderedLean[]=R"GSW('+fast+')GSW";\n'
+            'static const char kOrderedLeanPair[]=R"GSW('+cached+')GSW";\n'
+            'static const char kOrderedHits[]=R"GSW('+compact_hits(cached)+')GSW";\n'
+            'static const char kOrderedTaps[]=R"GSW('+taps+')GSW";\n'
+            'static const char kOrderedTapsSwizzle[]=R"GSW('+indexed_swizzle(taps)+')GSW";\n'
+            'static const char kOrderedTapsZero[]=R"GSW('+level_zero(taps)+')GSW";\n'
+            'static const char kOrderedTapsModulate[]=R"GSW('+level_zero(taps,True)+')GSW";\n'
+            'static const char kOrderedPrefix[]=R"GSW('+prefix_modulate(level_zero(taps,True))+')GSW";\n'
+            'static const char kOrderedTour[]=R"GSW('+prefix_modulate(mixed_alpha(level_zero(taps,True)))+')GSW";\n'
+            'static const char kOrderedVector[]=R"GSW('+vector_base(level_zero(taps,True))+')GSW";\n'
+            'static const char kOrderedMixed[]=R"GSW('+mixed_alpha(level_zero(taps,True))+')GSW";\n'
+            'static const char kOrderedSolid[]=R"GSW('+solid_material(cached)+')GSW";\n'
+            'static const char kOrderedSweep[]=R"GSW('+page_sweep(cached)+')GSW";\n'
+            'static const char kOrderedColumns[]=R"GSW('+world_columns(source)+')GSW";\n'
+            'static const char kOrderedLanes[]=R"GSW('+high_lanes(source)+')GSW";\n'
+            'static const char kOrderedInset[]=R"GSW('+inset(taps)+')GSW";\n'
+            'static const char kOrderedOverlay[]=R"GSW('+overlay(taps)+')GSW";\n'
+            'static const char kOrderedRaw[]=R"GSW('+raw_prefix(taps)+')GSW";\n'
+            'static const char kOrderedDual[]=R"GSW('+dual_material(taps)+')GSW";\n'
+            'static const char kOrderedSprite16[]=R"GSW('+sprite16(source)+')GSW";\n'
+            'static const char kOrderedIndexed[]=R"GSW('+indexed_material(taps,False)+')GSW";\n'
+            'static const char kOrderedUnroll[]=R"GSW('+indexed_material(taps,True)+')GSW";\n'
+            'static const char kOrderedHitsTaps[]=R"GSW('+compact_hits(taps)+')GSW";\n'
+             'static const char kOrderedLevelZero[]=R"GSW('+level_zero(cached)+')GSW";\n'
+             'static const char kOrderedModulate[]=R"GSW('+level_zero(cached,True)+')GSW";\n'
+            'static const char kOrderedOwned[]=R"GSW('+pair+')GSW";\n'+code)

@@ -61,7 +61,7 @@ def run(game,adb,install=False,small=False,geometry=False,native32=False,mesh_pl
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("game",choices=REPOS)
+    p.add_argument("game",choices=ROUTES)
     p.add_argument("--adb",default="adb")
     p.add_argument("--port",default="5037")
     p.add_argument("--install",action="store_true")

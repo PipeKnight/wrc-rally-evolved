@@ -15,17 +15,33 @@ def specialize(text):
     body=once(body,name+"_b(","kernel(")
     body=once(body,"    (void)daz;", """    (void)daz;
     if constexpr(UseMesh && !kSticky) {
-        if(execute(r,mem,hop,[&](unsigned dest){
+        if(execute(r,mem,hop,[&](unsigned dest,u32 q,u32 i11,u32 i13,u32 i14,u32 i15){
             if constexpr(Fire)vkick_last(daz,1,dest);
-            else {snap->kick=dest;std::memcpy(snap->atKick,mem,16384);}
+            else snap->request(r,mem,dest,1,0,i11,i13,i14,i15,q,r.q);
         }))return;
     }""")
     return once(body,"vkick_last(daz, 1, i2);","""if constexpr (Fire) vkick_last(daz,1,i2);
-        else {snap->kick=i2;std::memcpy(snap->atKick,mem,16384);}""").replace(
+        else {
+            if(!fl.q_pending || fl.q_ready!=fl.t+6)std::abort();
+            snap->request(r,mem,i2,i3,i4,i11,i13,i14,i15,r.q,fl.q_value);
+        }""").replace(
         "std::uint32_t &hop)", "std::uint32_t &hop,Snapshot* snap)")
 
 wrapper=r"""
-struct Snapshot {alignas(16) u8 scratch[16384],atKick[16384];Vu0Regs reg;u32 kick,hop;};
+struct Snapshot {
+    alignas(16) u8 scratch[16384],atKick[16384];
+    Vu0Regs reg,requested;
+    u32 kick,hop,pendingQ;
+    void request(const Vu0Regs& r,const u8* mem,u16 addr,u16 i3,u16 i4,u16 i11,u16 i13,u16 i14,u16 i15,u32 q,u32 pending){
+        kick=addr;
+        pendingQ=pending;
+        std::memcpy(atKick,mem,16384);
+        std::memcpy(&requested,&r,sizeof r);
+        requested.q=q;
+        requested.vi[2]=addr;requested.vi[3]=i3;requested.vi[4]=i4;
+        requested.vi[11]=i11;requested.vi[13]=i13;requested.vi[14]=i14;requested.vi[15]=i15;
+    }
+};
 template<bool kSticky, bool UseMesh, bool Fire>
 @KERNEL@
 #if CHECK_MESH
@@ -38,10 +54,14 @@ static bool check(const Vu0Regs& r,const u8* mem) {
     {VuDaz d;kernel<false,true,false>(y.reg,y.scratch,d,y.hop,&y);}
     ++stats.checked;
     if(x.hop==y.hop && x.kick==y.kick && !std::memcmp(&x.reg,&y.reg,sizeof r) &&
+       x.pendingQ==y.pendingQ && !std::memcmp(&x.requested,&y.requested,sizeof r) &&
        !std::memcmp(x.atKick,y.atKick,16384) && !std::memcmp(x.scratch,y.scratch,16384))return true;
     if(++stats.failed<=4){
         for(unsigned j=0;j<sizeof r;j+=4){
             u32 a,b;
+            std::memcpy(&a,reinterpret_cast<const u8*>(&x.requested)+j,4);
+            std::memcpy(&b,reinterpret_cast<const u8*>(&y.requested)+j,4);
+            if(a!=b)std::fprintf(stderr,"[native-request] offset=%u ref=%08x actual=%08x\n",j,a,b);
             std::memcpy(&a,reinterpret_cast<const u8*>(&x.reg)+j,4);
             std::memcpy(&b,reinterpret_cast<const u8*>(&y.reg)+j,4);
             if(a!=b)std::fprintf(stderr,"[native-reg] offset=%u ref=%08x actual=%08x\n",j,a,b);

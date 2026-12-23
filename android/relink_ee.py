@@ -23,7 +23,7 @@ def instrument(source):
 ''' + anchor)
 
 
-def build(runner, ninja):
+def build(runner, ninja, *, rewrite=instrument, destination=None):
     folder = runner.resolve(strict=True).parent
     src = folder.parents[1]
     if not src.is_relative_to(ROOT) or "local" not in src.parts or " " in str(src):
@@ -39,13 +39,13 @@ def build(runner, ninja):
     if cc[0] != argv[0] or not cc[0].endswith("clang++.exe"):
         raise ValueError("Unexpected compiler")
     env = dict(os.environ, PATH=str(Path(cc[0]).parent)+os.pathsep+os.environ["PATH"])
-    out = src.parent.parent / "android" / "ee-probe" / folder.name
+    out = destination or src.parent.parent / "android" / "ee-probe" / folder.name
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         d = Path(tmp)
         includes = src / "runtime/src"
         code = d / "dispatch.cpp"
-        code.write_text(instrument((includes / "dispatch.cpp").read_text()))
+        code.write_text(rewrite((includes / "dispatch.cpp").read_text()))
         obj = d / "offline.obj"
         sp.run([*cc, "-I"+str(includes), "-c", code, "-o", obj], check=True, cwd=runtime, env=env)
         argv[argv.index("-o")+1] = str(d / "offline.exe")
@@ -53,9 +53,16 @@ def build(runner, ninja):
         argv = [arg for arg in argv if not arg.startswith("-Wl,--out-implib,")]
         sp.run(argv, check=True, cwd=folder, env=env)
         for dll in folder.glob("*.dll"):
-            shutil.copyfile(dll, out / dll.name)
+            target = out / dll.name
+            if destination is None:
+                shutil.copyfile(dll, target)
+            elif not target.exists():
+                target.hardlink_to(dll)
+            elif not target.samefile(dll):
+                raise ValueError(f"Different runtime library: {target.name}")
         (d / "offline.exe").replace(out / "offline.exe")
     print(out / "offline.exe")
+    return out / "offline.exe"
 
 
 if __name__ == "__main__":

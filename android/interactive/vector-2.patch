@@ -1,0 +1,209 @@
+--- a/include/ps2/vu_ops.hpp
++++ b/include/ps2/vu_ops.hpp
+@@ -31,6 +31,7 @@
+ // addresses it hands back (the program counter, the return address of a call, the place the interpreter goes on at).
+ std::uint32_t entry();
+ void interpret(int unit, std::uint32_t pc);
++bool toca_efu_enabled();
+ // AOT VU0 checks for a host stop at the same interval as the reference loop.
+ bool stopped();
+ // A compiled VU0 program that calls subroutines (vurecomp_gen.cpp, vu0_calls): the key of the program that starts at `entry` in the VU0
+@@ -50,14 +51,36 @@
+ void register_programs(const Program *programs, std::uint32_t count);
+ 
+ // The functions of the runner that generated code calls. A library made while the game runs (runtime/src/vu_live.cpp) is not
+-// linked to the runner: it gets these five in a table when it is loaded.
++// linked to the runner: it gets these functions in a table when it is loaded.
+ struct LiveHost {
+     void (*interpret)(int unit, std::uint32_t pc);
+     void (*kick)(int unit, std::uint32_t address);
+     std::uint32_t (*top)();
+     std::uint32_t (*itop)();
+     std::uint32_t (*entry)();
++    bool (*toca_efu_enabled)();
+ };
++
++// Recognize the TOCA car lighting entries used for bodywork and glass.
++inline bool toca_efu_program(const std::uint8_t *code, std::uint32_t pc) {
++    if (pc != 0x1D10u && pc != 0x2410u && pc != 0x2428u && pc != 0x2A90u) return false;
++    std::uint64_t first_sum, sum_and_read[2];
++    std::memcpy(&first_sum, code + 0x21B0, sizeof first_sum);
++    std::memcpy(sum_and_read, code + 0x2208, sizeof sum_and_read);
++    return first_sum == 0x01C421FF81E05F7Eull &&
++           sum_and_read[0] == 0x01D9632881E03F7Eull &&
++           sum_and_read[1] == 0x01A8529B8027067Cull;
++}
++
++inline unsigned efu_opcode(std::uint32_t lo, std::uint32_t hi) {
++    if ((hi & 0x80000000u) || (lo >> 25) != 0x40u || (lo & 0x3Cu) != 0x3Cu) return 0;
++    return ((lo >> 6) & 31u) * 4u + (lo & 3u);
++}
++
++inline unsigned efu_latency(unsigned op) {
++    constexpr unsigned latency[] = {11, 18, 18, 24, 54, 54, 12, 0, 12, 18, 12, 0, 29, 54, 44};
++    return op >= 0x70u && op <= 0x7Eu ? latency[op - 0x70u] : 0;
++}
+ 
+ inline std::uint32_t lower_major(std::uint32_t lo) { return lo >> 25; }
+ // Flag reads, ILW/ILWR, and XTOP/XITOP bypass the VI delay seen by branch operands.
+@@ -767,6 +790,31 @@
+ }
+ PS2_VU_INLINE v4u vsplat(std::uint32_t x) { return v4u{x, x, x, x}; }
+ PS2_VU_INLINE v4u vsel(v4u old, v4u now, v4u mask) { return (now & mask) | (old & ~mask); }
++
++// Four bit-exact VU0 products. Keep the low mantissa bits until normalization.
++// Host floating-point multiplication rounds and treats exponent 255 as special.
++PS2_VU_INLINE v4u vmul_exact(v4u a, v4u b) {
++#if defined(__SSE2__)
++    const v4u sign = (a ^ b) & vsplat(0x80000000u);
++    const v4u ea = (a >> 23) & vsplat(255u), eb = (b >> 23) & vsplat(255u);
++    const v4u ma = (a & vsplat(0x7FFFFFu)) | vsplat(0x800000u);
++    const v4u mb = (b & vsplat(0x7FFFFFu)) | vsplat(0x800000u);
++    const __m128i x = (__m128i)ma, y = (__m128i)mb;
++    const __m128i even = _mm_mul_epu32(x, y);
++    const __m128i odd = _mm_mul_epu32(_mm_srli_epi64(x, 32), _mm_srli_epi64(y, 32));
++    const v4u p = (v4u)_mm_srli_epi64(even, 23) |
++                  (v4u)_mm_slli_epi64(_mm_srli_epi64(odd, 23), 32);
++    const v4u carry = p >> 24;
++    const v4u mant = vsel(p, p >> 1, vsplat(0) - carry);
++    const v4i e = (v4i)(ea + eb + carry) - (v4i)vsplat(127);
++    const v4u value = ((v4u)e << 23) | (mant & vsplat(0x7FFFFFu));
++    const v4u valid = (v4u)(e > 0) & (v4u)(ea != 0u) & (v4u)(eb != 0u);
++    return sign | (valid & vsel(value, vsplat(0x7FFFFFFFu), (v4u)(e > 255)));
++#else
++    return v4u{fp::mul(a[0], b[0]), fp::mul(a[1], b[1]), fp::mul(a[2], b[2]), fp::mul(a[3], b[3])};
++#endif
++}
++
+ // The lanes of `v` in the order A, B, C, D (OPMULA and OPMSUB of the compiled programs turn their operands with it).
+ template <int A, int B, int C, int D>
+ PS2_VU_INLINE v4u vswz(v4u v) { return __builtin_shufflevector(v, v, A, B, C, D); }
+@@ -1465,4 +1513,38 @@
+ PS2_VU_INLINE void vefu(unsigned, Vu0Regs &r, unsigned index, unsigned fs, unsigned fsf) { efu(r, index, fs, fsf); }
+ #endif
+ 
+-}
++struct EfuPipe {
++    std::uint32_t ready = 0;
++    std::uint32_t result = 0;
++
++    PS2_VU_INLINE void wait(Vu0Regs &r, std::uint32_t &cycle) {
++        // WAITP and another EFU instruction may issue one cycle before P retires.
++        if (!ready) return;
++        cycle = std::max(cycle, ready - 1);
++        flush(r);
++    }
++
++    PS2_VU_INLINE void sync(Vu0Regs &r, std::uint32_t cycle) {
++        if (ready && cycle >= ready) flush(r);
++    }
++
++    PS2_VU_INLINE void enqueue(Vu0Regs &r, std::uint32_t previous, std::uint32_t cycle, unsigned latency) {
++        result = r.p;
++        r.p = previous;
++        ready = cycle + latency;
++    }
++
++    PS2_VU_INLINE void issue(Vu0Regs &r, std::uint32_t cycle, unsigned op, unsigned fs, unsigned fsf, unsigned latency) {
++        const std::uint32_t previous = r.p;
++        efu(r, op, fs, fsf);
++        if (latency) enqueue(r, previous, cycle, latency);
++    }
++
++    PS2_VU_INLINE void flush(Vu0Regs &r) {
++        if (!ready) return;
++        r.p = result;
++        ready = 0;
++    }
++};
++
++}
+--- a/include/ps2/vu_live.hpp
++++ b/include/ps2/vu_live.hpp
+@@ -23,6 +23,9 @@
+ 
+ bool active();
+ 
++// Finish the programs seen during a bounded setup run.
++bool drain();
++
+ // The vector unit met a program the build does not know (unit 1; called on the thread that runs the vector unit). code is its
+ // whole 16 KiB of micro memory. Cheap: a program is queued once.
+ void unknown(std::uint64_t key, std::uint32_t entry, const std::uint8_t *code);
+--- a/src/vu_micro.cpp
++++ b/src/vu_micro.cpp
+@@ -1148,6 +1148,11 @@
+ }
+ 
+ void run_entry(int unit, std::uint32_t pc);
++
++bool toca_efu_enabled() {
++    static const bool enabled = os::env("PS2_TOCA_EFU_TIMING") == "1";
++    return enabled;
++}
+ 
+ bool g_chaining = false;
+ std::int64_t g_chained = -1;
+@@ -1362,7 +1367,7 @@
+     const auto it = g_programs.find(key);
+     e.function = it == g_programs.end() ? nullptr : it->second;
+     e.jit = nullptr;
+-    const int jit_mode = jit::mode();
++    const int jit_mode = toca_efu_program(g_vu1_code, address) && toca_efu_enabled() ? 0 : jit::mode();
+     if (jit_mode == 2 || (jit_mode >= 1 && !e.function)) e.function = jit_program(key, address);
+     else if (jit_mode == 3) e.jit = jit_program(key, address);
+     Candidate c = make_candidate(pcs, g_vu1_code);
+@@ -1408,12 +1413,14 @@
+     Unit u = unit_of(n);
+     Vu0Regs &r = *u.regs;
+     if (g_scan[n]) scan_flags(n, u.code, u.code_mask + 1);
+-    const bool flags = g_flags_used[n], clock = g_clock_used[n];
++    const bool timed_efu = n == 1 && toca_efu_program(g_vu1_code, address) && toca_efu_enabled();
++    const bool flags = g_flags_used[n], clock = g_clock_used[n] || timed_efu;
+     Decoded *cache = g_decoded[n];
+     vuops::FlagPipe pipe;
+     pipe.start(r);
+     u.pipe = &pipe;
+     u.start = address & u.code_mask;
++    vuops::EfuPipe efu;
+     std::uint32_t vf_ready[32][4] = {}, vi_ready[16] = {};
+     std::uint32_t pc = address & u.code_mask, npc = (pc + 8u) & u.code_mask;
+     bool ending = false;
+@@ -1443,6 +1450,10 @@
+         } else {
+             ++pipe.t;
+         }
++        const unsigned p_op = timed_efu ? efu_opcode(lo, hi) : 0;
++        const unsigned p_latency = efu_latency(p_op);
++        if (p_latency || p_op == 0x7B) efu.wait(r, pipe.t);
++        else efu.sync(r, pipe.t);
+         read_q(u, pipe, r, current, hi);
+         fast_upper(r, d, out);
+         std::uint16_t was[16];
+@@ -1453,7 +1464,9 @@
+         } else {
+             bool branch = false;
+             std::uint32_t target = npc;
++            const auto previous_p = r.p;
+             lower(u, lo, current, target, branch);
++            if (p_latency) efu.enqueue(r, previous_p, pipe.t, p_latency);
+             if (branch) npc = target;
+             if (branch && record_jumps && n == 1 && ((lo >> 25) == 0x24u || (lo >> 25) == 0x25u)) lookup(target);
+         }
+@@ -1483,6 +1496,7 @@
+         r.vi[0] = 0;
+         if (ending) {
+             pipe.flush_q(r);
++            efu.flush(r);
+             r.tpc = pc;
+             return;
+         }
+@@ -1677,7 +1691,7 @@
+ 
+ void state(ps2::state::Stream &s) {
+     s.tag("vu");
+-    if (s.version() >= 11) s.pod(vu0_wait_mask);
++    if (s.version() >= 12) s.pod(vu0_wait_mask);
+     else if (s.loading()) cancel_vu0_poll();
+     s.pod(g_vu1);
+     s.pod(g_top);

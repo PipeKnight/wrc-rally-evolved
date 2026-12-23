@@ -58,8 +58,8 @@ struct Clip {
         return true;
     }
 };
-template<class V,class S,class Draw>
-inline Stats execute(S& s,const std::uint8_t* src,u32 n,Draw draw) {
+template<class V,class S,class Read,class Draw>
+inline Stats execute_from(S& s,u32 n,Read read,Draw draw) {
     // One decode per vertex. Batch up to 32 adjacent triangles, with their
     // two predecessors carried across block boundaries without re-decoding.
     V mesh[34];
@@ -72,9 +72,9 @@ inline Stats execute(S& s,const std::uint8_t* src,u32 n,Draw draw) {
     bool started=false;
     while(n) {
         const unsigned k=std::min(32u,n); n-=k;
-        for(unsigned j=0;j<k;j++,src+=48) {
+        for(unsigned j=0;j<k;j++) {
             Word xyz;
-            std::memcpy(&st,src,16); std::memcpy(&rgba,src+16,16); std::memcpy(&xyz,src+32,16);
+            read(st,rgba,xyz);
             V& p=mesh[carry+j];
             p.x=xyz.v[0]&65535; p.y=xyz.v[1]&65535; p.z=xyz.v[2]; p.f=f;
             p.r=std::uint8_t(rgba.v[0]); p.g=std::uint8_t(rgba.v[1]);
@@ -90,7 +90,7 @@ inline Stats execute(S& s,const std::uint8_t* src,u32 n,Draw draw) {
             // Keep the first draw so the reference flushes pending uploads.
             if(started && (box.misses(tri)
 #ifdef PS2_MOBILE_INTEGER_COVERAGE
-                           || box.no_samples(tri)
+                           || (PS2_MOBILE_INTEGER_COVERAGE && box.no_samples(tri))
 #endif
                            )) {++stats.rejected;continue;}
             draw(tri); started=true;
@@ -105,5 +105,12 @@ inline Stats execute(S& s,const std::uint8_t* src,u32 n,Draw draw) {
     std::memcpy(&s.st,st.v,8);
     s.rgbaq=color(rgba)|(u64(st.v[2])<<32);
     return stats;
+}
+template<class V,class S,class Draw>
+inline Stats execute(S& s,const std::uint8_t* src,u32 n,Draw draw) {
+    return execute_from<V>(s,n,[&](Word& st,Word& rgba,Word& xyz){
+        std::memcpy(&st,src,16); std::memcpy(&rgba,src+16,16); std::memcpy(&xyz,src+32,16);
+        src+=48;
+    },draw);
 }
 }

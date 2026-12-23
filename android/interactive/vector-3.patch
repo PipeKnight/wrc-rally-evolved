@@ -1,0 +1,46 @@
+--- a/include/ps2/vu_ops.hpp
++++ b/include/ps2/vu_ops.hpp
+@@ -790,6 +790,31 @@
+ }
+ PS2_VU_INLINE v4u vsplat(std::uint32_t x) { return v4u{x, x, x, x}; }
+ PS2_VU_INLINE v4u vsel(v4u old, v4u now, v4u mask) { return (now & mask) | (old & ~mask); }
++
++// Four bit-exact VU0 products. Keep the low mantissa bits until normalization.
++// Host floating-point multiplication rounds and treats exponent 255 as special.
++PS2_VU_INLINE v4u vmul_exact(v4u a, v4u b) {
++#if defined(__SSE2__)
++    const v4u sign = (a ^ b) & vsplat(0x80000000u);
++    const v4u ea = (a >> 23) & vsplat(255u), eb = (b >> 23) & vsplat(255u);
++    const v4u ma = (a & vsplat(0x7FFFFFu)) | vsplat(0x800000u);
++    const v4u mb = (b & vsplat(0x7FFFFFu)) | vsplat(0x800000u);
++    const __m128i x = (__m128i)ma, y = (__m128i)mb;
++    const __m128i even = _mm_mul_epu32(x, y);
++    const __m128i odd = _mm_mul_epu32(_mm_srli_epi64(x, 32), _mm_srli_epi64(y, 32));
++    const v4u p = (v4u)_mm_srli_epi64(even, 23) |
++                  (v4u)_mm_slli_epi64(_mm_srli_epi64(odd, 23), 32);
++    const v4u carry = p >> 24;
++    const v4u mant = vsel(p, p >> 1, vsplat(0) - carry);
++    const v4i e = (v4i)(ea + eb + carry) - (v4i)vsplat(127);
++    const v4u value = ((v4u)e << 23) | (mant & vsplat(0x7FFFFFu));
++    const v4u valid = (v4u)(e > 0) & (v4u)(ea != 0u) & (v4u)(eb != 0u);
++    return sign | (valid & vsel(value, vsplat(0x7FFFFFFFu), (v4u)(e > 255)));
++#else
++    return v4u{fp::mul(a[0], b[0]), fp::mul(a[1], b[1]), fp::mul(a[2], b[2]), fp::mul(a[3], b[3])};
++#endif
++}
++
+ // The lanes of `v` in the order A, B, C, D (OPMULA and OPMSUB of the compiled programs turn their operands with it).
+ template <int A, int B, int C, int D>
+ PS2_VU_INLINE v4u vswz(v4u v) { return __builtin_shufflevector(v, v, A, B, C, D); }
+--- a/include/ps2/vu_live.hpp
++++ b/include/ps2/vu_live.hpp
+@@ -23,6 +23,9 @@
+ 
+ bool active();
+ 
++// Finish the programs seen during a bounded setup run.
++bool drain();
++
+ // The vector unit met a program the build does not know (unit 1; called on the thread that runs the vector unit). code is its
+ // whole 16 KiB of micro memory. Cheap: a program is queued once.
+ void unknown(std::uint64_t key, std::uint32_t entry, const std::uint8_t *code);

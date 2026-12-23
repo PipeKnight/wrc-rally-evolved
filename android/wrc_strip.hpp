@@ -30,6 +30,7 @@ inline bool execute(Vu0Regs& r,u8* mem,u32& hop,Kick kick){
     const auto m0=vshadow(r.vf[1]),m1=vshadow(r.vf[2]),m2=vshadow(r.vf[3]),m3=vshadow(r.vf[4]);
     const auto l0=vshadow(r.vf[7]),l1=vshadow(r.vf[8]),l2=vshadow(r.vf[9]);
     const auto ambient=(v4u)((v4f)vshadow(r.vf[10])+(v4f)vsplat(0u)),color=vshadow(r.vf[11]);
+    u32 last_q=0;
     ++stats.eligible;stats.vertices+=n;
     for(unsigned j=0;j<=n;++j) {
         const auto& p=j==n?drain:mesh[j];
@@ -57,7 +58,8 @@ inline bool execute(Vu0Regs& r,u8* mem,u32& hop,Kick kick){
             fl.push_last<14u,false>(rgba);
             break;
         }
-        const auto q=vqd(fp::div(r.vf[0].w[3],clip[3]).value);
+        last_q=fp::div(r.vf[0].w[3],clip[3]).value;
+        const auto q=vqd(last_q);
         auto st=vmuld(v4u{p.b[0],p.b[1],0x3f800000u,0},q);
         st[3]=r.vf[25].w[3];
         auto xyz=vftoi(vmuld(clip,q),4);
@@ -66,7 +68,11 @@ inline bool execute(Vu0Regs& r,u8* mem,u32& hop,Kick kick){
         if(j+1<n)std::memcpy(out+48*j+32,&xyz,16);
         else {vstore(r.vf[25],st);vstore(r.vf[24],xyz);}
     }
-    kick(dest);
+    // At request the drain DIV is still pending and the final XYZ store
+    // has not advanced VI11. Materialize those values only for the shadow.
+    if constexpr(requires{kick(dest,last_q,tag+3*n,drain.adc,a[3],base+5+2*n);})
+        kick(dest,last_q,tag+3*n,drain.adc,a[3],base+5+2*n);
+    else kick(dest);
     std::memcpy(out+48*(n-1)+32,&r.vf[24],16);
     r.vi[2]=u16(849-dest);r.vi[3]=1;r.vi[4]=0;r.vi[11]=tag+1+3*n;
     r.vi[13]=u16(drain.adc);r.vi[14]=u16(a[3]);

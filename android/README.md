@@ -1,11 +1,28 @@
-# Android pilots, 20 December 2026
+# Android pilots, 23 December 2026
 
-Read the [Android handoff](HANDOFF.md) for the latest results and limitations. The early boot observations below are historical.
+[Nine-game performance roadmap](racing-performance.md) · [Interactive TOCA builds and measurements](toca-mobile-2026-12-23.md) · [Shared Android renderer and private translation inputs](interactive/README.md)
 
-Start with the [mobile renderer architecture review and on-device VU profiles](android-architecture-2026-12-20.md) for the next implementation. Keep diagnostic timing separate from game speed tests.
+**Latest TOCA 2 result with sound:** [VU1 cleanup](stage-6-2026-12-22.md#dtm-cleanup-decision) improved speed in all three pairs, with a median gain of 5.08%. Median speed reached 96.63% of PAL and median race underruns fell from 742 to 325. Use this version for new DTM combinations. It still needs three qualifying clean minutes before endurance testing.
+
+With steering and game audio, [TOCA 2](stage-6-2026-12-22.md#dtm-with-game-audio--23-december) reached 92.42–95.39% PAL and [TOCA 3](stage-6-2026-12-22.md#world-tour-with-game-audio--23-december) reached 67.67–69.78% NTSC in three clean minutes each. Both had underruns. See [CPU and raster workload checks](stage-6-2026-12-22.md#vif1-and-vu1-demand) before comparing producers. Both titles have independently replayed [20-minute Linux steering recordings](stage-6-2026-12-22.md#longer-grids). On Android, qualify the first minute on each grid's own protected APK before running the long tape.
+
+The [DTM stream comparison](stage-6-2026-12-22.md#dtm-stream-decision) improved the late section three times but lost 1.66% on the third full minute. Keep the stock VIF1 decoder. [Android CPU samples](stage-6-2026-12-22.md#android-cpu-samples) put `CF97…` first among VU1 programs early in DTM and `C25C…` first late. In World Tour, [one VU0 program](stage-6-2026-12-22.md#world-tour-vu0-corners) accounted for 7.93% of delivered producer samples. Both games passed the [multi-kick Linux differential](stage-6-2026-12-22.md#multi-kick-clipping). The [audio supply replay](stage-6-2026-12-22.md#audio-supply-at-field-boundaries) identifies short CPU spikes that a faster average can hide.
+
+The [single-kick trials](stage-6-2026-12-22.md#single-kick-leaf-trials) stopped at 7.48% control noise in DTM and missed the 5% speed target in World Tour (+2.70%). The World Tour VU0 standalone differential passed on Android and [ESUM](stage-6-2026-12-22.md#world-tour-timed-sums) matched 3,038,227 VU1 calls on Linux. Test [grouped GIF publication](stage-6-2026-12-22.md#grouped-render-publication), [serial role checks](stage-6-2026-12-22.md#serial-role-checks), [EE memory paths](stage-6-2026-12-22.md#sampled-ee-memory-paths), [placement v2](stage-6-2026-12-22.md#producer-placement) and [scheduling hints](stage-6-2026-12-22.md#scheduling-and-external-samples) independently.
+
+Read the [December 21 baseline](stage-0-2026-12-21.md), [queue and CPU measurements](stage-1-2026-12-21.md), [GS replay and architecture decision](stage-2-2026-12-21.md), [TOCA 2 ordered compute trials](stage-3a-2026-12-21.md), [TOCA 3 portability checks](stage-3b-2026-12-21.md) and [Android handoff](HANDOFF.md) for results and limitations. The early boot observations below are historical.
+
+The [shared baseline](stage-3b-2026-12-21.md#shared-renderer-budget) is mode 12 for both TOCA games. Use [matched VU producers](stage-3b-2026-12-21.md#corrected-lighting-and-graphics) when checking lighting. For [WRC SS1](stage-4-2026-12-21.md), read the [mobile renderer architecture review and on-device VU profiles](android-architecture-2026-12-20.md). Keep diagnostic timing separate from game speed tests.
 
 See the [Vulkan builds and timing procedure](VULKAN.md) for updated phone tests, icon verification and profiling.
-See the feasibility study in the private workspace at `ps2-qa/android-port-feasibility.md` for the original design. The offline checks below use Windows. The separate Android builds have now reached first boot.
+
+The [Hockenheim mode 43 follow-up](stage-3a-2026-12-21.md#feedback-steering-decision) reached **19.98143 ms/field** with steering without audio (100.093% PAL). Use 43 for combinations and keep 26 for already specified independent trials. See [audio and endurance preparation](stage-6-2026-12-22.md). The [live decision](rig_report.py) requires a reproducible 5%, 2% or 1% speed gain for a control below 70%, at 70–<90% or at ≥90% of the target. See [RRE presentation](stage-5a-2026-12-21.md), [Sega Z24](stage-5b-2026-12-21.md) and [Tokyo offline coverage and private pilots](stage-5c-2026-12-21.md).
+
+Use [corrected World Tour mode 47](stage-3b-2026-12-21.md#mode-47-steering-decision) for new TOCA 3 combinations: **24.18922 ms/field** with steering without audio (68.90% NTSC, 7.52255 ms over budget). Both the 5480 and 6100 graphics windows must pass. Preserve mode 15 for independent trials already specified against it.
+
+All nine games reached driving on the Xiaomi 13 Ultra, including the [four Tokyo routes](stage-5c-2026-12-21.md#first-phone-routes). The 20-minute steering and audio test is still open for every game. [Android RGB checks](android_rgb.py) allow at most 1% of pixels per image with an absolute difference of 20 or more in any RGB channel. Alpha, depth and guest-visible data remain exact. See the [power controls](stage-3b-2026-12-21.md#battery-and-operating-controls--2026-12-21) before running comparisons.
+
+See the feasibility study in the private workspace at `ps2-qa/android-port-feasibility.md` for the original design. The offline checks below use Windows.
 
 ## Private device builds
 

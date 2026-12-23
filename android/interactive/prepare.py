@@ -1,0 +1,76 @@
+"""Prepare the ordered 1x renderer in a disposable copy of a TOCA Android runtime."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import ordered_shader
+import pilot_ordered
+from profile_frontend import once
+
+
+# The private link accepts only previously checked translations. These are hashes,
+# not download addresses. An updated recording requires new differential tests.
+TRANSLATIONS = {
+    "RD2": {
+        "libps2game.a": "207ca56629491a00748f4bdbdd843786d3a48c0aba4e1f6cf0a660614ceeaabd",
+        "leaf.o": "e41db72411cd8e45a3db39315afd753abc77f6b3a9efdb65d3394c7b7e5ba768",
+        "arm64-v8a-toca2-vu.a": "4b9158d4a379756dd772a2a36ba4dd3df4930e4aa73e1c8160f0875d04e1df01",
+    },
+    "RDH": {
+        "libps2game.a": "3d7b12a914a4c98fddbdd1b40b745c469117be4ba8e53298d43ccaee04f76787",
+        "arm64-v8a-toca3-vu-joint.a": "93290fb55de7ae9d9dd010faff214c629151f8d842d4af61f33571dde771ce67",
+    },
+}
+
+
+def prepare(work, archive, translations):
+    dest = work / "ordered"
+    runtime = dest / "runtime"
+    shutil.copytree(work / "engine/runtime", runtime)
+    base = runtime / "src/gs"
+    shader = base / "gpu/gs.wgsl"
+    shader.write_text(shader.read_text())
+    patches = ["renderer.patch"]
+    if translations:
+        for name, digest in TRANSLATIONS[archive].items():
+            path = dest / name
+            shutil.copyfile(translations / name, path)
+            with path.open("rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+                    raise ValueError(f"Unverified {archive} translation: {name}")
+        patches.append("vector-2.patch" if archive == "RD2" else "vector-3.patch")
+    for patch in patches:
+        subprocess.run(["git", "apply", "--no-index", HERE / patch], cwd=runtime,
+                       env={**os.environ, "GIT_CEILING_DIRECTORIES": str(dest)}, check=True)
+
+    # Share the tested transformations, without replay entry points or trace files.
+    gs = (base / "gs.cpp").read_text()
+    anchor = ("void write_packed_run(const std::uint8_t *data, std::uint32_t count, "
+              "std::uint64_t regs, std::uint32_t nreg, std::uint32_t reg) {")
+    decl = "namespace gpu { void ordered_draw(const State&,const Vertex*,const std::uint8_t*,unsigned); }\n"
+    gs = once(gs, anchor, decl + anchor + pilot_ordered.PACKED)
+    (dest / "gs.cpp").write_text(pilot_ordered.INCLUDE + gs)
+    wgsl = shader.read_text()
+    gpu = (base / "gpu/gpu.cpp").read_text()
+    anchor = '    if ((++seen % 4096u)==1u) std::fprintf(stderr,"[mobile32]'
+    marker = "    ++rig_mobile_batches;"
+    gpu = once(gpu, anchor, marker + "\n" + anchor)
+    gpu = ordered_shader.specialize(pilot_ordered.gpu(gpu), wgsl)
+    gpu = once(gpu, marker, "")
+    gpu = once(gpu, "extern const char kGsShader[];", 'extern const char kGsShader[]=R"GSW(' + wgsl + ')GSW";')
+    (dest / "gpu.cpp").write_text(pilot_ordered.upload_trial(gpu))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("archive", choices=TRANSLATIONS)
+    parser.add_argument("--translations", type=Path)
+    args = parser.parse_args()
+    prepare(args.work.resolve(), args.archive, args.translations)
