@@ -83,6 +83,29 @@ def bus_states(lines, core, first, last, bus):
     return states
 
 
+def event_context(bus, events, start_field, hz, limit_ms):
+    """Match quiet windows to nearby input fields, without excusing failures.
+
+    The bus counter is the longest quiet run seen in a 100 ms window,
+    including a possible continuation from the preceding window. Its exact
+    end sample is unknown. A single event may explain several windows.
+    """
+    if hz not in (50, 60) or start_field < 0 or limit_ms < 1:
+        raise ValueError('Invalid refresh rate, origin or quiet limit')
+    end = start_field + len(bus) * hz // 10
+    if len(set(events)) != len(events) or any(t < start_field or t >= end for t in events):
+        raise ValueError('Use distinct event fields inside the trace')
+    for stamp, _, _, length in bus:
+        if length < 48 * limit_ms:
+            continue
+        # Include the partial window containing the start of the run and
+        # up to 100 ms for input processing. Compare integer sample times.
+        lo = (stamp - 2) * 4800 - length
+        hi = stamp * 4800
+        near = [t for t in events if lo * hz <= (t - start_field) * 48000 < hi * hz]
+        yield stamp, near
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('log', type=Path)
@@ -93,7 +116,13 @@ def main():
     parser.add_argument('--max-quiet-ms', type=int,
                         help='Fail on a summed stereo gap of this many ms or more. '
                              'Requires a matching PS2_VOICE_BUS trace at threshold 128.')
+    parser.add_argument('--event-field', type=int, action='append', default=[],
+                        help='Repeat for each input field to correlate with gaps. Never suppresses failures.')
+    parser.add_argument('--start-field', type=int, help='First field of this trace')
+    parser.add_argument('--hz', type=int, choices=(50, 60), help='Guest refresh rate')
     args = parser.parse_args()
+    if args.event_field and None in (args.start_field, args.hz, args.max_quiet_ms):
+        parser.error('Events require --start-field, --hz and --max-quiet-ms')
     if not 0 <= args.first <= args.last < 24 or args.threshold < 1:
         parser.error('Expected an ordered voice range from 0 to 23 and a positive threshold')
     with args.log.open(encoding='utf-8', errors='replace') as source:
@@ -109,6 +138,10 @@ def main():
         with args.log.open(encoding='utf-8', errors='replace') as source:
             bus = list(bus_windows(source, args.core, args.first, args.last))
         failures = check_bus(data, bus, args.max_quiet_ms)
+        if args.event_field:
+            for stamp, nearby in event_context(bus, args.event_field, args.start_field, args.hz, args.max_quiet_ms):
+                label = ', '.join(map(str, nearby)) or 'none'
+                print(f'Window {stamp}, nearby input fields {label}')
         with args.log.open(encoding='utf-8', errors='replace') as source:
             states = bus_states(source, args.core, args.first, args.last, bus)
         print('Minimum stereo peaks', min(x[1] for x in bus), min(x[2] for x in bus),

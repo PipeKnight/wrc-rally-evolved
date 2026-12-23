@@ -1,0 +1,28 @@
+--- a/runtime/src/gs/gpu/blit.wgsl
++++ b/runtime/src/gs/gpu/blit.wgsl
+@@ -221,7 +221,7 @@
+ 
+ // A picture bigger than the window (an upscaled one in a smaller window): the looks above enlarge, and reading a few source pixels
+ // per screen pixel skips the rest, which put jagged steps along thin edges such as text. Here every screen pixel is the average of
+-// the source area it covers (2 to 6 smooth reads each way), the clean reduction that upscaling is for; it needs no edge smoothing.
++// the source area it covers (2 to 6 smooth reads each way), used as a bounded fallback for extreme reductions.
+ fn sampled_scene(uv: vec2<f32>) -> vec3<f32> {
+     let size = vec2<f32>(f32(blit.width), f32(blit.height));
+     let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
+@@ -248,7 +248,15 @@
+ // pixel. Accumulate each contributing texel once, including partial edges.
+ fn reduced_scene(uv: vec2<f32>) -> vec3<f32> {
+     let size = vec2<f32>(f32(blit.width), f32(blit.height));
+-    let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
++    let pixel = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
++    // The usual edge pass runs on the source grid and can reintroduce
++    // high frequencies after reduction. For an AA look, overlap adjacent
++    // output footprints slightly, only along axes that shrink. Retain the
++    // normalized tent integral and the existing worst-case sample bound.
++    let overlap = clamp(pixel - 1.0, vec2<f32>(0.0), vec2<f32>(1.0));
++    let footprint = pixel + select(vec2<f32>(0.0),
++        min(max(vec2<f32>(10.0) - pixel, vec2<f32>(0.0)), 0.1875 * overlap),
++        (blit.options & 1u) != 0u);
+     // Keep work bounded during window minimization or extreme downsizing.
+     if (any(footprint > vec2<f32>(10.0))) {
+         return sampled_scene(uv);
