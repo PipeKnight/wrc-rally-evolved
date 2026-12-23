@@ -1,5 +1,11 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.24
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.24)
+
+The runtime now handles common linear transfers and repeated row fills more efficiently. New optional audio diagnostics distinguish inactive voices from voices running at zero register volume. These changes do not guarantee higher frame rates. The standalone Windows disc picker now remembers fullscreen or windowed mode and the race camera, 16:9 request or original 4:3 setting. A standalone play launch with --disc uses these preferences, initially fullscreen with a wide race camera. Explicit display flags override the defaults. Managed and direct launches keep their own settings. Choose 2x or 3x with edge smoothing in the Windows graphics list, or use --edge-aa with a fixed scale. This starts the existing display filter for this session. It does not remove all texture shimmer. Use F2 to compare looks and reduce the scale if the game slows down.
+
 ## Changes in v0.2.23
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.23)
