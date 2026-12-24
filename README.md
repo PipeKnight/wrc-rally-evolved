@@ -1,5 +1,13 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.25
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.25)
+
+The audio queue can now keep playing through a brief stall even when the game is already below full speed. This reduces short gaps in the sound. Sustained slowdowns can still interrupt playback.
+
+Edge smoothing takes the output pixel footprint into account when reducing the image size.
+
 ## Changes in v0.2.24
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.24)
