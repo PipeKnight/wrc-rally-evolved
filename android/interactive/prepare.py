@@ -29,6 +29,22 @@ TRANSLATIONS = {
 }
 
 
+def frame_drop(gs):
+    """Ask frame_drop.hpp before each draw and each picture (see there)."""
+    context = "ctx[(((%s).prmodecont & 1u ? (%s).prim : (%s).prmode) >> 9) & 1u].frame"
+    skip = lambda state: f"!frame_drop::skip({state}.{context.replace('%s', state)})"
+    gs = once(gs, "            if (gpu_on()) gpu::draw(s, vertices, needed);",
+              f"            if (gpu_on() && {skip('s')}) gpu::draw(s, vertices, needed);")
+    gs = once(gs, "                    gpu::ordered_draw(g_state,mesh,indices,n);",
+              f"                    if ({skip('g_state')}) gpu::ordered_draw(g_state,mesh,indices,n);")
+    gs = once(gs, "            on_present(regs);\n",
+              "            if (frame_drop::present(h.arg0, regs.dispfb[regs.pmode & 1u ? 0 : 1],\n"
+              "                                    g_posted_presents - g_presented.load())) on_present(regs);\n")
+    # The drawing thread reads the guest's count now.
+    gs = once(gs, "std::uint32_t g_posted_presents = 0;", "std::atomic<std::uint32_t> g_posted_presents{0};")
+    return '#include "frame_drop.hpp"\n' + gs
+
+
 def prepare(work, archive, translations):
     dest = work / "ordered"
     runtime = dest / "runtime"
@@ -55,7 +71,8 @@ def prepare(work, archive, translations):
               "std::uint64_t regs, std::uint32_t nreg, std::uint32_t reg) {")
     decl = "namespace gpu { void ordered_draw(const State&,const Vertex*,const std::uint8_t*,unsigned); }\n"
     gs = once(gs, anchor, decl + anchor + pilot_ordered.PACKED)
-    (dest / "gs.cpp").write_text(pilot_ordered.INCLUDE + gs)
+    gs = frame_drop(pilot_ordered.INCLUDE + gs)
+    (dest / "gs.cpp").write_text(gs)
     wgsl = shader.read_text()
     gpu = (base / "gpu/gpu.cpp").read_text()
     anchor = '    if ((++seen % 4096u)==1u) std::fprintf(stderr,"[mobile32]'

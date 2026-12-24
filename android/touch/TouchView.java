@@ -1,0 +1,177 @@
+package org.pipeknight.mobile;
+
+import android.content.Context;
+import android.graphics.*;
+import android.hardware.*;
+import android.view.*;
+import java.util.Collections;
+
+/** On-screen controls. The gestures are GT3 Revisited's (native, see touch/README.md); this view passes the
+ *  fingers on and draws what comes back, after the drawing code of its src/app/screen_touch_overlay.cpp (MIT). */
+final class TouchView extends View implements SensorEventListener {
+    static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3, OTHER_INPUT = 4;
+    static native void configure(String ini);
+    static native void area(float width, float height, float left, float top, float right, float bottom);
+    static native void event(int action, int id, float x, float y, float pressure);
+    static native void tilt(float radians);
+    static native String widgets(float[] out);
+
+    private static final int ROW = 13, BODY = 0x0e1016, RIM = 0xe1e6f0, INK = 0xf0f2f6, HOT = 0xffc428, HELD = 0x6e5614;
+    private static final int GAS = 0x5ad278, BRAKE = 0xf05a50;
+    private static final int BUTTON = 0, DPAD = 1, PEDAL = 2, STEERING = 3;
+    private final float[] rows = new float[ROW * 32];
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF box = new RectF();
+    private final Path path = new Path();
+    private boolean tilting;
+    private float roll;
+
+    TouchView(Context context) { super(context); }
+
+    /** steering: drag, tilt or buttons. */
+    void begin(String steering) {
+        configure("[touch]\nsteering = " + steering + "\n");
+        tilting = steering.equals("tilt");
+        setVisibility(VISIBLE);
+    }
+    /** The sensor runs only while the game does. */
+    void listen(boolean on) {
+        SensorManager sensors = getContext().getSystemService(SensorManager.class);
+        sensors.unregisterListener(this);
+        if (on && tilting) sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_GAME);
+    }
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    public void onSensorChanged(SensorEvent e) {
+        float side = e.values[1], up = (float)Math.hypot(e.values[0], e.values[2]);
+        if (getDisplay() != null && getDisplay().getRotation() == Surface.ROTATION_270) side = -side;
+        roll += .3f * ((float)Math.atan2(side, up) - roll);     // gravity, less the shaking of the hands
+        tilt(roll);
+    }
+    /** Also after a pad was used, which hides the controls. */
+    void refresh() {
+        postInvalidateOnAnimation();
+        postInvalidateDelayed(60);      // the guest reads the controls once per field; show what it read
+    }
+    void release() { event(CANCEL, 0, 0, 0, 0); refresh(); }
+
+    protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        release();
+        WindowInsets insets = getRootWindowInsets();
+        DisplayCutout hole = insets == null ? null : insets.getDisplayCutout();
+        if (hole == null) area(w, h, 0, 0, 0, 0);
+        else area(w, h, hole.getSafeInsetLeft(), hole.getSafeInsetTop(), hole.getSafeInsetRight(), hole.getSafeInsetBottom());
+        // A thumb that steers from the edge must not go back.
+        if (android.os.Build.VERSION.SDK_INT >= 29) setSystemGestureExclusionRects(Collections.singletonList(new Rect(0, 0, w, h)));
+    }
+    public boolean onTouchEvent(MotionEvent e) {
+        int action = e.getActionMasked(), which = e.getActionIndex();
+        if (action == MotionEvent.ACTION_CANCEL) { release(); return true; }
+        for (int i = 0; i < e.getPointerCount(); i++) {
+            if (action != MotionEvent.ACTION_MOVE && i != which) continue;
+            int kind = action == MotionEvent.ACTION_MOVE ? MOVE
+                     : action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP ? UP : DOWN;
+            event(kind, e.getPointerId(i), e.getX(i), e.getY(i), e.getPressure(i));
+        }
+        refresh();
+        return true;
+    }
+
+    private Paint fill(int rgb, float alpha) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(rgb | Math.round(255 * Math.max(0, Math.min(1, alpha))) << 24);
+        return paint;
+    }
+    private Paint line(int rgb, float alpha, float width) {
+        fill(rgb, alpha).setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(width);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        return paint;
+    }
+    private void text(Canvas c, String s, float x, float y, float size, int rgb, float alpha) {
+        fill(rgb, alpha).setTextSize(size);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        c.drawText(s, x, y - (paint.ascent() + paint.descent()) / 2, paint);
+    }
+    private void triangle(Canvas c, float x, float y, float dx, float dy, float k, Paint p) {
+        path.rewind();
+        path.moveTo(x + dx * k, y + dy * k);
+        path.lineTo(x - dx * k * .7f - dy * k, y - dy * k * .7f - dx * k);
+        path.lineTo(x - dx * k * .7f + dy * k, y - dy * k * .7f + dx * k);
+        path.close();
+        c.drawPath(path, p);
+    }
+    private void symbol(Canvas c, int button, float x, float y, float s, float alpha) {
+        float t = Math.max(3, s * .24f), k = s * .8f;
+        switch (button) {
+            case 14:
+                line(0x7cb2f0, alpha, t);
+                c.drawLine(x - k, y - k, x + k, y + k, paint);
+                c.drawLine(x - k, y + k, x + k, y - k, paint);
+                break;
+            case 13: c.drawCircle(x, y, s, line(0xfa6868, alpha, t)); break;
+            case 15: c.drawRect(x - k, y - k, x + k, y + k, line(0xec8cd6, alpha, t)); break;
+            case 12: triangle(c, x, y + s * .1f, 0, -1, s, line(0x50d6ac, alpha, t)); break;
+        }
+    }
+    protected void onDraw(Canvas canvas) {
+        String[] labels = widgets(rows).split("\n", -1);
+        float unit = getHeight() / 360f;
+        for (int i = 0; i + 1 < labels.length; i++) {
+            int at = i * ROW, kind = (int)rows[at], button = (int)rows[at + 6];
+            boolean round = rows[at + 1] == 1, held = rows[at + 7] != 0;
+            float x = rows[at + 2], y = rows[at + 3], w = rows[at + 4], h = rows[at + 5], value = rows[at + 8];
+            float alpha = rows[at + 12], ink = Math.min(1, alpha * 1.7f);
+            int color = held ? HOT : INK;
+            if (kind == STEERING) {
+                // Only the thumb's place: the area itself is empty screen.
+                if (!held) continue;
+                float ox = rows[at + 9], oy = rows[at + 10], knob = rows[at + 11], range = .14f * 640 * unit;
+                box.set(ox - range, oy - 6 * unit, ox + range, oy + 6 * unit);
+                canvas.drawRoundRect(box, 6 * unit, 6 * unit, fill(BODY, alpha * .55f));
+                canvas.drawRoundRect(box, 6 * unit, 6 * unit, line(RIM, alpha * .7f, 1.2f * unit));
+                canvas.drawCircle(knob, oy, 15 * unit, fill(HELD, alpha * .8f));
+                canvas.drawCircle(knob, oy, 15 * unit, line(HOT, alpha, 1.2f * unit));
+                continue;
+            }
+            if (round) box.set(x - w, y - w, x + w, y + w); else box.set(x, y, x + w, y + h);
+            float cx = box.centerX(), cy = box.centerY(), corner = round ? w : Math.min(10 * unit, Math.min(w, h) / 2);
+            if (kind == DPAD) {
+                float arm = w / 3;
+                path.rewind();
+                path.addRoundRect(x + arm, y, x + 2 * arm, y + h, 5 * unit, 5 * unit, Path.Direction.CW);
+                Path across = new Path();
+                across.addRoundRect(x, y + arm, x + w, y + 2 * arm, 5 * unit, 5 * unit, Path.Direction.CW);
+                path.op(across, Path.Op.UNION);
+                canvas.drawPath(path, fill(BODY, alpha * .55f));
+                canvas.drawPath(path, line(RIM, alpha * .7f, 1.2f * unit));
+                for (int d = 4; d < 8; d++) {
+                    int dx = d == 5 ? 1 : d == 7 ? -1 : 0, dy = d == 6 ? 1 : d == 4 ? -1 : 0;
+                    triangle(canvas, cx + dx * arm, cy + dy * arm, dx, dy, arm * .24f, fill(held && button == d ? HOT : INK, ink));
+                }
+                continue;
+            }
+            canvas.drawRoundRect(box, corner, corner, fill(held ? HELD : BODY, alpha * (held ? .8f : .55f)));
+            if (kind == PEDAL) {
+                int tint = button == 14 ? GAS : BRAKE;
+                if (held) {
+                    canvas.save();
+                    canvas.clipRect(x, y + h * (1 - value), x + w, y + h);
+                    canvas.drawRoundRect(box, corner, corner, fill(tint, alpha));
+                    canvas.restore();
+                }
+                canvas.drawRoundRect(box, corner, corner, line(tint, alpha, 1.5f * unit));
+            } else canvas.drawRoundRect(box, corner, corner, line(held ? HOT : RIM, alpha * (held ? 1 : .7f), 1.2f * unit));
+            if (button == 5 || button == 7) triangle(canvas, cx, cy, button == 5 ? 1 : -1, 0, Math.min(w, h) * .2f, fill(color, ink));
+            else if (labels[i].equals("UP") || labels[i].equals("DOWN")) {
+                float d = labels[i].equals("UP") ? -1 : 1, k = w * .32f, top = cy + d * w * .18f;
+                line(color, ink, k * .32f);
+                canvas.drawLine(cx - k, top - d * k * .45f, cx, top + d * k * .45f, paint);
+                canvas.drawLine(cx, top + d * k * .45f, cx + k, top - d * k * .45f, paint);
+                text(canvas, d < 0 ? "+" : "−", cx, cy - d * w * .32f, w * .5f, color, ink);
+            } else if (labels[i].isEmpty()) symbol(canvas, button, cx, cy, w * .42f, ink);
+            else text(canvas, labels[i], cx, cy, Math.max(9 * unit, Math.min(13 * unit, round ? w * .55f : 0)), color, ink);
+        }
+    }
+}

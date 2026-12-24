@@ -1,10 +1,16 @@
-# Android engineering handoff · 23 December 2026
+# Android engineering handoff · 24 December 2026
 
-**Paused after the interactive builds.** The [two personal APKs](toca-mobile-2026-12-23.md#accelerated-personal-builds)
+**Work has resumed.** Start with the [results of 24 December](toca-mobile-2026-12-24.md). TOCA 3 was limited by the graphics chip, not by the
+producer's processor time as older entries below say. The [race bench](interactive/bench/README.md) replaces the pilot APKs for
+speed trials: the same app, one recorded drive, paired settings, about a minute per arm. The phone is on ADB port 5037 now.
+
+The entries below are the state of 23 December and earlier.
+
+**The interactive builds.** The [two personal APKs](toca-mobile-2026-12-23.md#accelerated-personal-builds)
 have been installed and tested. Keep the [reviewed restart plan](serial-restart-20261223.ps1)
 offline until work resumes. Its default invocation checks the private inputs without starting ADB.
 
-**High priority when work resumes:** [Direct GT3 Revisited controls port](backlog.md#high-priority-port-gt3-revisited-touch-controls) for the shared Android host. Review [remaining delivery checks](backlog.md#other-open-work-from-the-feasibility-study) alongside performance work. The original delivery stages and the performance stages use different numbering and acceptance criteria.
+**Touch controls** are ported for both TOCA games. Open points: [GT3 Revisited controls port](backlog.md#high-priority-port-gt3-revisited-touch-controls) for the shared Android host. Review [remaining delivery checks](backlog.md#other-open-work-from-the-feasibility-study) alongside performance work. The original delivery stages and the performance stages use different numbering and acceptance criteria.
 
 **Current audible DTM control:** [VU1 cleanup v2 `080301`](stage-6-2026-12-22.md#dtm-cleanup-decision) passed all three pairs (+5.076% median speed gain; 91.850 → 96.628% PAL). Race xruns fell to 353 / 282 / 325. Retain the new control for combinations and keep the already specified independent stock tests. `--serial-from` rechecks promotion before a separate entry. `[9000,9300)` worsened in the three clean pairs, and even high-clock `[10900,11100)` still averaged 22.918 ms in the candidate profile.
 

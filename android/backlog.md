@@ -1,15 +1,20 @@
 # Android racing backlog
 
 Reviewed 23 December 2026 against the 19 December feasibility study for the nine PS2 racing games.
-Work is paused. These tasks are separate from the [performance experiments](racing-performance.md)
+Work resumed on 24 December. These tasks are separate from the [performance experiments](racing-performance.md)
 and the [offline restart plan](serial-restart-20261223.ps1). Check a box only with a linked
 result for the relevant build. Record the game, executable, APK digest, device, driver and route.
 
 ## High priority: port GT3 Revisited touch controls
 
-**Approved for direct code reuse on 23 December. Open for all nine games.** Port the racing
+**State on 24 December: in both TOCA games** through the shared [touch directory](touch/README.md). Done: source and licence, the shared
+gesture code with upstream's and our own host tests, dragging, tilt and buttons, pedals with pressure, menu buttons with a manual switch,
+hand-over to a controller, Back twice to quit. Open: the layout editor, a virtual stick, a check of tilt and of two real
+thumbs on the phone, the shift buttons with manual gears, automatic switching per game, the other seven games, and the look that the owner chooses.
+
+**Approved for direct code reuse on 23 December.** Port the racing
 controls once and supply per-game bindings. Start with TOCA 2 and 3. RetroTouch is not a
-dependency of this plan. No upstream code has been imported in this planning change.
+dependency of this plan.
 
 The [current phone runs](toca-mobile-2026-12-23.md#short-touch-routes-on-the-delivered-apks)
 used fixed zones and a row of menu buttons. In both
@@ -18,7 +23,7 @@ and [TOCA 3](https://github.com/PipeKnight/toca-race-driver-3/blob/98a15ee9a7382
 the initial contact assigns a pedal until release. Sliding sideways cannot transfer it.
 The [pilot input tests](test_mobile.py) exercise a separate [C implementation](touch.c).
 
-- [ ] **Source and license.** Pin [GT3 Revisited v0.9.7](https://github.com/matt-pulsipher/GT3-revisited/tree/41e11aece21f4a2fa6e38f6a68635cafe285e336)
+- [x] **Source and license.** Pin [GT3 Revisited v0.9.7](https://github.com/matt-pulsipher/GT3-revisited/tree/41e11aece21f4a2fa6e38f6a68635cafe285e336)
   (`41e11aece21f4a2fa6e38f6a68635cafe285e336`). Import and adapt `src/input/touch_controls.{h,cpp}`
   and relevant cases from `tests/test_platform_touch.cpp`. Record upstream paths, changes
   and any additional dependencies. Include the [full MIT notice](https://github.com/matt-pulsipher/GT3-revisited/blob/41e11aece21f4a2fa6e38f6a68635cafe285e336/LICENSE)

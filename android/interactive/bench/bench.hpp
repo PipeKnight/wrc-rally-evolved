@@ -1,0 +1,222 @@
+// Repeatable race trials for the interactive TOCA app. Only the .bench package links this.
+// The host writes bench.txt (one "key value" per line) beside the installed disc; see bench.py.
+#pragma once
+#include <array>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <sched.h>
+#include <sstream>
+#include <string>
+#include <sys/resource.h>
+#include <time.h>
+#include <unistd.h>
+#include <vector>
+#include "drive.hpp"
+#include "ps2/memory.hpp"
+#ifdef FRAME_DROP
+#include "frame_drop.hpp"
+#endif
+
+namespace bench {
+inline std::string folder;
+inline std::map<std::string, std::string> keys;
+inline std::vector<Row> tape;
+inline Drive drive;              // "road FILE", "player ADDRESS": from field "drive" on it takes the tape's place
+
+inline long value(const char *key, long fallback) {
+    auto i = keys.find(key);
+    return i == keys.end() ? fallback : std::strtol(i->second.c_str(), nullptr, 0);
+}
+inline std::string path(const char *key) {
+    auto i = keys.find(key);
+    return i == keys.end() ? std::string() : folder + "/" + i->second;
+}
+// Every "env NAME VALUE" line reaches the runtime before it reads its switches.
+inline void load(const std::string &card) {
+    // The card is /data/user/0/PACKAGE/files/card.ps2. adb can write only to the external folder.
+    auto end = card.rfind("/files/");
+    auto start = card.rfind('/', end - 1);
+    folder = "/storage/emulated/0/Android/data/" + card.substr(start + 1, end - start - 1) + "/files";
+    const std::string &dir = folder;
+    std::ifstream in(dir + "/bench.txt");
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream words(line);
+        std::string key, a, b;
+        words >> key >> a >> b;
+        if (key == "env") setenv(a.c_str(), b.c_str(), 1);
+        else if (!key.empty()) keys[key] = a;
+    }
+    if (keys.count("road")) drive.load(path("road"), uint32_t(value("player", 0)), PAL_DISC ? 50 : 60);
+    std::ifstream rows(path("tape"));
+    for (std::string line; std::getline(rows, line);) {
+        unsigned f;
+        Row r;
+        std::istringstream words(line);
+        if (!(words >> f >> r.mask >> r.lx >> r.ly >> r.gas >> r.brake) || f > 200000) continue;
+        if (tape.size() <= f) tape.resize(f + 1, tape.empty() ? Row{} : tape.back());
+        tape[f] = r;
+    }
+}
+
+inline double ms(clockid_t clock) {
+    timespec t{};
+    clock_gettime(clock, &t);
+    return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+inline double cpu(pthread_t thread) {
+    clockid_t clock;
+    return pthread_getcpuclockid(thread, &clock) ? 0 : ms(clock);
+}
+inline void pin(const char *key, const char *who) {
+    long mask = value(key, 0);
+    if (!mask) return;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    for (int i = 0; i < 8; ++i) if (mask & (1 << i)) CPU_SET(i, &set);
+    int failed = sched_setaffinity(0, sizeof set, &set) ? errno : 0;
+    __android_log_print(ANDROID_LOG_INFO, "Driver", "Bench pin %s mask=%lx errno=%d", who, mask, failed);
+}
+inline void nice(const char *key) {
+    if (keys.count(key)) setpriority(PRIO_PROCESS, gettid(), int(value(key, 0)));
+}
+inline int khz(int policy) {
+    static std::array<FILE *, 8> files{};
+    char name[80];
+    std::snprintf(name, sizeof name, "/sys/devices/system/cpu/cpufreq/policy%d/scaling_cur_freq", policy);
+    if (!files[policy] && !(files[policy] = std::fopen(name, "r"))) return 0;
+    int n = 0;
+    std::rewind(files[policy]);
+    std::fflush(files[policy]);
+    return std::fscanf(files[policy], "%d", &n) == 1 ? n : 0;
+}
+// The guest state at the end of a trial. Settings of the host must never change it.
+inline uint64_t memory() {
+    uint64_t hash = 1469598103934665603ull;
+    for (uint32_t i = 0; i + 8 <= ps2::kRamSize; i += 8) {
+        uint64_t word;
+        std::memcpy(&word, ps2::g_ram + i, 8);
+        hash = (hash ^ word) * 1099511628211ull;
+        hash ^= hash >> 29;
+    }
+    return hash;
+}
+
+inline void tune(const char *thread) {
+    pin((std::string("pin_") + thread).c_str(), thread);
+    nice((std::string("nice_") + thread).c_str());
+}
+
+// A row takes effect in the field it is numbered with. The vblank callback runs before that field.
+inline bool pad() {
+    if (tape.empty()) return false;
+    size_t f = std::min<size_t>(ps2::frames_run(), tape.size() - 1);
+    static const size_t from = size_t(value("drive", 0));
+    const Row r = drive.ready() && f >= from ? drive() : tape[f];
+    unsigned mask = r.mask;
+    auto pressure = [&](int bit, unsigned v) {
+        if (v) mask |= 1u << bit;
+        ps2::set_pad_pressure(bit, uint8_t(v));
+    };
+    pressure(14, r.gas);
+    pressure(15, r.brake);
+    ps2::set_pad_buttons(uint16_t(mask));
+    ps2::set_pad_axis(2, uint8_t(r.lx));
+    ps2::set_pad_axis(3, uint8_t(r.ly));
+    ps2::latch_pads_now();
+    return true;
+}
+// Run unpaced and unheard until the lead-in.
+inline bool silent() {
+    static const long lead = value("lead", 0), free = value("free", 0);
+    return free || long(ps2::frames_run()) < lead;
+}
+inline std::FILE *out = nullptr;
+// The runtime reports to stderr, which Android drops.
+inline std::string begin() {
+    if (value("log", 0)) {
+        std::freopen((folder + "/runtime.txt").c_str(), "w", stderr);
+        std::setvbuf(stderr, nullptr, _IOLBF, 1 << 16);
+    }
+    if (auto state = path("state"); !state.empty()) {
+        if (!ps2::load_state(state)) return "Cannot load the trial's state.";
+        __android_log_print(ANDROID_LOG_INFO, "Driver", "Bench state at %llu", (unsigned long long)ps2::frames_run());
+    }
+    if (auto state = path("save"); !state.empty()) {
+        ps2::g_options.save_state_path = state;
+        ps2::g_options.save_state_frame = value("save_at", 0);
+    }
+    out = std::fopen((folder + "/result.txt").c_str(), "w");
+    if (!out) return "Cannot write the trial's result.";
+    tune("main");
+#ifdef FRAME_DROP
+    frame_drop::configure(unsigned(value("drop", 0)));
+#endif
+    return {};
+}
+inline bool hidden() { static const bool on = value("hide", 0); return on; }   // draw, but show nothing
+inline double sleeping = 0, slept_at = 0;
+inline void slept() { if (slept_at) sleeping += ms(CLOCK_MONOTONIC) - slept_at; slept_at = 0; }
+
+// Rows: field, wall ms, slept ms, CPU ms of the guest, vector and render threads and the process,
+// audio frames written, dropped frames, xruns, guest cores (one digit per 10 fields), clocks of the three clusters.
+template <class Render, class Audio>
+bool field(Render &render, Audio &audio) {
+    static const long first = value("first", 0), last = value("last", 0), step = value("step", 100);
+    static double prev[6]{};
+    static std::string cores, clocks;
+    const long f = long(ps2::frames_run());
+    if (f >= first && f % 10 == 0) cores += char('0' + sched_getcpu());
+    if (f >= first && f % 25 == 0) {
+        char text[64];
+        std::snprintf(text, sizeof text, "%d/%d/%d,", khz(0) / 1000, khz(3) / 1000, khz(7) / 1000);
+        clocks += text;
+    }
+    if (f >= first && f % step == 0) {
+        double now[6] = {ms(CLOCK_MONOTONIC), sleeping, ms(CLOCK_THREAD_CPUTIME_ID),
+                         render.vectors.joinable() ? cpu(render.vectors.native_handle()) : 0,
+                         render.worker.joinable() ? cpu(render.worker.native_handle()) : 0, ms(CLOCK_PROCESS_CPUTIME_ID)};
+        if (f > first) {
+            std::fprintf(out, "%ld", f);
+            for (int i = 0; i < 6; ++i) std::fprintf(out, " %.3f", now[i] - prev[i]);
+            std::fprintf(out, " %llu %llu %d %s %s\n", (unsigned long long)audio.frames, (unsigned long long)audio.missed,
+                         AAudioStream_getXRunCount(audio.stream), cores.c_str(), clocks.c_str());
+        }
+        cores.clear();
+        clocks.clear();
+        std::copy(now, now + 6, prev);
+    }
+    if (last && f >= last) {
+        std::fprintf(out, "end %ld metres=%.1f cycles=%llu ram=%016llx vu1i=%llu buffer=%d burst=%d capacity=%d\n", f, drive.moved(),
+                     (unsigned long long)ps2::now(), (unsigned long long)memory(), (unsigned long long)ps2::vu1_interpreted_calls(),
+                     AAudioStream_getBufferSizeInFrames(audio.stream), AAudioStream_getFramesPerBurst(audio.stream),
+                     AAudioStream_getBufferCapacityInFrames(audio.stream));
+#ifdef FRAME_DROP
+        std::fprintf(out, "drop %llu of %llu\n", (unsigned long long)frame_drop::dropped, (unsigned long long)frame_drop::pictures);
+#endif
+        std::fclose(out);
+        ps2::halt("Bench complete");
+        return false;
+    }
+    if (silent()) return false;
+    slept_at = ms(CLOCK_MONOTONIC);
+    return true;
+}
+// Raw pictures of every Nth field, for comparisons. Never time a trial that takes them.
+inline void shot(const ps2::gs::DisplayRegs &regs) {
+    static const long every = value("shots", 0);
+    const auto f = ps2::gs::present_frame();
+    if (!every || f % every) return;
+    std::vector<uint32_t> rgba;
+    uint32_t w = 0, h = 0;
+    if (!ps2::gs::display(regs, rgba, w, h) || rgba.size() < size_t(w) * h) return;
+    char name[64];
+    std::snprintf(name, sizeof name, "/shot-%06u-%ux%u.rgba", unsigned(f), w, h);
+    if (std::FILE *file = std::fopen((folder + name).c_str(), "wb")) {
+        std::fwrite(rgba.data(), 4, size_t(w) * h, file);
+        std::fclose(file);
+    }
+}
+}

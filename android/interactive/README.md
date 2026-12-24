@@ -22,7 +22,19 @@ and [interactive results](../toca-mobile-2026-12-23.md). New or missing translat
 fail the private link. Game-free CI does not need these inputs. Never place private objects,
 keys, APKs with translations, disc data, saves or captures in this tree.
 
+## Speed
+
+`Render(true)` runs the vector unit on its own thread. [frame_drop.hpp](frame_drop.hpp) leaves out whole pictures while the
+graphics chip is behind; `prepare.py` puts its three calls into the graphics code and `frame_drop::configure(2)` turns it on. See the
+[measurements](../toca-mobile-2026-12-24.md) and the [race bench](bench/README.md).
+
 ## Verification
+
+* `py -3 -B touch-check.py N APK` installs a build over the previous one and checks starting, the touch controls, Home and return, a
+  controller, quitting and a second start. With `--race` and a bench APK it also goes through the menus into a race by finger.
+
+The tools below belong to the builds of 23 December and look for their old controls:
+
 
 * `bash mobile-artifact.sh N RUN GAME_REPO` checks the downloaded preview APK and checksum
   under `local/android-build/ci-RUN/`. Set `ANDROID_BUILD_TOOLS` and `ANDROID_NDK_HOME`.
