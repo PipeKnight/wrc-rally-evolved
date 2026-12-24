@@ -23,6 +23,15 @@ final class TouchView extends View implements SensorEventListener {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF box = new RectF();
     private final Path path = new Path();
+    // The glass look is our own drawing: one light from above, so every pane shares two gradients of height 1.
+    private static final LinearGradient SHEEN = new LinearGradient(0, 0, 0, 1,
+            new int[] {0x6cffffff, 0x24ffffff, 0x10ffffff, 0x2cffffff}, new float[] {0, .45f, .7f, 1}, Shader.TileMode.CLAMP);
+    private static final LinearGradient EDGE = new LinearGradient(0, 0, 0, 1,
+            new int[] {0xffffffff, 0x70ffffff, 0xb0ffffff}, new float[] {0, .6f, 1}, Shader.TileMode.CLAMP);
+    private final Matrix fit = new Matrix();
+    private final Path pane = new Path();
+    /** Translucent buttons with a light edge instead of upstream's look. */
+    boolean glass;
     private boolean tilting;
     private float roll;
 
@@ -78,6 +87,7 @@ final class TouchView extends View implements SensorEventListener {
 
     private Paint fill(int rgb, float alpha) {
         paint.setStyle(Paint.Style.FILL);
+        paint.setShader(null);
         paint.setColor(rgb | Math.round(255 * Math.max(0, Math.min(1, alpha))) << 24);
         return paint;
     }
@@ -87,6 +97,36 @@ final class TouchView extends View implements SensorEventListener {
         paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setStrokeCap(Paint.Cap.ROUND);
         return paint;
+    }
+    /** A pane in the shape of `pane`, lit from above. `tint` colours the glass by `strength`, `level` fills it from below. */
+    private void glass(Canvas c, float top, float bottom, float alpha, int tint, float strength, float level, float unit) {
+        fit.setScale(1, bottom - top);
+        fit.postTranslate(0, top);
+        SHEEN.setLocalMatrix(fit);
+        EDGE.setLocalMatrix(fit);
+        float clear = Math.min(1, alpha * 1.6f);
+        c.drawPath(pane, line(0x000000, alpha * .35f, 3.4f * unit));        // keeps the edge visible on snow and sky
+        c.drawPath(pane, fill(0x0c1420, alpha * .3f));
+        if (strength > 0) c.drawPath(pane, fill(tint, strength));
+        if (level > 0) {
+            c.save();
+            c.clipRect(-1e4f, bottom - (bottom - top) * level, 1e5f, bottom);
+            c.drawPath(pane, fill(tint, .62f));
+            c.restore();
+        }
+        fill(0xffffff, clear).setShader(SHEEN);
+        c.drawPath(pane, paint);
+        line(strength > 0 ? blend(tint) : 0xffffff, clear, 1.3f * unit).setShader(strength > 0 ? null : EDGE);
+        c.drawPath(pane, paint);
+        paint.setShader(null);
+    }
+    /** Letters on clear glass need a shadow on a bright picture. */
+    private void shade(float unit) { paint.setShadowLayer(2.2f * unit, 0, .6f * unit, 0xa0000000); }
+    /** Halfway to white: a coloured pane keeps a light edge. */
+    private static int blend(int rgb) { return (rgb >> 1 & 0x7f7f7f) + 0x7f7f7f; }
+    private void pane(RectF r, float corner) {
+        pane.rewind();
+        pane.addRoundRect(r, corner, corner, Path.Direction.CW);
     }
     private void text(Canvas c, String s, float x, float y, float size, int rgb, float alpha) {
         fill(rgb, alpha).setTextSize(size);
@@ -118,17 +158,26 @@ final class TouchView extends View implements SensorEventListener {
     protected void onDraw(Canvas canvas) {
         String[] labels = widgets(rows).split("\n", -1);
         float unit = getHeight() / 360f;
+        paint.clearShadowLayer();
         for (int i = 0; i + 1 < labels.length; i++) {
             int at = i * ROW, kind = (int)rows[at], button = (int)rows[at + 6];
             boolean round = rows[at + 1] == 1, held = rows[at + 7] != 0;
             float x = rows[at + 2], y = rows[at + 3], w = rows[at + 4], h = rows[at + 5], value = rows[at + 8];
-            float alpha = rows[at + 12], ink = Math.min(1, alpha * 1.7f);
+            float alpha = rows[at + 12], ink = Math.min(1, alpha * (glass ? 2 : 1.7f));
             int color = held ? HOT : INK;
             if (kind == STEERING) {
                 // Only the thumb's place: the area itself is empty screen.
                 if (!held) continue;
                 float ox = rows[at + 9], oy = rows[at + 10], knob = rows[at + 11], range = .14f * 640 * unit;
                 box.set(ox - range, oy - 6 * unit, ox + range, oy + 6 * unit);
+                if (glass) {
+                    pane(box, 6 * unit);
+                    glass(canvas, box.top, box.bottom, alpha, 0, 0, 0, unit);
+                    pane.rewind();
+                    pane.addCircle(knob, oy, 15 * unit, Path.Direction.CW);
+                    glass(canvas, oy - 15 * unit, oy + 15 * unit, alpha, HOT, .45f, 0, unit);
+                    continue;
+                }
                 canvas.drawRoundRect(box, 6 * unit, 6 * unit, fill(BODY, alpha * .55f));
                 canvas.drawRoundRect(box, 6 * unit, 6 * unit, line(RIM, alpha * .7f, 1.2f * unit));
                 canvas.drawCircle(knob, oy, 15 * unit, fill(HELD, alpha * .8f));
@@ -144,25 +193,40 @@ final class TouchView extends View implements SensorEventListener {
                 Path across = new Path();
                 across.addRoundRect(x, y + arm, x + w, y + 2 * arm, 5 * unit, 5 * unit, Path.Direction.CW);
                 path.op(across, Path.Op.UNION);
-                canvas.drawPath(path, fill(BODY, alpha * .55f));
-                canvas.drawPath(path, line(RIM, alpha * .7f, 1.2f * unit));
+                if (glass) {
+                    pane.set(path);
+                    glass(canvas, y, y + h, alpha, 0, 0, 0, unit);
+                    shade(unit);
+                } else {
+                    canvas.drawPath(path, fill(BODY, alpha * .55f));
+                    canvas.drawPath(path, line(RIM, alpha * .7f, 1.2f * unit));
+                }
                 for (int d = 4; d < 8; d++) {
                     int dx = d == 5 ? 1 : d == 7 ? -1 : 0, dy = d == 6 ? 1 : d == 4 ? -1 : 0;
                     triangle(canvas, cx + dx * arm, cy + dy * arm, dx, dy, arm * .24f, fill(held && button == d ? HOT : INK, ink));
                 }
+                paint.clearShadowLayer();
                 continue;
             }
-            canvas.drawRoundRect(box, corner, corner, fill(held ? HELD : BODY, alpha * (held ? .8f : .55f)));
-            if (kind == PEDAL) {
-                int tint = button == 14 ? GAS : BRAKE;
-                if (held) {
-                    canvas.save();
-                    canvas.clipRect(x, y + h * (1 - value), x + w, y + h);
-                    canvas.drawRoundRect(box, corner, corner, fill(tint, alpha));
-                    canvas.restore();
-                }
-                canvas.drawRoundRect(box, corner, corner, line(tint, alpha, 1.5f * unit));
-            } else canvas.drawRoundRect(box, corner, corner, line(held ? HOT : RIM, alpha * (held ? 1 : .7f), 1.2f * unit));
+            if (glass) {
+                pane(box, corner);
+                int tint = kind != PEDAL ? HOT : button == 14 ? GAS : BRAKE;
+                glass(canvas, box.top, box.bottom, alpha, tint, kind == PEDAL ? .16f : held ? .45f : 0, kind == PEDAL && held ? value : 0, unit);
+                shade(unit);
+                color = INK;
+            } else {
+                canvas.drawRoundRect(box, corner, corner, fill(held ? HELD : BODY, alpha * (held ? .8f : .55f)));
+                if (kind == PEDAL) {
+                    int tint = button == 14 ? GAS : BRAKE;
+                    if (held) {
+                        canvas.save();
+                        canvas.clipRect(x, y + h * (1 - value), x + w, y + h);
+                        canvas.drawRoundRect(box, corner, corner, fill(tint, alpha));
+                        canvas.restore();
+                    }
+                    canvas.drawRoundRect(box, corner, corner, line(tint, alpha, 1.5f * unit));
+                } else canvas.drawRoundRect(box, corner, corner, line(held ? HOT : RIM, alpha * (held ? 1 : .7f), 1.2f * unit));
+            }
             if (button == 5 || button == 7) triangle(canvas, cx, cy, button == 5 ? 1 : -1, 0, Math.min(w, h) * .2f, fill(color, ink));
             else if (labels[i].equals("UP") || labels[i].equals("DOWN")) {
                 float d = labels[i].equals("UP") ? -1 : 1, k = w * .32f, top = cy + d * w * .18f;
@@ -172,6 +236,7 @@ final class TouchView extends View implements SensorEventListener {
                 text(canvas, d < 0 ? "+" : "−", cx, cy - d * w * .32f, w * .5f, color, ink);
             } else if (labels[i].isEmpty()) symbol(canvas, button, cx, cy, w * .42f, ink);
             else text(canvas, labels[i], cx, cy, Math.max(9 * unit, Math.min(13 * unit, round ? w * .55f : 0)), color, ink);
+            paint.clearShadowLayer();
         }
     }
 }

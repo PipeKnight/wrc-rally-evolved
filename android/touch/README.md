@@ -23,5 +23,6 @@ The other files are ours:
 
 Behaviour added to upstream's: a tap under 0.2 s on a pedal gives full force for 0.15 s; everything is released on cancel,
 pause, lost focus and when a controller takes over; a small button wins over the steering area; pause brings up the menu
-buttons. The look is upstream's until the owner has chosen one for all games. There is no layout editor yet, though
+buttons. The look is upstream's. `TouchView.glass` turns on a second one, translucent buttons with a light
+edge, which is our own drawing. No game uses it yet: the owner decides that. There is no layout editor yet, though
 `TouchConfig` already reads placements.
