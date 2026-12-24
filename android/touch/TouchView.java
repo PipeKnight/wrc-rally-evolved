@@ -33,7 +33,7 @@ final class TouchView extends View implements SensorEventListener {
     /** Translucent buttons with a light edge instead of upstream's look. */
     boolean glass;
     /** The game's places that keep its instruments free, see clear_places in host.hpp. */
-    boolean clear;
+    boolean clear = true;
     private boolean tilting;
     private float roll;
 

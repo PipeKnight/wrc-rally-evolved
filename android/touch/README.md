@@ -28,5 +28,6 @@ edge, which is our own drawing. The owner looked at it on 24 December 2026 and k
 upstream's look for both TOCA games, so no game uses it.
 
 `TouchView.clear` moves the buttons that cover a game's own instruments (`clear_places` in `host.hpp`). For TOCA 2 look back goes left of
-the pause button and the handbrake up beside the brake. It is off until the owner has agreed. There is no layout editor yet, though
+the pause button and the handbrake up beside the brake. The owner chose it on 24 December 2026, so it is on;
+a game without such places, like TOCA 3, keeps the usual ones. There is no layout editor yet, though
 `TouchConfig` already reads placements.
