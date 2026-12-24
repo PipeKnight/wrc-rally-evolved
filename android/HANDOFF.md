@@ -1,6 +1,6 @@
 # Android engineering handoff · 24 December 2026
 
-**Work has resumed.** Start with the [latest results and the open phone runs](toca-races-2026-12-24.md), then the [first record of 24 December](toca-mobile-2026-12-24.md). TOCA 3 was limited by the graphics chip, not by the
+**Work has resumed.** Start with the [latest results](toca-races-2026-12-24.md), then the [first record of 24 December](toca-mobile-2026-12-24.md). TOCA 3 was limited by the graphics chip, not by the
 producer's processor time as older entries below say. The [race bench](interactive/bench/README.md) replaces the pilot APKs for
 speed trials: the same app, one recorded drive, paired settings, about a minute per arm. The phone is on ADB port 5037 now.
 

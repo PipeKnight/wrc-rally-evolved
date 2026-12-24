@@ -61,6 +61,7 @@ inline void load() {
     for (auto &[name, text] : switches) setenv(name.c_str(), text.c_str(), 1);
     if (keys.count("mode")) ordered_strip::mode = ordered_strip::Mode(value("mode", 0));   // see ../../ordered_strip.hpp
     if (keys.count("parts")) ordered_strip::parts = unsigned(value("parts", 0));
+    ps2::g_options.rtc_epoch = value("clock", 0);   // seconds since 1970 for the console's clock; 0 is the phone's, which differs in every cold start
     if (keys.count("road")) drive.load(path("road"), uint32_t(value("player", 0)), PAL_DISC ? 50 : 60);
     const auto metres = [](const char *key, float other) { return keys.count(key) ? std::strtof(keys[key].c_str(), nullptr) : other; };
     drive.race(metres("grip", 0), metres("top", 60), metres("brakes", .55f * metres("grip", 0)));

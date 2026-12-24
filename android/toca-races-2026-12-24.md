@@ -47,12 +47,11 @@ presentation, a later start of leaving out pictures, and fewer wake-ups between 
 | | Length | Speed | Underruns | Left out | Battery |
 |---|---|---|---:|---|---|
 | TOCA 2, Hockenheim, all 3 laps to the results | 9.3 min, 14.3 km | 100.00 % | 0 | 0 of 27,898 | 37.9 → 39.0 °C |
-| TOCA 2, Adria, 1 lap, then the car stood at a wall | 6.6 min | 100.00 % | 0 | 20 of 19,900 | 37.8 → 39.5 °C |
+| TOCA 2, Adria, all 3 laps to the results | 7.3 min, 8.7 km | 99.99 % | 1, in the menu after the race | 14 of 21,601 | 36.4 → 37.7 °C |
 | TOCA 3, Clio Cup at Hockenheim Short, laps 1–15 of 20, first 20 minutes | 20 min | 100.00 % | 0 | 1,967 of 72,000 (3 %) | 37.9 → 42.8 °C |
-| the same run, the rest | 11.7 min | 98.3 % | 3,797 | 4,800 of 42,000 (11 %) | 42.8 → 43.5 °C |
+| the same race, the rest | 11.7 min | 98.3 % | 3,797 | 4,800 of 42,000 (11 %) | 42.8 → 43.5 °C |
 
 A driver program steers these races, brakes early and soon drives at the back. The starts and the minute above are the ones with cars around.
-The Adria race is not a complete one; the driver can now back away from a wall, and the race has to be repeated.
 
 ## Heat
 
@@ -60,11 +59,22 @@ The Adria race is not a complete one; the driver can now back away from a wall, 
 43.5 °C, above the 38–40 °C that the owner accepts. From minute 21 on (above 42.8 °C) the system
 capped the processor at 1,056 MHz (1,401 before): up to 16 % left out in a minute, and gaps in the sound. The battery was full and not
 charging, so this is the game's own heat. The room temperature is not known and the phone was already warm.
+The repeat below started 2 °C cooler and stayed clean for its 20 minutes, but it too was at 42.1 °C when it ended.
 
-**A cooler mode, not proven yet.** "Half the pictures (cooler phone)" on the start screen draws every second picture, evenly. It is off by
-default. In two one-minute runs the graphics chip and the processor did less (31.0 and 31.3 instead of 34.4 and 34.7 ms of processor time per field) and the skin sensor
-ended at 45.6 and 45.7 °C against 47.4 and 48.7 °C, but those runs also started cooler. A 20-minute run was cut short after 3 minutes because the owner
-needed the phone. Keep or remove the switch after that run.
+**Half the pictures keeps the phone inside the limit.** The switch "Half the pictures (cooler phone)" on the start screen draws every second
+picture, evenly. The same 20 minutes of the Clio race, one run each, both started at 35.9 °C and ended on the same guest memory and cycles:
+
+| | All pictures | Half |
+|---|---:|---:|
+| Speed, underruns | 100.00 %, 0 | 100.00 %, 0 |
+| Left out | 1,794 of 71,900 (2.5 %) | 35,951 of 71,901 (50 %) |
+| Battery after 10 and 20 minutes | 40.0, 42.1 °C | 38.2, 39.5 °C |
+| Skin sensor after 20 minutes | 51.9 °C | 48.2 °C |
+| Processor time per field | 39.4 ms | 33.2 ms |
+
+The battery was still rising by about 0.2 °C every two minutes at the end, so 40 °C may be passed in a longer race. Movement is 30 instead
+of 60 pictures a second. The switch stays off by default; which one suits better is the owner's choice. A race minute with a test build whose switch was on
+left out 1,750 of 3,500, so the way from the switch to the renderer works. A menu that keeps one picture buffer still shows every picture.
 
 ## CHD
 
@@ -75,13 +85,18 @@ The games now also open a CHD ([disc](disc/README.md)). TOCA 3 shrinks from 4.70
   and 55 (TOCA 2 was not raced from its CHD), no underruns. The game waited 0.11–0.12 s in total for unpacking, over the whole run with the start of the game.
 - Reading ahead: the runtime announces a read when the simulated drive starts it, and a worker unpacks it meanwhile. The longest single wait was 90 ms. It
   probably belongs to loading the program at the start; the bench now resets the counter at the first measured field.
-- Not measured yet: a cold start and the loading screens from a CHD with sound. The ISO run was interrupted in the menus
-  (field 5250); it had 6 underruns by then, 4 of them in one place near field 2900.
+- Cold start with sound, from power-on to the race, ISO against CHD, two runs each per game: speed 99.98–100 % everywhere. TOCA 3 had no underrun.
+  TOCA 2 had 1 and 2 with the ISO and 2 and 4 with the CHD, always while the race loads (fields 7900–8100), where it also leaves out about 85 pictures.
+  Whether the CHD adds one or two there cannot be told from two runs. The game waited 0.2 s (TOCA 3) and 0.9–1.1 s (TOCA 2) in total for unpacking; the longest
+  single wait was 11 ms.
+- With the console's clock fixed, both games ended the cold start on the same memory and cycles from ISO and CHD. Without that the memory differs
+  in every run, because the games read the date.
 
-## Still to run on the phone
+## The new APKs
 
-1. The new APKs: start screen with the new switch, ISO and CHD, card and disc kept over the update.
-2. TOCA 2 at Adria, all 3 laps. 3. TOCA 2 cold start, ISO against CHD. 4. TOCA 3 for 20 minutes with half the pictures.
+Both installed over the old ones and kept the installed disc. The start screen shows all four options without scrolling. TOCA 3 started from a CHD chosen in the file
+picker, TOCA 2 from its installed ISO, both with sound and without underruns in the opening films, and both closed cleanly with Back. The new switch is kept between
+starts. Races were driven only in the test builds, which contain the same runtime and renderer. TOCA 2 was not started from a CHD in the final APK.
 
 ## Not covered
 

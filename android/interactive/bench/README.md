@@ -10,7 +10,8 @@ translated game code: keep it local.
   input, a checkpoint, where to measure, and settings such as `split` (vector thread), `drop` (pictures that may be left out in a row) and
   `prime` (audio frames before the sound starts). `mode` and `parts` choose the renderer's combined savings (`Part` in
   [ordered_strip.hpp](../../ordered_strip.hpp)), `hide 1` leaves out showing the picture, because the panel's 60 Hz otherwise limits an unpaced run,
-  and `disc FILE` boots another image, such as a CHD.
+  and `disc FILE` boots another image, such as a CHD. A trial that boots the game needs `clock SECONDS`: the game reads the date, so its memory
+  otherwise differs in every run.
 - `drive.hpp` follows a racing line (`road`, `player`, `drive` in the plan) where a tape does not fit: a tape recorded on another
   build can be a few fields off and send the car into a wall. Look at the pictures of a route before you time it.
   `grip` (sideways m/s²) and `top` (m/s) make it race instead of cruise. For a long run, `heat N` reads the battery temperature every N seconds.
@@ -18,7 +19,9 @@ translated game code: keep it local.
 - `bench.py GAME APK --plan plan.json` runs the arms of a plan in the given order and prints speed, time per thread, underruns and the
   hash of guest memory. The hash must be the same in every arm. It waits while the battery is above 38 °C, takes the
   [phone lease](../../device_slot.py) and stops if another app has the screen.
-  While `local/android/phone-held.txt` exists it does not touch the phone. An open home screen does not prove that nobody is using it: ask.
+  While `local/android/phone-held.txt` exists it does not touch the phone, and it writes that file itself when another app takes the screen, so
+  that no later trial starts. An open home screen does not prove that nobody is using the phone: ask.
+  `ANDROID_ADB_SERVER_PORT` chooses the adb server (5037 without it).
 - `shots.py CONTROL CANDIDATE` compares raw pictures of two trials (`"shots": N` in the plan) by the project's colour rule. Never
   time a trial with pictures.
 - `sheet.py FOLDER OUT.png` puts all pictures of a trial on one sheet.

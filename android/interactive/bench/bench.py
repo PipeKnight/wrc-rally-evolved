@@ -10,6 +10,7 @@ An arm may name its own APK with "apk". Results: one folder per trial and summar
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import statistics
@@ -20,7 +21,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from device_slot import phone
 
-ADB = [str(Path.home() / "Tools/android-sdk/platform-tools/adb.exe"), "-P", "5037", "-d"]
+ADB = [str(Path.home() / "Tools/android-sdk/platform-tools/adb.exe"), "-P", os.environ.get("ANDROID_ADB_SERVER_PORT", "5037"), "-d"]
 SIZES = {2: 4687331328, 3: 4697882624}
 HZ = {2: 50, 3: 60}
 HOT = 38.0      # the owner's limit for a start, battery sensor
@@ -140,6 +141,7 @@ def trial(n, app, arm, settings, out):
         time.sleep(20)
         waited += 20
         before = temperature()
+    free(app)                                       # it may have been picked up while it cooled
     sh("logcat -c")
     text = sh(f"am start -W -n {app}/org.pipeknight.mobile.Driver")
     if "Status: ok" not in text:
@@ -161,8 +163,13 @@ def trial(n, app, arm, settings, out):
         log = adb("logcat", "-d", f"--pid={pid}", "-s", "Driver:I", "AndroidRuntime:E", "libc:F", "*:S")
         if re.search("Session ended|Fatal signal|FATAL", log):
             break
-        if app not in focus() or time.time() > deadline:
-            log += "\nlost focus or timed out"
+        if app not in (now := focus()):
+            # Somebody took the phone. No later trial may start by itself.
+            HELD.write_text(f"A trial of {app} lost the screen at {time.strftime('%H:%M')}: {now}\nAsk before you delete this file.\n", encoding="utf-8")
+            log += "\nlost focus: " + now
+            break
+        if time.time() > deadline:
+            log += "\ntimed out"
             break
     (out / "driver.log").write_text(log)
     raw = sh(f"cat {files}/result.txt")
@@ -217,7 +224,8 @@ def run(args):
                   f"vu {r['vectors']:.2f} gs {r['render']:.2f} gpu {r['gpu']}% proc {r['process']:.2f} m {r.get("metres", 0)} worst {r['worst100']:.2f}/{r['worst_busy']:.2f} "
                   f"xruns {r['xruns']} drop {r.get('dropped', 0)}/{r.get('pictures', 0)} cores {r['cores']} clk {r['clocks']} {r['before']}-{r['after']}C ram {r['ram']} cyc {r['cycles']}", flush=True)
     finally:
-        sh("input keyevent HOME")
+        if app in focus():                          # never press a key in somebody else's app
+            sh("input keyevent HOME")
 
 
 if __name__ == "__main__":
