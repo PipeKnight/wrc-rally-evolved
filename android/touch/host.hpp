@@ -14,10 +14,13 @@
 namespace mobile {
 // What the controls press in each game. Keys and defaults: gt3/input/touch_controls.cpp, build_layout.
 inline std::vector<gt3r::TouchBinding> bindings(std::string_view game);
+// Places that keep a game's own instruments free, for "clear = on" in the [touch] section. Syntax: TouchPlacement.
+struct Place { const char *key, *where; };
+inline std::vector<Place> clear_places(std::string_view game);
 
 class Touch {
 public:
-    explicit Touch(std::string_view game) {
+    explicit Touch(std::string_view game) : game(game) {
         gt3r::TouchConfig config;
         config.steering = gt3r::TouchConfig::Steering::Drag;
         config.look = false;               // the games use the right stick for other things
@@ -31,6 +34,8 @@ public:
         auto ini = gt3r::IniDocument::parse(text);
         if (!ini.get("touch", "steering")) ini.set("touch", "steering", "drag");
         ini.set("touch", "look", "off");
+        if (auto clear = ini.get("touch", "clear"); clear && *clear == "on")
+            for (const Place &p : clear_places(game)) if (!ini.get("touch", p.key)) ini.set("touch", p.key, p.where);
         std::lock_guard hold(lock);
         controls.configure(gt3r::TouchConfig::load(ini));
     }
@@ -123,6 +128,7 @@ private:
         controls.set_layout(on ? gt3r::TouchLayout::Driving : gt3r::TouchLayout::Menu);
         paused = false;
     }
+    const std::string game;
     std::mutex lock;
     gt3r::TouchControls controls;
     float scale = 1, origin = 0, roll = 0, edge = 0, ceiling = 0;
@@ -139,6 +145,11 @@ inline std::vector<gt3r::TouchBinding> bindings(std::string_view game) {
                 {"drive.up", B::R1, "UP"}, {"drive.down", B::L1, "DOWN"},
                 {"drive.handbrake", B::Circle, "HB"}, {"drive.camera", B::Triangle, "CAM"},
                 {"drive.look", B::R2, "REAR"}, {"drive.reverse", B::Triangle, "REV", true}};
+    return {};
+}
+inline std::vector<Place> clear_places(std::string_view game) {
+    // TOCA 2: look back goes left of the pause button, off the race time; the handbrake goes up beside the brake, off the fuel gauge.
+    if (game == "RD2") return {{"drive.look", "center -46 top 15"}, {"drive.handbrake", "right 162.7 bottom 130"}};
     return {};
 }
 }

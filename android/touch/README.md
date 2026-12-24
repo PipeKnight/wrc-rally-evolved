@@ -24,5 +24,9 @@ The other files are ours:
 Behaviour added to upstream's: a tap under 0.2 s on a pedal gives full force for 0.15 s; everything is released on cancel,
 pause, lost focus and when a controller takes over; a small button wins over the steering area; pause brings up the menu
 buttons. The look is upstream's. `TouchView.glass` turns on a second one, translucent buttons with a light
-edge, which is our own drawing. No game uses it yet: the owner decides that. There is no layout editor yet, though
+edge, which is our own drawing. The owner looked at it on 24 December 2026 and kept
+upstream's look for both TOCA games, so no game uses it.
+
+`TouchView.clear` moves the buttons that cover a game's own instruments (`clear_places` in `host.hpp`). For TOCA 2 look back goes left of
+the pause button and the handbrake up beside the brake. It is off until the owner has agreed. There is no layout editor yet, though
 `TouchConfig` already reads placements.

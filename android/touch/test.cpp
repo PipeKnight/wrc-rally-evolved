@@ -168,3 +168,40 @@ int main() {
     std::printf("%zu touch tests, %d failures\n", tests().size(), failures());
     return failures() != 0;
 }
+// The race at 2400 x 1080, in pixels: what TOCA 2 draws there, and the controls around it.
+TEST(clear_places_keep_the_instruments_free) {
+    struct Box { float l, t, r, b; };
+    const Box race_time{1470, 45, 1865, 260}, position{540, 45, 760, 180}, gauges{1550, 725, 1865, 1035};
+    const auto run = [&](std::string_view game, bool clear) {
+        mobile::Touch t(game);
+        t.configure(clear ? "[touch]\nsteering = drag\nclear = on\n" : "[touch]\nsteering = drag\n");
+        t.screen(2400, 1080, 0, 0, 0, 0);
+        t.driving(true);
+        std::string labels;
+        return std::pair(t.widgets(labels), labels);
+    };
+    const auto covered = [&](const std::vector<float> &v) {
+        int n = 0;
+        for (size_t i = 0; i + 13 <= v.size(); i += 13) {
+            if (v[i + 1] != 1) continue;                                         // the round ones
+            const float x = v[i + 2], y = v[i + 3], r = v[i + 4];
+            for (const Box &b : {race_time, position, gauges})
+                n += std::hypot(x - std::clamp(x, b.l, b.r), y - std::clamp(y, b.t, b.b)) < r;
+        }
+        return n;
+    };
+    const auto before = run("RD2", false), after = run("RD2", true);
+    CHECK(covered(before.first) == 2);
+    CHECK(covered(after.first) == 0);
+    CHECK(before.second == after.second && before.first.size() == after.first.size());
+    int moved = 0;
+    for (size_t i = 0; i + 13 <= after.first.size(); i += 13) {
+        moved += !std::equal(&after.first[i], &after.first[i] + 13, &before.first[i]);
+        for (size_t j = 0; j < i; j += 13) {                                     // no round button on another
+            const float *a = &after.first[i], *b = &after.first[j];
+            if (a[1] == 1 && b[1] == 1) CHECK(std::hypot(a[2] - b[2], a[3] - b[3]) > a[4] + b[4] + 12);
+        }
+    }
+    CHECK(moved == 2);
+    CHECK(run("RDH", true).first == run("RDH", false).first);                    // TOCA 3 stays as it is
+}

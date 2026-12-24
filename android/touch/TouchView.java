@@ -32,6 +32,8 @@ final class TouchView extends View implements SensorEventListener {
     private final Path pane = new Path();
     /** Translucent buttons with a light edge instead of upstream's look. */
     boolean glass;
+    /** The game's places that keep its instruments free, see clear_places in host.hpp. */
+    boolean clear;
     private boolean tilting;
     private float roll;
 
@@ -39,7 +41,7 @@ final class TouchView extends View implements SensorEventListener {
 
     /** steering: drag, tilt or buttons. */
     void begin(String steering) {
-        configure("[touch]\nsteering = " + steering + "\n");
+        configure("[touch]\nsteering = " + steering + (clear ? "\nclear = on\n" : "\n"));
         tilting = steering.equals("tilt");
         setVisibility(VISIBLE);
     }
