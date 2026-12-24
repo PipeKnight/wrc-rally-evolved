@@ -1,0 +1,17 @@
+--- a/host/stretch.cpp
++++ b/host/stretch.cpp
+@@ -305,7 +305,13 @@
+     const double rate = rate_.load(std::memory_order_relaxed), gap = frame_gap_.load(std::memory_order_relaxed);
+     const double last = last_push_.load(std::memory_order_relaxed);
+     const double deadline = scale_deadline_.load(std::memory_order_relaxed);
+-    const double s_min = 1.0 / (deadline >= 0.0 && now >= deadline ? 5.0 : config_.max_ratio);
++    // If playback is already slower than real time a brief host stall
++    // can still run the queue dry. Require a gap longer than three
++    // estimated PAL fields at this rate. Keep steady low FPS and a
++    // user-selected stretch limit on their existing paths.
++    const double stall = rate >= kHealthy ? 0.040 : 0.060 / std::max(0.02, rate);
++    const bool late = last >= 0.0 && now - last > stall && waiting_ms < config_.pace_ms;
++    const double s_min = 1.0 / (deadline >= 0.0 && now >= deadline && !late ? 5.0 : config_.max_ratio);
+     if (last >= 0.0 && now - last > kHeld) return 1.0;  // the game is held (a window dragged, a message box): what is left plays out at the plain speed
+     double s = 1.0;
+     if (rate < kHealthy) s = rate + (level_ms_ - config_.target_ms) / 1000.0 / kTrimSeconds;
