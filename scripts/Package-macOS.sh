@@ -15,7 +15,9 @@ mkdir -p "$res/tools" "$(dirname "$bin")" "$stage/mount" build/mac
 tar -xzf "$archive" -C "$res"
 [[ -f $res/AppRun && -f $res/recomplauncher.json ]]
 # Neither the Linux compiler wrappers nor the AppImage desktop files are needed.
-rm -f "$res"/{.DirIcon,*.desktop,*.svg} "$res/support"/{LinuxCompiler.sh,LinuxPortableTools.sh,linux-sdk.explicit}
+rm -f "$res"/{.DirIcon,*.desktop,*.svg,*.png} "$res/support"/{LinuxCompiler.sh,LinuxPortableTools.sh,linux-sdk.explicit}
+cp store-art/icon.icns "$res/AppIcon.icns"
+iconutil -c iconset -o "$stage/AppIcon.iconset" "$res/AppIcon.icns"  # fails if macOS cannot read the icon
 sed -i '' -e '/source .*LinuxPortableTools.sh/d' -e 's/^[ ]*select_linux_tools$/    :/' \
     -e 's/linux-ps2-native-recomp/mac-ps2-native-recomp/g' -e 's/linux-runtime/mac-runtime/g' "$res/AppRun"
 # Use the same inherited descriptor lock on macOS, where flock(1) is absent.
@@ -41,7 +43,7 @@ res = Path(sys.argv[1])
 base, version = sys.argv[2:]
 name = json.loads((res / "recomplauncher.json").read_text())["name"]
 (res.parent / "Info.plist").write_bytes(plistlib.dumps(dict(
-    CFBundleExecutable=base, CFBundleName=name, CFBundlePackageType="APPL",
+    CFBundleExecutable=base, CFBundleName=name, CFBundlePackageType="APPL", CFBundleIconFile="AppIcon",
     CFBundleIdentifier="io.github.pipeknight." + base.lower(),
     CFBundleShortVersionString=version, CFBundleVersion=version,
     LSMinimumSystemVersion="15.0", NSHighResolutionCapable=True)))

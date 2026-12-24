@@ -33,7 +33,7 @@ $resources = [ordered]@{
 foreach ($patch in Get-ChildItem -LiteralPath (Join-Path $root 'patches') -File) {
     $resources["support/patches/$($patch.Name)"] = $patch.FullName
 }
-$options = @('/nologo', '/optimize+', '/target:exe', '/platform:x64', '/reference:System.Windows.Forms.dll', "/out:`"$candidate`"")
+$options = @('/nologo', '/optimize+', '/target:exe', '/platform:x64', '/reference:System.Windows.Forms.dll', "/out:`"$candidate`"", "/win32icon:`"$(Join-Path $root 'store-art/icon.ico')`"")
 foreach ($resource in $resources.GetEnumerator()) {
     $options += "/resource:`"$($resource.Value)`",$($resource.Key),private"
 }
