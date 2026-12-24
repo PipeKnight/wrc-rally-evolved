@@ -16,6 +16,7 @@ inline unsigned limit = 0;                       // pictures that may be left ou
 constexpr int kFar = -20000;                     // so late that a second picture in a row may go
 inline int slack = 1000;                         // microseconds the guest must be ahead of real time to draw everything
 inline std::atomic<int> margin{0};               // how far ahead it is, set by the guest's pacing once per field
+inline bool half = false;                        // every second picture only, evenly: less heat
 inline bool log = false, active = false;
 inline bool dropping = false;
 inline unsigned row = 0, buffer = ~0u, last_mark = 0;
@@ -30,6 +31,7 @@ inline void configure(unsigned most) {
     limit = most;
     if (const char *v = std::getenv("PS2_FRAME_DROP_BEHIND")) behind = unsigned(std::atoi(v));
     if (const char *v = std::getenv("PS2_FRAME_DROP_SLACK")) slack = std::atoi(v);
+    if (const char *v = std::getenv("PS2_FRAME_DROP_HALF")) half = std::atoi(v) != 0;
     log = std::getenv("PS2_FRAME_DROP_LOG") != nullptr;
     active = limit || log;
 }
@@ -67,7 +69,8 @@ inline bool present(unsigned field, unsigned fbp, unsigned waiting) {
         ++pictures;
         dropped += dropping;
         row = dropping ? row + 1 : 0;
-        dropping = waiting >= behind && margin.load(std::memory_order_relaxed) < (row ? kFar : slack) && row < limit;
+        // Half: one drawn, one left out. A second one in a row goes only under the usual rule.
+        dropping = (half && !row) || (waiting >= behind && margin.load(std::memory_order_relaxed) < (row ? kFar : slack) && row < limit);
     }
     return good;
 }

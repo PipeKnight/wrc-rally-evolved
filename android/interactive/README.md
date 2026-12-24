@@ -25,8 +25,9 @@ keys, APKs with translations, disc data, saves or captures in this tree.
 ## Speed
 
 `Render(true)` runs the vector unit on its own thread. [frame_drop.hpp](frame_drop.hpp) leaves out whole pictures while the
-graphics chip is behind; `prepare.py` puts its three calls into the graphics code and `frame_drop::configure(2)` turns it on. See the
-[measurements](../toca-mobile-2026-12-24.md) and the [race bench](bench/README.md).
+graphics chip is behind; `prepare.py` puts its three calls into the graphics code and `frame_drop::configure(2)` turns it on; `frame_drop::half` draws every second picture for less heat.
+[ordered_strip.hpp](../ordered_strip.hpp) has one combined mode per game (`TourStack`, `FeedbackStack`). [disc](../disc/README.md) opens ISO and CHD. See the
+measurements ([first](../toca-mobile-2026-12-24.md), [second](../toca-races-2026-12-24.md)) and the [race bench](bench/README.md).
 
 ## Verification
 

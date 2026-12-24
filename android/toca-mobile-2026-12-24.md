@@ -77,7 +77,7 @@ a controller, quitting and starting again.
 
 ## Next
 
-- Lower the cost on the graphics chip, so that fewer pictures are left out in TOCA 3. MIT commits of ps2-native-recomp to try: `99c285a`, `30b9aaf`,
+- Done in the [second record](toca-races-2026-12-24.md): lower the cost on the graphics chip, so that fewer pictures are left out in TOCA 3. MIT commits of ps2-native-recomp to try: `99c285a`, `30b9aaf`,
   `89ac149`, `2ab7d56`, `c6a9afb`.
 - TOCA 2 in traffic, on the same bench.
 - Three clean minutes in a row per game, then the 20-minute routes.

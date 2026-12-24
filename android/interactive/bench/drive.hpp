@@ -22,6 +22,24 @@ public:
         address = player;
         rate = float(hz);
     }
+    // Race instead of cruising: speeds from the bends (`grip`: sideways m/s2), at most `most` m/s.
+    void race(float grip, float most, float brakes) {
+        const size_t n = road.size();
+        if (n < 8 || grip <= 0) return;
+        for (size_t i = 0; i < n; ++i) {
+            // The circle through this point and its neighbours at least 12 m away.
+            const auto away = [&](size_t step) {
+                size_t j = i;
+                do j = (j + step) % n; while (j != i && std::hypot(road[j].x - road[i].x, road[j].z - road[i].z) < 12);
+                return j;
+            };
+            const Point &a = road[away(n - 1)], &b = road[i], &c = road[away(1)];
+            const float ab = std::hypot(b.x - a.x, b.z - a.z), bc = std::hypot(c.x - b.x, c.z - b.z), ca = std::hypot(a.x - c.x, a.z - c.z);
+            const float bend = 2 * std::abs((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)) / std::max(.001f, ab * bc * ca);
+            road[i].limit = std::min(most, std::sqrt(grip / std::max(bend, 1e-5f)));
+        }
+        top = most, view = 220, slowing = 2 * brakes, reach = 40, racing = true;
+    }
     bool ready() const { return road.size() > 2 && address; }
     float moved() const { return metres; }
     Row operator()() {
@@ -43,9 +61,9 @@ public:
             const float ax = a.x + t * dx, az = a.z + t * dz, d = (ax - x) * (ax - x) + (az - z) * (az - z);
             if (d < best) best = d, px = ax, pz = az, next = i + 1;
         }
-        const float ahead = std::clamp(10.f + .46f * speed, 12.f, 22.f);
-        float distance = 0, tx = px, tz = pz, goal = 23.f;
-        for (size_t i = 0; i < road.size() && distance < 90; ++i) {
+        const float ahead = std::clamp(10.f + .46f * speed, 12.f, reach);
+        float distance = 0, tx = px, tz = pz, goal = top;
+        for (size_t i = 0; i < road.size() && distance < view; ++i) {
             const Point &b = road[(next + i) % road.size()];
             const float dx = b.x - px, dz = b.z - pz, length = std::hypot(dx, dz);
             if (distance < ahead && length > .001f) {
@@ -53,21 +71,38 @@ public:
                 tx = px + t * dx, tz = pz + t * dz;
             }
             distance += length;
-            goal = std::min(goal, std::sqrt(b.limit * b.limit + 8 * distance));
+            goal = std::min(goal, std::sqrt(b.limit * b.limit + slowing * distance));
             px = b.x, pz = b.z;
         }
         const float angle = std::atan2(fz * (tx - x) - fx * (tz - z), fx * (tx - x) + fz * (tz - z));
         Row out;
         out.lx = unsigned(std::lround(128 + 126 * std::clamp(1.15f * angle - .25f * yaw, -.88f, .88f)));
         if (speed < goal - .35f) out.gas = 255;
+        if (racing) {
+            // Less throttle while it turns, and none in a slide: these cars spin.
+            const float turn = std::abs(float(out.lx) - 128) / 126, spin = std::abs(angle);
+            if (spin > 1.2f) out.gas = std::min(out.gas, speed < 6 ? 110u : 0u);
+            else out.gas = unsigned(out.gas * std::clamp(1.25f - turn, .35f, 1.f));
+        }
         if (speed > goal + 1.f) out.brake = 255;
+        if (racing) {
+            // Against a wall for two seconds: back off for three with the wheels the other way.
+            still = speed < 1.5f && metres > 50 ? still + 1 : 0;
+            if (still > 2 * rate && !back) back = unsigned(3 * rate);
+            if (back) {
+                --back, still = 0;
+                out.gas = 0, out.brake = 255, out.lx = 256 - std::max(out.lx, 1u);
+            }
+        }
         return out;
     }
 
 private:
     std::vector<Point> road;
     uint32_t address = 0;
+    float top = 23, view = 90, slowing = 8, reach = 22;
     float rate = 50, speed = 0, yaw = 0, metres = 0, lastX = 0, lastZ = 0, lastFx = 0, lastFz = 0;
-    bool started = false;
+    unsigned still = 0, back = 0;
+    bool started = false, racing = false;
 };
 }

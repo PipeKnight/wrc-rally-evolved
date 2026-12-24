@@ -663,20 +663,23 @@ def indexed_pipeline(code):
     code=code.replace("bool current_mip = false, current_strips = false;",
                       "std::uint8_t current_mip = 0; bool current_strips = false;")
     code=once(code,"WGPUComputePipeline g_raster_mip = nullptr;",
-              "WGPUComputePipeline g_solid = nullptr, g_material = nullptr, g_raster_mip = nullptr;")
+              "WGPUComputePipeline g_solid = nullptr, g_material = nullptr, g_stack[ordered_strip::Kinds]{}, g_raster_mip = nullptr;")
     code=once(code,"    if (!c.mip) return c.strips", """    if (c.mip==3) return g_solid;
+    if (c.mip>=4) return g_stack[c.mip];
     if (c.mip==2) return g_material;
     if (!c.mip) return c.strips""")
     code=once(code,"WGPUComputePipeline mip{}, strips{}, strips_mip{};",
-              "WGPUComputePipeline mip{}, strips{}, strips_mip{}, material{}, solid{};")
+              "WGPUComputePipeline mip{}, strips{}, strips_mip{}, material{}, solid{}, stack[ordered_strip::Kinds]{};")
     code=once(code,"        std::swap(mip, g_raster_mip);",
-              "        std::swap(solid, g_solid);\n        std::swap(material, g_material);\n        std::swap(mip, g_raster_mip);")
+              "        std::swap(stack, g_stack);\n        std::swap(solid, g_solid);\n        std::swap(material, g_material);\n        std::swap(mip, g_raster_mip);")
     code=once(code,"        if (mip) wgpuComputePipelineRelease(mip);",
-              """        if (solid) wgpuComputePipelineRelease(solid);
+              """        for (auto p : stack) if (p) wgpuComputePipelineRelease(p);
+        if (solid) wgpuComputePipelineRelease(solid);
         if (material) wgpuComputePipelineRelease(material);
         if (mip) wgpuComputePipelineRelease(mip);""")
     code=once(code,"    if (g_raster_mip) wgpuComputePipelineRelease(g_raster_mip);",
-              """    if (g_solid) wgpuComputePipelineRelease(g_solid);
+              """    for (auto& p : g_stack) { if (p) wgpuComputePipelineRelease(p); p=nullptr; }
+    if (g_solid) wgpuComputePipelineRelease(g_solid);
     g_solid=nullptr;
     if (g_material) wgpuComputePipelineRelease(g_material);
     g_material=nullptr;
@@ -687,9 +690,17 @@ def indexed_pipeline(code):
     anchor="        mobile_color32 = g_raster_strips && g_raster_strips_mip;"
     return once(code,anchor,anchor+"""
         if (material_module) {
-            const bool indexed=ordered_strip::indexed_mip() || ordered_strip::inset() || ordered_strip::overlay() || ordered_strip::raw() || ordered_strip::dual();
+            const bool indexed=!ordered_strip::stack() && (ordered_strip::indexed_mip() || ordered_strip::inset() || ordered_strip::overlay() || ordered_strip::raw() || ordered_strip::dual());
             g_material=make_pipeline(kRaster,indexed,false,indexed || ordered_strip::prefix_modulate() || ordered_strip::tour() || ordered_strip::sweep(),material_module);
             if (!g_material) return false;
+        }
+        for (unsigned k=ordered_strip::KindOverlay;k<ordered_strip::Kinds;++k) {
+            if (!stack_modules[k]) continue;
+            const bool mip=k==ordered_strip::KindOverlay || k==ordered_strip::KindInset || k==ordered_strip::KindMips;
+            const bool native=mip || k==ordered_strip::KindSweep || k==ordered_strip::KindPlain;
+            g_stack[k]=make_pipeline(kRaster,mip,false,native,stack_modules[k]);
+            wgpuShaderModuleRelease(stack_modules[k]);
+            if (!g_stack[k]) return false;
         }
         if (solid_module) {
             g_solid=make_pipeline(kRaster,false,false,true,solid_module);
@@ -805,8 +816,11 @@ ELIGIBLE="""
                 overlay_safe=t8h && !ct32 && b.any_mip && ordered_strip::overlay_prefix(
                     b.prims.data(),n,b.setups.data(),b.setups.size()/kSetupWords,
                     b.mips.data(),kCachedWords+kDecodedWords);
-                ++stats.texture;
-                return false;
+                // In a stack the batches that the overlay shader refuses go on to the other checks.
+                if(!ordered_strip::stack() || overlay_safe){
+                    ++stats.texture;
+                    return false;
+                }
             }
             if(ordered_strip::prefix_modulate() || ordered_strip::tour()){
                 static_assert(kSetupWords==40 && kMipWords==8 && kPrimWords==28);
@@ -842,74 +856,80 @@ def tile_materials(code):
     # after place_tiles has grown the arena, and before place_shapes rebases it.
     anchor="    bool strips = false;  // kRaster only:"
     end=code.index("\n",code.index(anchor))
-    code=code[:end]+"\n    std::uint16_t pending_setups = 0;"+code[end:]
+    code=code[:end]+"\n    std::uint16_t pending_setups = 0;\n    std::uint8_t pending_kind = 0;"+code[end:]
     anchor="void place_tiles(tiles::Job *job) {"
     code=once(code,anchor,r"""void finish_material(Command& c,const tiles::Lists& lists,
                      const std::uint32_t* shapes,const std::uint32_t* setups,
-                     std::uint32_t prims,std::uint32_t count){
+                     std::uint32_t prims,std::uint32_t count,unsigned kind){
     if(lists.strips || !lists.tiles || lists.total<lists.tiles) return;
-    if(ordered_strip::raw()){
+    if(kind==ordered_strip::KindRaw){
         ++ordered_strip::raw_batches;
         ordered_strip::raw_prims+=prims;
         ordered_strip::raw_setups+=count;
         ordered_strip::raw_tiles+=lists.tiles;
         ordered_strip::raw_entries+=lists.total;
         for(unsigned j=0;j<prims && !shapes[j*28];++j) ++ordered_strip::raw_sprites;
-    }else if(ordered_strip::overlay()){
+    }else if(kind==ordered_strip::KindOverlay){
         if(lists.tiles!=setups[5]/2) return;
         ++ordered_strip::overlay_batches;
         ordered_strip::overlay_prims+=prims;
         ordered_strip::overlay_setups+=count;
         ordered_strip::overlay_tiles+=lists.tiles;
         ordered_strip::overlay_entries+=lists.total;
-    }else if(ordered_strip::inset()){
+    }else if(kind==ordered_strip::KindInset){
         ++ordered_strip::inset_batches;
         ordered_strip::inset_prims+=prims;
         ordered_strip::inset_setups+=count;
         ordered_strip::inset_tiles+=lists.tiles;
         ordered_strip::inset_entries+=lists.total;
-    }else if(ordered_strip::lanes()){
+    }else if(kind==ordered_strip::KindLanes){
         if(!ordered_strip::high_lanes(shapes,prims,setups,count,lists.tiles,lists.total)) return;
         ++ordered_strip::lane_batches;
         ordered_strip::lane_blocks+=lists.tiles;
         (prims>=32 ? ordered_strip::lane_depth : ordered_strip::lane_blend)+=prims;
-    }else if(ordered_strip::columns()){
+    }else if(kind==ordered_strip::KindColumns){
         if(!ordered_strip::world_columns(shapes,prims,setups,count,lists.tiles,lists.total)) return;
         ++ordered_strip::column_batches;
         ordered_strip::column_double+=prims==32;
-    }else if(ordered_strip::sweep()){
+    }else if(kind==ordered_strip::KindSweep){
         if(!ordered_strip::page_sweep(shapes,prims,setups,count,lists.tiles)) return;
         ++ordered_strip::sweep_batches;
         ordered_strip::sweep_prims+=prims;
         ordered_strip::sweep_pages+=lists.tiles/32;
     }else return;
-    c.mip=2;
+    c.mip=ordered_strip::stack() ? kind : 2;
 }
 
 """+anchor)
     anchor="    tiles::release(job);"
     code=once(code,anchor,"""    if(c.pending_setups){
         finish_material(c,lists,g_shapes.words.data()+record[1],g_arena.data()+record[2],
-                        job->count.load(std::memory_order_relaxed),c.pending_setups);
+                        job->count.load(std::memory_order_relaxed),c.pending_setups,c.pending_kind);
         c.pending_setups=0;
-        if(c.mip==2) ++ordered_strip::worker_materials;
+        if(c.mip>=2) ++ordered_strip::worker_materials;
     }
 """+anchor)
     anchor="    g_shape_params.push_back(param);"
-    return once(code,anchor,"""    if(g_material && ordered_strip::tile_material() && !snapshot && !g_split &&
+    return once(code,anchor,"""    if((g_material || ordered_strip::stack()) && ordered_strip::tile_material() && !snapshot && !g_split &&
        !g_strips && g_tile==8 && g_scale==1 && !lists.strips){
         auto& c=g_commands.back();
         const auto count=b.setups.size()/kSetupWords;
         const bool mip=mip_offset!=~0u;
+        const bool half=ordered_strip::lanes() && b.fpsm==2;
+        const unsigned kind=c.strips ? ordered_strip::KindSweep : ordered_strip::raw() ? ordered_strip::KindRaw :
+            mip ? (overlay_safe ? ordered_strip::KindOverlay : ordered_strip::KindInset) :
+            half ? ordered_strip::KindLanes : ordered_strip::KindColumns;
         const bool candidate=c.strips ? (ordered_strip::sweep() && !mip && prims<=64) :
             ordered_strip::raw() ? (mip==b.any_mip && (!mip || b.mips.size()==count*kMipWords) && ordered_strip::raw_prefix(
                     b.prims.data(),prims,b.setups.data(),count,mip ? b.mips.data() : nullptr,g_batch_reads)) :
             mip ? (overlay_safe || (ordered_strip::inset() && b.zpsm==58 &&
                     ordered_strip::inset_triangles(b.prims.data(),prims,b.setups.data(),count,g_batch_reads))) :
-            ((ordered_strip::lanes() && b.fpsm==2) || ordered_strip::columns());
+            (half || ordered_strip::columns());
         if(candidate && count && count<=65535){
-            if(job) c.pending_setups=static_cast<std::uint16_t>(count);
-            else finish_material(c,lists,b.prims.data(),b.setups.data(),prims,count);
+            if(job){
+                c.pending_setups=static_cast<std::uint16_t>(count);
+                c.pending_kind=static_cast<std::uint8_t>(kind);
+            }else finish_material(c,lists,b.prims.data(),b.setups.data(),prims,count,kind);
         }
     }
 """+anchor)
@@ -1022,6 +1042,12 @@ def specialize(code,source):
             }
         }
     }
+    // base_shader() has already picked the cheaper program where the pipeline without mipmaps is set.
+    if (ordered_strip::stack() && g_commands.back().strips && g_commands.back().mip<2 &&
+            (g_commands.back().mip || !ordered_strip::base_shader())) {
+        if (const auto kind=ordered_strip::stack_kind(b.setups.data(),b.setups.size()/kSetupWords))
+            g_commands.back().mip=static_cast<std::uint8_t>(kind);
+    }
 """+anchor)
     code=once(code,"struct Batch {","struct Batch {\n    bool ordered_shapes = true;")
     anchor="    const bool fresh_batch = b.prims.empty();"
@@ -1056,6 +1082,7 @@ def specialize(code,source):
     anchor="    const int scale = static_cast<int>(requested_scale), tile = g_tile;"
     code=once(code,anchor,anchor+r"""
     WGPUShaderModule compact=nullptr,level_zero=nullptr,material_module=nullptr,solid_module=nullptr;
+    WGPUShaderModule stack_modules[ordered_strip::Kinds]{};
     if(ordered_strip::lean()){
         switch(ordered_strip::mode){
             case ordered_strip::LeanPair: source.code=view(kOrderedLeanPair); break;
@@ -1088,6 +1115,8 @@ def specialize(code,source):
             case ordered_strip::ReuseRaw:
             case ordered_strip::ReuseDual:
             case ordered_strip::TapsOverlay:
+            case ordered_strip::TourStack:
+            case ordered_strip::FeedbackStack:
             case ordered_strip::PrefixModulate:
             case ordered_strip::TapsZero:
             case ordered_strip::TapsModulate:
@@ -1131,9 +1160,10 @@ def specialize(code,source):
                 if(!solid_module) return false;
             }
         }
-        if(ordered_strip::indexed_mip() || ordered_strip::sprite16() || ordered_strip::prefix_modulate() || ordered_strip::tour() || ordered_strip::tile_material() || ordered_strip::dual()){
+        if(ordered_strip::indexed_mip() || ordered_strip::sprite16() || ordered_strip::prefix_modulate() || ordered_strip::tour() || (!ordered_strip::stack() && ordered_strip::tile_material()) || ordered_strip::dual()){
             if(ordered_strip::trace || g_strips || g_split) return false;
-            source.code=ordered_strip::dual() ? view(kOrderedDual) :
+            source.code=ordered_strip::stack() ? view(kOrderedTour) :
+                        ordered_strip::dual() ? view(kOrderedDual) :
                         ordered_strip::raw() ? view(kOrderedRaw) :
                         ordered_strip::overlay() ? view(kOrderedOverlay) :
                         ordered_strip::inset() ? view(kOrderedInset) :
@@ -1147,6 +1177,23 @@ def specialize(code,source):
             material_module=trusted ? wgpuDeviceCreateShaderModuleTrusted(g_device,&md,WGPUShaderRuntimeChecks_None)
                                     : wgpuDeviceCreateShaderModule(g_device,&md);
             if(!material_module) return false;
+        }
+        if(ordered_strip::stack()){
+            const struct { unsigned kind; bool on; const char* code; } list[]={
+                {ordered_strip::KindOverlay,ordered_strip::overlay(),kOrderedOverlay},
+                {ordered_strip::KindInset,ordered_strip::inset(),kOrderedInset},
+                {ordered_strip::KindLanes,ordered_strip::lanes(),kOrderedLanes},
+                {ordered_strip::KindColumns,ordered_strip::columns(),kOrderedColumns},
+                {ordered_strip::KindSweep,ordered_strip::sweep(),kOrderedSweep},
+                {ordered_strip::KindMips,ordered_strip::part(ordered_strip::Mips),kOrderedUnroll},
+                {ordered_strip::KindPlain,ordered_strip::part(ordered_strip::Plain),kOrderedSolid}};
+            for(const auto& e:list){
+                if(!e.on) continue;
+                source.code=view(e.code);
+                stack_modules[e.kind]=trusted ? wgpuDeviceCreateShaderModuleTrusted(g_device,&md,WGPUShaderRuntimeChecks_None)
+                                              : wgpuDeviceCreateShaderModule(g_device,&md);
+                if(!stack_modules[e.kind]) return false;
+            }
         }
     }
     std::fprintf(stderr,"[ordered-shader] lean=%d trusted=%d tile=%d precise=%d\n",

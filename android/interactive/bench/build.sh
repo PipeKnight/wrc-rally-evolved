@@ -29,6 +29,8 @@ engine=$original/engine
 wg=$original/wgpu
 work=$(mktemp -d "$root/tmp/bench-$n.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
+target=aarch64 chdr=$original/libchdr
+source "$shared/disc/build.sh"
 vu=("$fast/arm64-v8a-toca3-vu-joint.a")
 if [[ $n == 2 ]]; then vu=("$fast/leaf.o" "$fast/arm64-v8a-toca2-vu.a"); fi
 objects=()
@@ -39,8 +41,8 @@ aarch64-linux-android28-clang++ -std=c++20 -O2 -fPIC -shared -static-libstdc++ \
     -I"$renderer/interactive" -I"$renderer" -I"$fast/runtime/include" -I"$fast/runtime/src" \
     -I"$fast/runtime/src/gs" -I"$fast/runtime/src/gs/gpu" -I"$wg/include" -I"$src" \
     "-DBOOT_FILE=\"$boot\"" "-DARCHIVE_NAME=\"$archive\"" "-DPAL_DISC=$pal" \
-    -I"$renderer/touch" -I"$renderer/touch/gt3" \
-    "$src/driver.cpp" "$renderer"/touch/gt3/input/*.cpp "$renderer"/touch/gt3/base/*.cpp "$@" "${objects[@]}" "$original/native/libps2game.a" "${vu[@]}" \
+    -I"$renderer/touch" -I"$renderer/touch/gt3" -I"$chdr/include" \
+    "$src/driver.cpp" "$work/chdr.o" "$renderer"/touch/gt3/input/*.cpp "$renderer"/touch/gt3/base/*.cpp "$@" "${objects[@]}" "$original/native/libps2game.a" "${vu[@]}" \
     "$original/native/libps2runtime.a" "$wg/lib/libwgpu_native.a" -laaudio -landroid -llog -ldl -o "$work/libdriver.so"
 # One private key for every bench variant, so that adb install -r keeps the disc copy.
 keys=$repo/local/android-build/bench/signing

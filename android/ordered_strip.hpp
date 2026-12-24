@@ -22,8 +22,16 @@ enum Mode : int { Control, Indexed, Spans, Both, Forced, SmallTiles, Native, Pri
                   ReuseFeedback, PaletteFeedback, TapsFeedback, PrefixModulate, TapsTour, TapsPalette,
                   ReuseSweep, TapsColumns, ReuseLanes, TapsLanes, ReuseInset, TapsInset,
                   ReuseOverlay, TapsOverlay, TourUpload, FeedbackPrefix, FeedbackUpload, FeedbackInset, TourRing,
-                  ReuseRaw, ReuseDual };
+                  ReuseRaw, ReuseDual, TourStack, FeedbackStack };
 inline Mode mode=Control;
+// The stacks run several checked savings together: World Tour on top of TapsTour, DTM on top of ReuseFeedback.
+// Each part is one that a mode above has alone. A batch takes at most one shader, so the parts do not touch each other.
+enum Part : unsigned { Uploads=1, Palette=2, Columns=4, Lanes=8, Inset=16, Overlay=32, Sweep=64, Mips=128, Plain=256 };
+inline unsigned parts=511;
+inline bool stack(){ return mode==TourStack || mode==FeedbackStack; }
+inline bool part(Part p){ return stack() && (parts&p); }
+// Which shader a finished batch gets. 0 to 3 are the older pipelines; a mode of its own puts its shader in 2.
+enum Kind : unsigned { NoKind, KindOverlay=4, KindInset, KindLanes, KindColumns, KindSweep, KindRaw, KindMips, KindPlain, Kinds };
 inline bool trace=false;
 inline u32 clock_first=0;
 u32 marker();
@@ -96,17 +104,17 @@ struct Ring {
     }
 };
 inline Ring ring;
-inline bool join_uploads(){ return mode==ReuseUpload || mode==PaletteUpload || mode==TapsUpload || mode==TourUpload || mode==FeedbackUpload; }
+inline bool join_uploads(){ return mode==ReuseUpload || mode==PaletteUpload || mode==TapsUpload || mode==TourUpload || mode==FeedbackUpload || part(Uploads); }
 inline bool upload_trial(){ return mode==Taps || mode==TapsModulateReuse || mode>=ReusePaletteOne; }
-inline bool feedback(){ return mode==ReuseFeedback || mode==PaletteFeedback || mode==TapsFeedback || mode==FeedbackPrefix || mode==FeedbackUpload || mode==FeedbackInset; }
+inline bool feedback(){ return mode==ReuseFeedback || mode==PaletteFeedback || mode==TapsFeedback || mode==FeedbackPrefix || mode==FeedbackUpload || mode==FeedbackInset || mode==FeedbackStack; }
 inline bool prefix_modulate(){ return mode==PrefixModulate || mode==FeedbackPrefix; }
-inline bool tour(){ return mode==TapsTour || mode==TourUpload || mode==TourRing; }
+inline bool tour(){ return mode==TapsTour || mode==TourUpload || mode==TourRing || mode==TourStack; }
 inline bool defer_ring(){ return mode==TapsRing || mode==TourRing; }
-inline bool sweep(){ return mode==ReuseSweep; }
-inline bool columns(){ return mode==TapsColumns; }
-inline bool lanes(){ return mode==ReuseLanes || mode==TapsLanes; }
-inline bool inset(){ return mode==ReuseInset || mode==TapsInset || mode==FeedbackInset; }
-inline bool overlay(){ return mode==ReuseOverlay || mode==TapsOverlay; }
+inline bool sweep(){ return mode==ReuseSweep || part(Sweep); }
+inline bool columns(){ return mode==TapsColumns || part(Columns); }
+inline bool lanes(){ return mode==ReuseLanes || mode==TapsLanes || part(Lanes); }
+inline bool inset(){ return mode==ReuseInset || mode==TapsInset || mode==FeedbackInset || part(Inset); }
+inline bool overlay(){ return mode==ReuseOverlay || mode==TapsOverlay || part(Overlay); }
 inline bool raw(){ return mode==ReuseRaw; }
 inline bool dual(){ return mode==ReuseDual; }
 inline bool tile_material(){ return sweep() || columns() || lanes() || inset() || overlay() || raw(); }
@@ -114,6 +122,7 @@ inline bool ring_trial(){ return mode==Taps || mode==TapsRing || mode==TapsSprit
 inline bool sprite16(){ return mode==ReuseSprite16 || mode==PaletteSprite16 || mode==TapsSprite16; }
 inline bool reuse_palette(){ return mode==ReusePaletteOne || mode==ReusePaletteEight || mode==PaletteSprite16 || mode==PaletteUpload || mode==PaletteFeedback; }
 inline u32 palette_width(){
+    if(stack()) return part(Palette) ? 1 : 0;
     if(mode==PaletteOne || mode==TapsPalette || (reuse_palette() && mode!=ReusePaletteEight)) return 1;
     if(mode==PaletteEight || mode==ReusePaletteEight) return 8;
     return 0;
@@ -137,10 +146,10 @@ inline bool plan_prefix(u32* records,u32 count,u32 slots,bool write=true){
 inline bool indexed_mip(){ return mode>=IndexedMip && mode<=IndexedSolid; }
 inline bool mixed_alpha(){ return mode==MixedAlpha || mode==MixedSolid; }
 inline bool solid(){ return mode==MixedSolid || mode==IndexedSolid; }
-inline bool reuse_trial(){ return mode==ReuseSprite16 || mode==ReuseUpload || mode==ReuseFeedback || mode==FeedbackUpload || mode==FeedbackInset || prefix_modulate() || indexed_mip() || reuse_palette() || sweep() || mode==ReuseLanes || mode==ReuseInset || mode==ReuseOverlay || raw() || dual(); }
+inline bool reuse_trial(){ return mode==FeedbackStack || (!stack() && (mode==ReuseSprite16 || mode==ReuseUpload || mode==ReuseFeedback || mode==FeedbackUpload || mode==FeedbackInset || prefix_modulate() || indexed_mip() || reuse_palette() || sweep() || mode==ReuseLanes || mode==ReuseInset || mode==ReuseOverlay || raw() || dual())); }
 inline bool modulate(){ return mode==Modulate || mode==ModulateReuse || mode==TapsModulate || mode==TapsModulateReuse || reuse_trial(); }
 inline bool base_shader(){ return mode==LevelZero || mode==TapsZero || modulate(); }
-inline bool reuse(){ return mode==DirectReuse || mode==ModulateReuse || mode==TapsReuse || mode==TapsModulateReuse || reuse_trial(); }
+inline bool reuse(){ return stack() || mode==DirectReuse || mode==ModulateReuse || mode==TapsReuse || mode==TapsModulateReuse || reuse_trial(); }
 // A direct-format decode only consults its source descriptor, TEXA and AEM.
 // Retain the original CPSM/CSA comparisons too. Never share across batches.
 inline bool same_direct(const u32* a,const u32* b){
@@ -206,6 +215,16 @@ inline bool accepts_solid(const u32* s){
     const u32 f=s[0]&~0x6001u,m=s[7],z=(m>>8)&3u,eq=(m>>12)&255u;
     if(s[3] || s[6]!=0x31 || (m>>28) || (z!=1 && z!=2)) return false;
     return f==0xa00 || f==0xa20 || (f==0xa28 && (eq==0x29 || eq==0xa1));
+}
+
+// A batch of plain 32-bit draws that no other shader took: all of it reads mipmaps, or all of it has no texture.
+inline unsigned stack_kind(const u32* setups,u32 count){
+    bool mips=part(Mips),plain=part(Plain);
+    for(u32 j=0;j<count && (mips || plain);++j){
+        mips=mips && accepts_indexed(setups+j*40,true);
+        plain=plain && accepts_solid(setups+j*40);
+    }
+    return mips ? KindMips : plain ? KindPlain : NoKind;
 }
 
 // Two complete column sweeps, first Z only, then unconditional RGBA and Z.

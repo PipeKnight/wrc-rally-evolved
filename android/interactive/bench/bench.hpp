@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <fstream>
 #include <map>
 #include <sched.h>
@@ -36,8 +37,9 @@ inline std::string path(const char *key) {
     auto i = keys.find(key);
     return i == keys.end() ? std::string() : folder + "/" + i->second;
 }
-// Every "env NAME VALUE" line reaches the runtime before it reads its switches.
-inline void load(const std::string &card) {
+inline std::vector<std::pair<std::string, std::string>> switches;
+// Reads the plan. A key "disc" names another disc image to use, such as a CHD; returns its descriptor or `fd`.
+inline int read(const std::string &card, int fd) {
     // The card is /data/user/0/PACKAGE/files/card.ps2. adb can write only to the external folder.
     auto end = card.rfind("/files/");
     auto start = card.rfind('/', end - 1);
@@ -48,10 +50,20 @@ inline void load(const std::string &card) {
         std::istringstream words(line);
         std::string key, a, b;
         words >> key >> a >> b;
-        if (key == "env") setenv(a.c_str(), b.c_str(), 1);
+        if (key == "env") switches.emplace_back(a, b);
         else if (!key.empty()) keys[key] = a;
     }
+    const auto disc = path("disc");
+    return disc.empty() ? fd : open(disc.c_str(), O_RDONLY);
+}
+// Every "env NAME VALUE" line reaches the runtime before it reads its switches.
+inline void load() {
+    for (auto &[name, text] : switches) setenv(name.c_str(), text.c_str(), 1);
+    if (keys.count("mode")) ordered_strip::mode = ordered_strip::Mode(value("mode", 0));   // see ../../ordered_strip.hpp
+    if (keys.count("parts")) ordered_strip::parts = unsigned(value("parts", 0));
     if (keys.count("road")) drive.load(path("road"), uint32_t(value("player", 0)), PAL_DISC ? 50 : 60);
+    const auto metres = [](const char *key, float other) { return keys.count(key) ? std::strtof(keys[key].c_str(), nullptr) : other; };
+    drive.race(metres("grip", 0), metres("top", 60), metres("brakes", .55f * metres("grip", 0)));
     std::ifstream rows(path("tape"));
     for (std::string line; std::getline(rows, line);) {
         unsigned f;
@@ -176,6 +188,7 @@ bool field(Render &render, Audio &audio) {
         std::snprintf(text, sizeof text, "%d/%d/%d,", khz(0) / 1000, khz(3) / 1000, khz(7) / 1000);
         clocks += text;
     }
+    if (f == first) disc::chd.busy = disc::chd.worst = 0;
     if (f >= first && f % step == 0) {
         double now[6] = {ms(CLOCK_MONOTONIC), sleeping, ms(CLOCK_THREAD_CPUTIME_ID),
                          render.vectors.joinable() ? cpu(render.vectors.native_handle()) : 0,
@@ -183,8 +196,9 @@ bool field(Render &render, Audio &audio) {
         if (f > first) {
             std::fprintf(out, "%ld", f);
             for (int i = 0; i < 6; ++i) std::fprintf(out, " %.3f", now[i] - prev[i]);
-            std::fprintf(out, " %llu %llu %d %s %s\n", (unsigned long long)audio.frames, (unsigned long long)audio.missed,
-                         AAudioStream_getXRunCount(audio.stream), cores.c_str(), clocks.c_str());
+            std::fprintf(out, " %llu %llu %d %s %s %llu %llu\n", (unsigned long long)audio.frames, (unsigned long long)audio.missed,
+                         AAudioStream_getXRunCount(audio.stream), cores.c_str(), clocks.c_str(),
+                         (unsigned long long)frame_drop::dropped, (unsigned long long)frame_drop::pictures);
         }
         cores.clear();
         clocks.clear();
@@ -197,6 +211,8 @@ bool field(Render &render, Audio &audio) {
                      AAudioStream_getBufferCapacityInFrames(audio.stream));
         std::fprintf(out, "vu0 compiled %llu interpreted %llu\n", (unsigned long long)ps2::vu::g_vu0_compiled,
                      (unsigned long long)ps2::vu::g_vu0_interpreted);
+        std::fprintf(out, "disc decoded %llu reused %llu ms %.1f worst %.2f\n", (unsigned long long)disc::chd.decoded,
+                     (unsigned long long)disc::chd.reused, disc::chd.busy / 1e6, disc::chd.worst / 1e6);
 #ifdef FRAME_DROP
         std::fprintf(out, "drop %llu of %llu\n", (unsigned long long)frame_drop::dropped, (unsigned long long)frame_drop::pictures);
 #endif

@@ -40,6 +40,9 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+HELD = Path(__file__).resolve().parents[3] / "local/android/phone-held.txt"   # while this file exists no trial touches the phone
+
+
 def temperature():
     return int(re.search(r"temperature: (\d+)", sh("dumpsys battery"))[1]) / 10
 
@@ -49,9 +52,12 @@ def focus():
 
 
 def free(app):
-    """Another project may be using the phone. Never take the screen from it."""
+    """The owner or another project may be using the phone. Never take the screen from them."""
+    if HELD.exists():
+        raise RuntimeError("the phone is held: " + HELD.read_text(encoding="utf-8").strip())
     now = focus()
-    if app not in now and not re.search(r"launcher|NotificationShade|Keyguard|=null", now):
+    # No focus means that an app is just opening: somebody may be there.
+    if app not in now and not re.search(r"launcher|NotificationShade|Keyguard", now):
         raise RuntimeError("the phone is in use: " + now)
 
 
@@ -88,11 +94,14 @@ def rows(text, hz):
         if word[0] == "vu0":
             end |= dict(vu0_compiled=int(word[2]), vu0_interpreted=int(word[4]))
             continue
+        if word[0] == "disc":
+            end |= dict(disc_hunks=int(word[2]), disc_reused=int(word[4]), disc_ms=float(word[6]), disc_worst=float(word[8]))
+            continue
         f, *times = word[:7]
         wall, slept, main, vectors, render, process = map(float, times)
         blocks.append(dict(field=int(f), wall=wall, slept=slept, main=main, vectors=vectors, render=render,
                            process=process, frames=int(word[7]), missed=int(word[8]), xruns=int(word[9]),
-                           cores=word[10], clocks=word[11].rstrip(",")))
+                           cores=word[10], clocks=word[11].rstrip(","), dropped=int(word[12]), pictures=int(word[13])))
     if not blocks or not end:
         raise ValueError("incomplete trial")
     n = blocks[-1]["field"] - blocks[0]["field"]
@@ -104,6 +113,9 @@ def rows(text, hz):
                   worst100=max(b["wall"] for b in blocks) / step, worst_busy=max(b["wall"] - b["slept"] for b in blocks) / step,
                   worst_main=max(b["main"] for b in blocks) / step,
                   xruns=blocks[-1]["xruns"] - blocks[0]["xruns"], **end)
+    # Only the measured stretch: the lead-in runs flat out and leaves out more.
+    result["dropped"] = blocks[-1]["dropped"] - blocks[0]["dropped"]
+    result["pictures"] = blocks[-1]["pictures"] - blocks[0]["pictures"]
     result["speed"] = 100000 / hz / result["ms"]
     result["potential"] = 100000 / hz / result["busy"]
     cores = "".join(b["cores"] for b in blocks)
@@ -118,7 +130,7 @@ def trial(n, app, arm, settings, out):
     files = f"/sdcard/Android/data/{app}/files"
     sh(f"am force-stop {app}; rm -f {files}/result.txt {files}/shot-*")
     config = out / "bench.txt"
-    config.write_text("".join(f"{k} {v}\n" for k, v in settings.items() if k not in ("apk", "timeout")), newline="\n")
+    config.write_text("".join(f"{k} {v}\n" for k, v in settings.items() if k not in ("apk", "timeout", "heat")), newline="\n")
     text = adb("push", config, files + "/bench.txt")
     if "pushed" not in text:
         raise RuntimeError(text)
@@ -137,8 +149,15 @@ def trial(n, app, arm, settings, out):
     gpu = subprocess.Popen([*ADB, "shell", f"while [ -d /proc/{pid} ]; do cat /sys/class/kgsl/kgsl-3d0/gpubusy; sleep 0.25; done"],
                            stdout=(out / "gpu.txt").open("w"), stderr=subprocess.DEVNULL)
     deadline = time.time() + int(settings.get("timeout", 420))
+    heat, heat_at = [], time.time()                 # "heat": seconds between temperature readings on a long run
     while True:
         time.sleep(3)
+        if settings.get("heat") and time.time() - heat_at >= int(settings["heat"]) * len(heat):
+            # seconds, battery, throttling (0 none, 3 severe), skin, amperes out of the battery. USB gives a part of the power.
+            text = sh("dumpsys thermalservice")
+            now = {k: float(v) for v, k in re.findall(r"mValue=([-\d.]+), mType=\d+, mName=(\w+)", text.split("Current temp")[-1])}
+            status = re.search(r"Thermal Status: (\d)", text)
+            heat.append([round(time.time() - heat_at), temperature(), int(status[1]) if status else -1, now.get("skin"), now.get("ibat")])
         log = adb("logcat", "-d", f"--pid={pid}", "-s", "Driver:I", "AndroidRuntime:E", "libc:F", "*:S")
         if re.search("Session ended|Fatal signal|FATAL", log):
             break
@@ -162,6 +181,8 @@ def trial(n, app, arm, settings, out):
     pairs = [tuple(map(int, x.split())) for x in (out / "gpu.txt").read_text().splitlines() if x.strip()]
     pairs = [(a, b) for a, b in pairs if b][-int(result["fields"] * result["ms"] / 250):]
     result["gpu"] = round(100 * sum(a for a, _ in pairs) / max(1, sum(b for _, b in pairs)), 1)
+    if heat:
+        result["heat"] = heat
     result.update(arm=arm, before=before, after=after, folder=out.name)
     (out / "blocks.json").write_text(json.dumps(blocks))
     return result
