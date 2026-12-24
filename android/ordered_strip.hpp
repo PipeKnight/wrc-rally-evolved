@@ -22,14 +22,15 @@ enum Mode : int { Control, Indexed, Spans, Both, Forced, SmallTiles, Native, Pri
                   ReuseFeedback, PaletteFeedback, TapsFeedback, PrefixModulate, TapsTour, TapsPalette,
                   ReuseSweep, TapsColumns, ReuseLanes, TapsLanes, ReuseInset, TapsInset,
                   ReuseOverlay, TapsOverlay, TourUpload, FeedbackPrefix, FeedbackUpload, FeedbackInset, TourRing,
-                  ReuseRaw, ReuseDual, TourStack, FeedbackStack };
+                  ReuseRaw, ReuseDual, TourStack, FeedbackStack, RallyStack };
 inline Mode mode=Control;
-// The stacks run several checked savings together: World Tour on top of TapsTour, DTM on top of ReuseFeedback.
+// The stacks run several checked savings together: World Tour on top of TapsTour, DTM on top of ReuseFeedback, WRC: Rally
+// Evolved on top of Taps. Its depth is Z32, so only the parts that do not name a TOCA draw can match there.
 // Each part is one that a mode above has alone. A batch takes at most one shader, so the parts do not touch each other.
 enum Part : unsigned { Uploads=1, Palette=2, Columns=4, Lanes=8, Inset=16, Overlay=32, Sweep=64, Mips=128, Plain=256 };
 inline unsigned parts=511;
-inline bool stack(){ return mode==TourStack || mode==FeedbackStack; }
-inline bool part(Part p){ return stack() && (parts&p); }
+inline bool stack(){ return mode==TourStack || mode==FeedbackStack || mode==RallyStack; }
+inline bool part(Part p){ return stack() && (parts&p) && (mode!=RallyStack || (p&(Uploads|Palette))); }
 // Which shader a finished batch gets. 0 to 3 are the older pipelines; a mode of its own puts its shader in 2.
 enum Kind : unsigned { NoKind, KindOverlay=4, KindInset, KindLanes, KindColumns, KindSweep, KindRaw, KindMips, KindPlain, Kinds };
 inline bool trace=false;

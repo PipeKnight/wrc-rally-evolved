@@ -26,6 +26,13 @@ translated game code: keep it local.
   time a trial with pictures.
 - `sheet.py FOLDER OUT.png` puts all pictures of a trial on one sheet.
 - `clocks.py` records processor clocks with Perfetto.
+- `host.sh` builds the WRC driver for Linux with the same renderer, translations and plan, so a change can be checked for
+  identical memory and pictures without a phone. Its times say nothing about a phone. `HOST_PROFILE=FROM,TO` samples the
+  processor time of these fields, and `host-profile.py` names the samples.
+- For long routes on a slow chip: `blind N` draws nothing before field N, `every N` draws only the last fields before each multiple
+  of N, and `mute 1` (`host.sh` only) sends nothing to the chip at all. `write FILE` records a driven race as a tape.
+- `track`, `track_count` and `track_stride` take the racing line from the game's memory, from a start to a finish. `backwards` and
+  `mirrored` describe the car's matrix.
 
 A field is one tick of the guest's video clock: 20 ms PAL, 16.67 ms NTSC. "Potential" in the output is the speed without the
 sleep that paces the game. It says nothing when the audio buffer did the pacing.

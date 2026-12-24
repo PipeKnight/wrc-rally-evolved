@@ -22,6 +22,21 @@ public:
         address = player;
         rate = float(hz);
     }
+    // Or take the points from the game: `count` records of `stride` bytes that begin with x, y, z. They run from a start to a
+    // finish, not in a circle.
+    void take(uint32_t from, unsigned count, unsigned stride) {
+        road.clear();
+        for (unsigned i = 0; i < count; ++i) {
+            float at[3];
+            std::memcpy(at, ps2::g_ram + from + i * stride, sizeof at);
+            road.push_back({at[0], at[2], 23});
+        }
+        open = true;
+    }
+    // `backwards`: the third row points out of the back of the car. `mirrored`: right is towards smaller X when the car looks along Z.
+    void turn(bool backwards, bool mirrored) { ahead_is = backwards ? -1.f : 1.f, right_is = mirrored ? -1.f : 1.f; }
+    unsigned point() const { return unsigned(at); }
+    float pace() const { return speed; }
     // Race instead of cruising: speeds from the bends (`grip`: sideways m/s2), at most `most` m/s.
     void race(float grip, float most, float brakes) {
         const size_t n = road.size();
@@ -30,7 +45,10 @@ public:
             // The circle through this point and its neighbours at least 12 m away.
             const auto away = [&](size_t step) {
                 size_t j = i;
-                do j = (j + step) % n; while (j != i && std::hypot(road[j].x - road[i].x, road[j].z - road[i].z) < 12);
+                do {
+                    if (open && j == (step == 1 ? n - 1 : 0)) break;
+                    j = (j + step) % n;
+                } while (j != i && std::hypot(road[j].x - road[i].x, road[j].z - road[i].z) < 12);
                 return j;
             };
             const Point &a = road[away(n - 1)], &b = road[i], &c = road[away(1)];
@@ -44,7 +62,7 @@ public:
     float moved() const { return metres; }
     Row operator()() {
         auto read = [&](int at) { float v; std::memcpy(&v, ps2::g_ram + address + at, 4); return v; };
-        const float x = read(48), z = read(56), fx = read(32), fz = read(40);
+        const float x = read(48), z = read(56), fx = ahead_is * read(32), fz = ahead_is * read(40);
         if (!std::isfinite(x + z + fx + fz) || std::hypot(fx, fz) < .75f) return {};
         if (!started) started = true, lastX = x, lastZ = z, lastFx = fx, lastFz = fz;
         const float step = std::hypot(x - lastX, z - lastZ);
@@ -54,16 +72,18 @@ public:
         lastX = x, lastZ = z, lastFx = fx, lastFz = fz;
         float best = 1e8f, px = x, pz = z;
         size_t next = 0;
-        for (size_t i = 0; i < road.size(); ++i) {
+        for (size_t i = 0; i + open < road.size(); ++i) {
             const Point &a = road[i], &b = road[(i + 1) % road.size()];
             const float dx = b.x - a.x, dz = b.z - a.z;
             const float t = std::clamp(((x - a.x) * dx + (z - a.z) * dz) / std::max(.001f, dx * dx + dz * dz), 0.f, 1.f);
             const float ax = a.x + t * dx, az = a.z + t * dz, d = (ax - x) * (ax - x) + (az - z) * (az - z);
             if (d < best) best = d, px = ax, pz = az, next = i + 1;
         }
+        at = next;
         const float ahead = std::clamp(10.f + .46f * speed, 12.f, reach);
         float distance = 0, tx = px, tz = pz, goal = top;
         for (size_t i = 0; i < road.size() && distance < view; ++i) {
+            if (open && next + i >= road.size()) break;
             const Point &b = road[(next + i) % road.size()];
             const float dx = b.x - px, dz = b.z - pz, length = std::hypot(dx, dz);
             if (distance < ahead && length > .001f) {
@@ -76,7 +96,7 @@ public:
         }
         const float angle = std::atan2(fz * (tx - x) - fx * (tz - z), fx * (tx - x) + fz * (tz - z));
         Row out;
-        out.lx = unsigned(std::lround(128 + 126 * std::clamp(1.15f * angle - .25f * yaw, -.88f, .88f)));
+        out.lx = unsigned(std::lround(128 + 126 * right_is * std::clamp(1.15f * angle - .25f * yaw, -.88f, .88f)));
         if (speed < goal - .35f) out.gas = 255;
         if (racing) {
             // Less throttle while it turns, and none in a slide: these cars spin.
@@ -103,6 +123,8 @@ private:
     float top = 23, view = 90, slowing = 8, reach = 22;
     float rate = 50, speed = 0, yaw = 0, metres = 0, lastX = 0, lastZ = 0, lastFx = 0, lastFz = 0;
     unsigned still = 0, back = 0;
-    bool started = false, racing = false;
+    bool started = false, racing = false, open = false;
+    float ahead_is = 1, right_is = 1;
+    size_t at = 0;
 };
 }

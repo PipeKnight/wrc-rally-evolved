@@ -145,11 +145,19 @@ inline std::vector<gt3r::TouchBinding> bindings(std::string_view game) {
                 {"drive.up", B::R1, "UP"}, {"drive.down", B::L1, "DOWN"},
                 {"drive.handbrake", B::Circle, "HB"}, {"drive.camera", B::Triangle, "CAM"},
                 {"drive.look", B::R2, "REAR"}, {"drive.reverse", B::Triangle, "REV", true}};
+    // WRC: Rally Evolved, from the game's own controls screen (DUALSHOCK 2, right handed). Select puts the car back on the road.
+    if (game == "WRC")
+        return {{"drive.gas", B::Cross, "GAS"}, {"drive.brake", B::Square, "BRAKE"},
+                {"drive.up", B::R1, "UP"}, {"drive.down", B::L1, "DOWN"},
+                {"drive.handbrake", B::Circle, "HB"}, {"drive.camera", B::Triangle, "CAM"},
+                {"drive.look", B::L2, "REAR"}, {"drive.reverse", B::Select, "RESET"}};
     return {};
 }
 inline std::vector<Place> clear_places(std::string_view game) {
     // TOCA 2: look back goes left of the pause button, off the race time; the handbrake goes up beside the brake, off the fuel gauge.
     if (game == "RD2") return {{"drive.look", "center -46 top 15"}, {"drive.handbrake", "right 162.7 bottom 130"}};
+    // WRC: Rally Evolved the same, with the handbrake a little higher: the rev counter is taller.
+    if (game == "WRC") return {{"drive.look", "center -46 top 15"}, {"drive.handbrake", "right 162.7 bottom 148"}};
     return {};
 }
 }

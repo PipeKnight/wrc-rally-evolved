@@ -18,6 +18,10 @@ inline int slack = 1000;                         // microseconds the guest must 
 inline std::atomic<int> margin{0};               // how far ahead it is, set by the guest's pacing once per field
 inline bool half = false;                        // every second picture only, evenly: less heat
 inline bool log = false, active = false;
+// Tests only: draw nothing before the field `blind`, and with `every` only the last fields before each multiple of it.
+inline unsigned blind = 0, every = 0;
+constexpr unsigned kLead = 6;
+inline bool hidden = false, mute = false;       // mute: uploads stay away as well (bench/host.sh)
 inline bool dropping = false;
 inline unsigned row = 0, buffer = ~0u, last_mark = 0;
 inline std::array<bool, 512> shown{}, stale{};   // by FBP
@@ -25,6 +29,11 @@ constexpr unsigned kRegular = 16;                // pictures in a row that must 
 inline std::array<bool, 512> touched{};
 inline std::array<std::uint8_t, 512> regular{};
 inline std::uint64_t pictures = 0, dropped = 0;
+// A game that shows one buffer all the time and copies every finished picture into it: the next picture starts with the
+// first draw after that copy, somewhere inside a field. Otherwise a picture starts when the game shows another buffer.
+// The copy may also clear the depth buffer (WRC: Rally Evolved), so it stays unless the whole scene goes with it.
+inline bool single = false;
+inline unsigned last = ~0u, queued = 0, scene = 0;      // scene: the buffer that is copied from
 inline std::array<std::uint32_t, 512> drawn{};
 
 inline void configure(unsigned most) {
@@ -33,13 +42,31 @@ inline void configure(unsigned most) {
     if (const char *v = std::getenv("PS2_FRAME_DROP_SLACK")) slack = std::atoi(v);
     if (const char *v = std::getenv("PS2_FRAME_DROP_HALF")) half = std::atoi(v) != 0;
     log = std::getenv("PS2_FRAME_DROP_LOG") != nullptr;
-    active = limit || log;
+    hidden = blind || every;
+    active = limit || log || hidden;
+}
+
+// A new picture starts. Decide whether it is drawn.
+inline void turn(unsigned waiting) {
+    for (unsigned i = 0; i < 512; ++i) regular[i] = !touched[i] ? 0 : regular[i] < 255 ? regular[i] + 1 : 255;
+    touched = {};
+    ++pictures;
+    dropped += dropping;
+    row = dropping ? row + 1 : 0;
+    // Half: one drawn, one left out. A second one in a row goes only under the usual rule.
+    dropping = (!single || regular[scene] >= kRegular) && ((half && !row) || (waiting >= behind && margin.load(std::memory_order_relaxed) < (row ? kFar : slack) && row < limit));
 }
 
 // One primitive or strip is about to go to the chip. `frame` is FRAME of its context.
 [[gnu::always_inline]] inline bool skip(std::uint64_t frame) {
     if (!active) [[likely]] return false;
+    if (hidden) return true;
     const unsigned fbp = frame & 511u;
+    if (single) {
+        if (last != buffer && fbp == buffer) scene = last & 511u;
+        if (last == buffer && fbp != buffer && limit) turn(queued);
+        last = fbp;
+    }
     if (log) ++drawn[fbp];
     touched[fbp] = true;
     if (!shown[fbp]) return dropping && regular[fbp] >= kRegular;
@@ -52,6 +79,11 @@ inline void configure(unsigned most) {
 // False: this buffer misses its draws, keep the picture that is on the screen.
 inline bool present(unsigned field, unsigned fbp, unsigned waiting) {
     if (!active) return true;
+    if (blind || every) {
+        const bool was = hidden;
+        hidden = field + 2 < blind || (every && (field + kLead) % every >= kLead);
+        if (was) return false;
+    }
     fbp &= 511u;
     if (log && field % 100 < 6) {
         std::fprintf(stderr, "[drop] field %u shows %03X waiting %u:", field, fbp, waiting);
@@ -62,15 +94,10 @@ inline bool present(unsigned field, unsigned fbp, unsigned waiting) {
     if (!limit) return true;
     shown[fbp] = true;
     const bool good = !stale[fbp];
+    queued = waiting;
     if (fbp != buffer) {                         // the game turned the page: a new picture starts now
         buffer = fbp;
-        for (unsigned i = 0; i < 512; ++i) regular[i] = !touched[i] ? 0 : regular[i] < 255 ? regular[i] + 1 : 255;
-        touched = {};
-        ++pictures;
-        dropped += dropping;
-        row = dropping ? row + 1 : 0;
-        // Half: one drawn, one left out. A second one in a row goes only under the usual rule.
-        dropping = (half && !row) || (waiting >= behind && margin.load(std::memory_order_relaxed) < (row ? kFar : slack) && row < limit);
+        if (!single) turn(waiting);
     }
     return good;
 }

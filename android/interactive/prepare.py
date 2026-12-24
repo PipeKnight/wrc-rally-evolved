@@ -1,6 +1,8 @@
-"""Prepare the ordered 1x renderer in a disposable copy of a TOCA Android runtime."""
+"""Prepare the ordered 1x renderer in a disposable copy of a Android runtime."""
 import argparse
 import hashlib
+import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -26,7 +28,16 @@ TRANSLATIONS = {
         "libps2game.a": "3d7b12a914a4c98fddbdd1b40b745c469117be4ba8e53298d43ccaee04f76787",
         "arm64-v8a-toca3-vu-joint.a": "93290fb55de7ae9d9dd010faff214c629151f8d842d4af61f33571dde771ce67",
     },
+    # WRC: Rally Evolved keeps the list of its private inputs beside them (manifest.json), one folder per processor.
+    "WRC": {},
 }
+
+
+def wrc():
+    spec = importlib.util.spec_from_file_location("wrc_prepare", HERE.parent / "wrc/prepare.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def frame_drop(gs):
@@ -54,16 +65,20 @@ def prepare(work, archive, translations):
     shader.write_text(shader.read_text())
     patches = ["renderer.patch"]
     if translations:
-        for name, digest in TRANSLATIONS[archive].items():
+        files = TRANSLATIONS[archive] or json.loads((translations / "manifest.json").read_text())
+        for name, digest in files.items():
             path = dest / name
             shutil.copyfile(translations / name, path)
             with path.open("rb") as f:
                 if hashlib.file_digest(f, "sha256").hexdigest() != digest:
                     raise ValueError(f"Unverified {archive} translation: {name}")
-        patches.append("vector-2.patch" if archive == "RD2" else "vector-3.patch")
+        if archive != "WRC":
+            patches.append("vector-2.patch" if archive == "RD2" else "vector-3.patch")
     for patch in patches:
         subprocess.run(["git", "apply", "--no-index", HERE / patch], cwd=runtime,
                        env={**os.environ, "GIT_CEILING_DIRECTORIES": str(dest)}, check=True)
+    if archive == "WRC":
+        wrc().pictures(runtime)
 
     # Share the tested transformations, without replay entry points or trace files.
     gs = (base / "gs.cpp").read_text()
@@ -80,6 +95,8 @@ def prepare(work, archive, translations):
     gpu = once(gpu, anchor, marker + "\n" + anchor)
     gpu = ordered_shader.specialize(pilot_ordered.gpu(gpu), wgsl)
     gpu = once(gpu, marker, "")
+    if archive == "WRC":
+        gpu = wrc().materials(wrc().early_shadow(gpu))
     gpu = once(gpu, "extern const char kGsShader[];", 'extern const char kGsShader[]=R"GSW(' + wgsl + ')GSW";')
     (dest / "gpu.cpp").write_text(pilot_ordered.upload_trial(gpu))
 

@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <vector>
 #include "drive.hpp"
+#include <functional>
 #include "ps2/memory.hpp"
 #ifdef FRAME_DROP
 #include "frame_drop.hpp"
@@ -27,7 +28,8 @@ namespace bench {
 inline std::string folder;
 inline std::map<std::string, std::string> keys;
 inline std::vector<Row> tape;
-inline Drive drive;              // "road FILE", "player ADDRESS": from field "drive" on it takes the tape's place
+inline Drive drive;              // "road FILE", "player ADDRESS": from field "drive" to "tape_again" it takes the tape's place
+                                 // "track ADDRESS", "track_count N", "track_stride BYTES": the points are the game's own
 
 inline long value(const char *key, long fallback) {
     auto i = keys.find(key);
@@ -38,12 +40,14 @@ inline std::string path(const char *key) {
     return i == keys.end() ? std::string() : folder + "/" + i->second;
 }
 inline std::vector<std::pair<std::string, std::string>> switches;
+inline std::function<void()> limits;
 // Reads the plan. A key "disc" names another disc image to use, such as a CHD; returns its descriptor or `fd`.
 inline int read(const std::string &card, int fd) {
     // The card is /data/user/0/PACKAGE/files/card.ps2. adb can write only to the external folder.
     auto end = card.rfind("/files/");
     auto start = card.rfind('/', end - 1);
-    folder = "/storage/emulated/0/Android/data/" + card.substr(start + 1, end - start - 1) + "/files";
+    if (const char *own = std::getenv("BENCH_DIR")) folder = own;      // on Linux, see host/
+    else folder = "/storage/emulated/0/Android/data/" + card.substr(start + 1, end - start - 1) + "/files";
     const std::string &dir = folder;
     std::ifstream in(dir + "/bench.txt");
     for (std::string line; std::getline(in, line);) {
@@ -58,13 +62,21 @@ inline int read(const std::string &card, int fd) {
 }
 // Every "env NAME VALUE" line reaches the runtime before it reads its switches.
 inline void load() {
+    // The runtime reports to stderr, which Android drops.
+    if (value("log", 0)) {
+        std::freopen((folder + "/runtime.txt").c_str(), "w", stderr);
+        std::setvbuf(stderr, nullptr, _IOLBF, 1 << 16);
+    }
     for (auto &[name, text] : switches) setenv(name.c_str(), text.c_str(), 1);
+    if (value("software", 0)) setenv("PS2_GS", "software", 1);
     if (keys.count("mode")) ordered_strip::mode = ordered_strip::Mode(value("mode", 0));   // see ../../ordered_strip.hpp
     if (keys.count("parts")) ordered_strip::parts = unsigned(value("parts", 0));
     ps2::g_options.rtc_epoch = value("clock", 0);   // seconds since 1970 for the console's clock; 0 is the phone's, which differs in every cold start
-    if (keys.count("road")) drive.load(path("road"), uint32_t(value("player", 0)), PAL_DISC ? 50 : 60);
+    drive.load(path("road"), uint32_t(value("player", 0)), PAL_DISC ? 50 : 60);
+    drive.turn(value("backwards", 0), value("mirrored", 0));
     const auto metres = [](const char *key, float other) { return keys.count(key) ? std::strtof(keys[key].c_str(), nullptr) : other; };
-    drive.race(metres("grip", 0), metres("top", 60), metres("brakes", .55f * metres("grip", 0)));
+    limits = [=] { drive.race(metres("grip", 0), metres("top", 60), metres("brakes", .55f * metres("grip", 0))); };
+    limits();
     std::ifstream rows(path("tape"));
     for (std::string line; std::getline(rows, line);) {
         unsigned f;
@@ -127,9 +139,16 @@ inline void tune(const char *thread) {
 // A row takes effect in the field it is numbered with. The vblank callback runs before that field.
 inline bool pad() {
     if (tape.empty()) return false;
-    size_t f = std::min<size_t>(ps2::frames_run(), tape.size() - 1);
-    static const size_t from = size_t(value("drive", 0));
-    const Row r = drive.ready() && f >= from ? drive() : tape[f];
+    const size_t f = ps2::frames_run();
+    static const size_t from = size_t(value("drive", 0)), again = size_t(value("tape_again", 1L << 30));
+    static const uint32_t track = uint32_t(value("track", 0));
+    if (track && f == from) drive.take(track, unsigned(value("track_count", 0)), unsigned(value("track_stride", 16))), limits();
+    const Row r = drive.ready() && f >= from && f < again ? drive() : tape[std::min(f, tape.size() - 1)];
+    // "write FILE": the rows of a driven race as a tape, to repeat it without the driver.
+    static std::ofstream record(keys.count("write") ? path("write") : std::string());
+    static Row was;
+    if (record.is_open() && (r.mask != was.mask || r.lx != was.lx || r.ly != was.ly || r.gas != was.gas || r.brake != was.brake))
+        record << f << ' ' << r.mask << ' ' << r.lx << ' ' << r.ly << ' ' << r.gas << ' ' << r.brake << '\n', record.flush(), was = r;
     unsigned mask = r.mask;
     auto pressure = [&](int bit, unsigned v) {
         if (v) mask |= 1u << bit;
@@ -149,12 +168,7 @@ inline bool silent() {
     return free || long(ps2::frames_run()) < lead;
 }
 inline std::FILE *out = nullptr;
-// The runtime reports to stderr, which Android drops.
 inline std::string begin() {
-    if (value("log", 0)) {
-        std::freopen((folder + "/runtime.txt").c_str(), "w", stderr);
-        std::setvbuf(stderr, nullptr, _IOLBF, 1 << 16);
-    }
     if (auto state = path("state"); !state.empty()) {
         if (!ps2::load_state(state)) return "Cannot load the trial's state.";
         __android_log_print(ANDROID_LOG_INFO, "Driver", "Bench state at %llu", (unsigned long long)ps2::frames_run());
@@ -167,6 +181,9 @@ inline std::string begin() {
     if (!out) return "Cannot write the trial's result.";
     tune("main");
 #ifdef FRAME_DROP
+    frame_drop::mute = value("mute", 0);
+    frame_drop::every = unsigned(value("every", 0));
+    frame_drop::blind = unsigned(value("blind", 0));      // no picture before this field: a quick way to a race on a slow machine
     frame_drop::configure(unsigned(value("drop", 0)));
 #endif
     return {};
@@ -191,6 +208,8 @@ bool field(Render &render, Audio &audio) {
     }
     if (f == first) disc::chd.busy = disc::chd.worst = 0;
     if (f >= first && f % step == 0) {
+        if (value("log", 0) && drive.ready())
+            std::fprintf(stderr, "[drive] field %ld metres %.0f point %u speed %.1f\n", f, drive.moved(), drive.point(), drive.pace());
         double now[6] = {ms(CLOCK_MONOTONIC), sleeping, ms(CLOCK_THREAD_CPUTIME_ID),
                          render.vectors.joinable() ? cpu(render.vectors.native_handle()) : 0,
                          render.worker.joinable() ? cpu(render.worker.native_handle()) : 0, ms(CLOCK_PROCESS_CPUTIME_ID)};

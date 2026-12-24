@@ -1117,6 +1117,7 @@ def specialize(code,source):
             case ordered_strip::TapsOverlay:
             case ordered_strip::TourStack:
             case ordered_strip::FeedbackStack:
+            case ordered_strip::RallyStack:
             case ordered_strip::PrefixModulate:
             case ordered_strip::TapsZero:
             case ordered_strip::TapsModulate:

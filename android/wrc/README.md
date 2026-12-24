@@ -1,0 +1,18 @@
+# WRC: Rally Evolved for Android
+
+The app of the TOCA games with this game's runtime patches. It shares the renderer, CHD reader and test bench of [`../interactive`](../interactive/README.md) and the controls of [`../touch`](../touch/README.md).
+
+**Local builds only.** An APK with `--translations` contains translated disc code. It must not reach Git, CI artifacts or a release. `build.sh` refuses translations in GitHub Actions.
+
+| File | Purpose |
+|---|---|
+| `prepare.py` | Pinned runtime, the desktop patches that matter on a phone, and this game's own changes |
+| `build.sh` | `[--emulator] [--translations DIR]`; `BENCH=1` makes the separate `.bench` app |
+| `vectors.sh` | Compiles recorded vector programs into an archive |
+| `driver.cpp`, `Driver.java`, `pad.hpp` | The native side, the Activity and the pad |
+| `pad_test.cpp`, `verify.py` | Host test of the pad protocol and check of a finished APK |
+| [`../interactive/bench/host.sh`](../interactive/bench/host.sh) | The same driver, renderer and translations on Linux, for checks without a phone |
+
+Supported disc: SCES-53247. Discs 1.01 and 2.00 have the same boot program.
+
+State and measurements: [25 December 2026](../wrc-mobile-2026-12-25.md).

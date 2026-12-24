@@ -163,15 +163,40 @@ TEST(pause_brings_the_menu_buttons) {
     CHECK(find("DRIVE", sx, sy) && find("L1", lx, ly) && sx - lx > 46 * 4);
 }
 
+// The rally game's own controls screen: Circle is the handbrake, L2 looks back, Select puts the car back on the road.
+TEST(rally_buttons) {
+    auto t = racing();
+    t.bind(mobile::bindings("WRC"));
+    t.set_layout(TouchLayout::Driving);
+    const Widget gas = at(t, "drive.gas"), brake = at(t, "drive.brake"), hand = at(t, "drive.handbrake"), look = at(t, "drive.look"),
+                 reset = at(t, "drive.reverse");
+    CHECK(gas.button == PadButton::Cross && brake.button == PadButton::Square && hand.button == PadButton::Circle);
+    CHECK(look.button == PadButton::L2 && reset.button == PadButton::Select && !reset.hidden && reset.label == "RESET");
+    // Steering, part of the brake and the handbrake together, as for a hairpin. The brake reaches the game as pressure.
+    t.finger_down(1, 100, 250, 1);
+    t.finger_move(1, 100 + .07f * 640, 250, 1);
+    t.finger_down(2, brake.x + brake.w / 2, brake.y + brake.h * .6f, 1);
+    t.finger_down(3, hand.x + hand.w / 2, hand.y + hand.h / 2, 1);
+    for (int i = 0; i < 12; ++i) t.update(.02, 0);
+    const auto pad = t.pad();
+    CHECK(pad.axis(PadAxis::LX) > 140 && pad.axis(PadAxis::LX) < 250);
+    CHECK(pad.press(PadButton::Square) > 40 && pad.press(PadButton::Square) < 250);
+    CHECK(pad.down(PadButton::Circle) && !pad.down(PadButton::Cross));
+    t.finger_up(3);
+    t.update(.02, 0);
+    CHECK(!t.pad().down(PadButton::Circle) && t.pad().down(PadButton::Square));
+}
+
 int main() {
     for (auto &run : tests()) run();
     std::printf("%zu touch tests, %d failures\n", tests().size(), failures());
     return failures() != 0;
 }
-// The race at 2400 x 1080, in pixels: what TOCA 2 draws there, and the controls around it.
+// The race at 2400 x 1080, in pixels: what TOCA 2 and WRC: Rally Evolved draw there, and the controls around it.
 TEST(clear_places_keep_the_instruments_free) {
     struct Box { float l, t, r, b; };
-    const Box race_time{1470, 45, 1865, 260}, position{540, 45, 760, 180}, gauges{1550, 725, 1865, 1035};
+    const std::vector<Box> toca{{1470, 45, 1865, 260}, {540, 45, 760, 180}, {1550, 725, 1865, 1035}};
+    const std::vector<Box> rally{{1490, 34, 1880, 150}, {525, 34, 795, 112}, {1526, 703, 1920, 1080}};     // time, stage, rev counter
     const auto run = [&](std::string_view game, bool clear) {
         mobile::Touch t(game);
         t.configure(clear ? "[touch]\nsteering = drag\nclear = on\n" : "[touch]\nsteering = drag\n");
@@ -180,28 +205,33 @@ TEST(clear_places_keep_the_instruments_free) {
         std::string labels;
         return std::pair(t.widgets(labels), labels);
     };
-    const auto covered = [&](const std::vector<float> &v) {
+    const auto covered = [&](const std::vector<float> &v, const std::vector<Box> &drawn) {
         int n = 0;
         for (size_t i = 0; i + 13 <= v.size(); i += 13) {
             if (v[i + 1] != 1) continue;                                         // the round ones
             const float x = v[i + 2], y = v[i + 3], r = v[i + 4];
-            for (const Box &b : {race_time, position, gauges})
+            for (const Box &b : drawn)
                 n += std::hypot(x - std::clamp(x, b.l, b.r), y - std::clamp(y, b.t, b.b)) < r;
         }
         return n;
     };
     const auto before = run("RD2", false), after = run("RD2", true);
-    CHECK(covered(before.first) == 2);
-    CHECK(covered(after.first) == 0);
-    CHECK(before.second == after.second && before.first.size() == after.first.size());
-    int moved = 0;
-    for (size_t i = 0; i + 13 <= after.first.size(); i += 13) {
-        moved += !std::equal(&after.first[i], &after.first[i] + 13, &before.first[i]);
-        for (size_t j = 0; j < i; j += 13) {                                     // no round button on another
-            const float *a = &after.first[i], *b = &after.first[j];
-            if (a[1] == 1 && b[1] == 1) CHECK(std::hypot(a[2] - b[2], a[3] - b[3]) > a[4] + b[4] + 12);
+    CHECK(covered(before.first, toca) == 2);
+    CHECK(covered(after.first, toca) == 0);
+    CHECK(covered(run("WRC", false).first, rally) == 2);
+    CHECK(covered(run("WRC", true).first, rally) == 0);
+    for (const char *game : {"RD2", "WRC"}) {
+        const auto before = run(game, false), after = run(game, true);
+        CHECK(before.second == after.second && before.first.size() == after.first.size());
+        int moved = 0;
+        for (size_t i = 0; i + 13 <= after.first.size(); i += 13) {
+            moved += !std::equal(&after.first[i], &after.first[i] + 13, &before.first[i]);
+            for (size_t j = 0; j < i; j += 13) {                                 // no round button on another
+                const float *a = &after.first[i], *b = &after.first[j];
+                if (a[1] == 1 && b[1] == 1) CHECK(std::hypot(a[2] - b[2], a[3] - b[3]) > a[4] + b[4] + 12);
+            }
         }
+        CHECK(moved == 2);
     }
-    CHECK(moved == 2);
     CHECK(run("RDH", true).first == run("RDH", false).first);                    // TOCA 3 stays as it is
 }

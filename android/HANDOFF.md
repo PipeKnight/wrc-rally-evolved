@@ -1,4 +1,6 @@
-# Android engineering handoff · 24 December 2026
+# Android engineering handoff · 25 December 2026
+
+**WRC: Rally Evolved** has its own app in [`wrc/`](wrc/README.md). Results, gaps and what to measure on a phone: [25 December](wrc-mobile-2026-12-25.md).
 
 **Work has resumed.** Start with the [latest results](toca-races-2026-12-24.md), then the [first record of 24 December](toca-mobile-2026-12-24.md). TOCA 3 was limited by the graphics chip, not by the
 producer's processor time as older entries below say. The [race bench](interactive/bench/README.md) replaces the pilot APKs for

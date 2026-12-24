@@ -1,0 +1,258 @@
+package org.pipeknight.mobile;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.view.*;
+import android.widget.*;
+import java.io.File;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+
+public final class Driver extends Activity implements SurfaceHolder.Callback {
+    static { System.loadLibrary("driver"); }
+    private static native String boot(int fd, String card, boolean vulkan, boolean racing, boolean skip, boolean half);
+    private static native void state(int mode);
+    private static native void screen(Surface surface);
+    private static native void input(int buttons, int steer, int left, int right, int brake, int gas);
+    private static final String[] STEERING = {"drag", "tilt", "buttons"};
+
+    private static boolean matches(ByteBuffer elf) throws NoSuchAlgorithmException {
+        MessageDigest hash = MessageDigest.getInstance("SHA-256");
+        hash.update(elf);
+        StringBuilder text = new StringBuilder();
+        for (byte b : hash.digest()) text.append(String.format("%02x", b & 255));
+        return BuildDisc.SHA.equals(text.toString());
+    }
+
+    private LinearLayout menu;
+    private TouchView controls;
+    private TextView message;
+    private CheckBox vulkan, racing, skip, half;
+    private Button steering;
+    private boolean running, resumed, ready, ended, closing;
+    private int keys, hat, left, right, stick = 128;
+    private long backAt = -10000;
+
+    private void send() { input(keys | hat, stick, left, right, 0, 0); }
+    /** A controller was used: its owner needs no buttons on the screen until the next touch. */
+    private void padInput() {
+        TouchView.event(TouchView.OTHER_INPUT, 0, 0, 0, 0);
+        controls.refresh();
+        send();
+    }
+    private void update() {
+        boolean active = ready && resumed && hasWindowFocus() && !closing;
+        if (!active) {
+            keys = hat = left = right = 0;
+            stick = 128;
+            send();
+            controls.release();
+        }
+        controls.listen(active);
+        state(closing ? 2 : active ? 1 : 0);
+    }
+    public void surfaceCreated(SurfaceHolder holder) { screen(holder.getSurface()); ready = true; update(); }
+    public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) { controls.release(); }
+    public void surfaceDestroyed(SurfaceHolder holder) { ready = false; update(); screen(null); }
+    public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus && running) fullscreen();
+        update();
+    }
+    protected void onResume() { super.onResume(); resumed = true; update(); }
+    protected void onPause() { resumed = false; update(); super.onPause(); }
+    public void onBackPressed() {
+        if (!running) { finish(); return; }
+        // A thumb at the edge of the screen can go back by accident in a race.
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - backAt > 3000) {
+            backAt = now;
+            Toast.makeText(this, "Go back again to quit", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        closing = true;
+        update();
+    }
+    protected void onDestroy() {
+        // Back at the disc picker can leave this process alive for the next launch.
+        // Only a booted guest needs the irreversible native stop request.
+        closing = running;
+        state(running ? 2 : 0);
+        super.onDestroy();
+        // The native runtime is one boot per process. Let the guest flush its card first.
+        if (ended) android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    private static int axis(float value) { return Math.max(0, Math.min(255, Math.round(255 * value))); }
+    private void fullscreen() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN |
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+    private TextView label(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setGravity(Gravity.CENTER);
+        t.setTextColor(Color.WHITE);
+        t.setBackgroundColor(0x90091524);
+        return t;
+    }
+    private Button button(String text, View.OnClickListener action) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setOnClickListener(action);
+        menu.addView(b);
+        return b;
+    }
+    private CheckBox option(String text, boolean checked) {
+        CheckBox b = new CheckBox(this);
+        b.setText(text);
+        b.setChecked(checked);
+        return b;
+    }
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.rgb(10, 18, 30));
+        setContentView(root);
+        SurfaceView panel = new SurfaceView(this);
+        panel.getHolder().addCallback(this);
+        panel.getHolder().setFixedSize(640, 480);
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        int w = Math.min(m.widthPixels, m.heightPixels * 4 / 3);
+        root.addView(panel, new FrameLayout.LayoutParams(w, w * 3 / 4, Gravity.CENTER));
+        controls = new TouchView(this);
+        controls.setVisibility(View.GONE);
+        root.addView(controls, new FrameLayout.LayoutParams(-1, -1));
+        menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        menu.setGravity(Gravity.CENTER);
+        message = label(getTitle() + " · " + BuildDisc.MODE + "\n" +
+                        BuildDisc.ID + " · Europe · Your PS2 disc image\nExperimental build. Slowdowns and audio gaps are expected.");
+        message.setPadding(dp(12), dp(8), dp(12), dp(8));
+        menu.addView(message);
+        LinearLayout options = new LinearLayout(this), pictures = new LinearLayout(this);
+        vulkan = option("Vulkan", true);
+        racing = option("Racing triggers", false);
+        skip = option("Skip pictures to keep speed", true);
+        options.addView(vulkan);
+        options.addView(racing);
+        pictures.addView(skip);
+        half = option("Half the pictures (cooler phone)", getPreferences(MODE_PRIVATE).getBoolean("half", BuildDisc.HALF));
+        half.setOnCheckedChangeListener((b, on) -> getPreferences(MODE_PRIVATE).edit().putBoolean("half", on).apply());
+        pictures.addView(half);
+        menu.addView(options);
+        menu.addView(pictures);
+        android.content.SharedPreferences saved = getPreferences(MODE_PRIVATE);
+        steering = button("", v -> {
+            int next = (saved.getInt("steering", 0) + 1) % STEERING.length;
+            saved.edit().putInt("steering", next).apply();
+            steering.setText("Touch steering: " + STEERING[next]);
+        });
+        steering.setText("Touch steering: " + STEERING[saved.getInt("steering", 0)]);
+        button("Choose ISO or CHD", v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 7));
+        File dir = getExternalFilesDir(null);
+        if (dir != null) {
+            File iso = new File(dir, "Disc.iso"), disc = iso.isFile() ? iso : new File(dir, "Disc.chd");
+            if (disc.isFile()) button("Play installed disc", v -> start(Uri.fromFile(disc)));
+            if (BuildDisc.BENCH && disc.isFile()) root.post(() -> start(Uri.fromFile(disc)));
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(menu);
+        root.addView(scroll, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+    }
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == 7 && result == RESULT_OK && data != null && data.getData() != null) start(data.getData());
+    }
+    private void start(Uri uri) {
+        if (running || ended) return;
+        running = true;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        boolean gpu = vulkan.isChecked(), triggers = racing.isChecked(), fewer = skip.isChecked(), cool = half.isChecked();
+        menu.setVisibility(View.GONE);
+        fullscreen();
+        controls.begin(STEERING[getPreferences(MODE_PRIVATE).getInt("steering", 0)]);
+        update();
+        new Thread(null, () -> {
+            String reason;
+            try (ParcelFileDescriptor file = getContentResolver().openFileDescriptor(uri, "r")) {
+                if (file == null) throw new IOException();
+                reason = boot(file.getFd(), new File(getFilesDir(), "card.ps2").getPath(), gpu, triggers, fewer, cool);
+            } catch (Exception e) {
+                reason = "Could not read the disc image. Choose a local file.";
+            }
+            String result = reason;
+            runOnUiThread(() -> {
+                running = false;
+                ended = true;
+                if (isDestroyed()) { android.os.Process.killProcess(android.os.Process.myPid()); return; }
+                if (closing) { finish(); return; }
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                controls.setVisibility(View.GONE);
+                menu.removeAllViews();
+                message.setText(result);
+                menu.addView(message);
+                button("Close", v -> finish());
+                menu.setVisibility(View.VISIBLE);
+            });
+        }, "Guest", 16 * 1024 * 1024).start();
+    }
+
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        if (!running) return super.dispatchKeyEvent(e);
+        int bit;
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_BUTTON_SELECT: bit = 1; break;
+            case KeyEvent.KEYCODE_BUTTON_THUMBL: bit = 2; break;
+            case KeyEvent.KEYCODE_BUTTON_THUMBR: bit = 4; break;
+            case KeyEvent.KEYCODE_BUTTON_START: bit = 8; break;
+            case KeyEvent.KEYCODE_DPAD_UP: bit = 16; break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: bit = 32; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN: bit = 64; break;
+            case KeyEvent.KEYCODE_DPAD_LEFT: bit = 128; break;
+            case KeyEvent.KEYCODE_BUTTON_L1: bit = 1024; break;
+            case KeyEvent.KEYCODE_BUTTON_R1: bit = 2048; break;
+            case KeyEvent.KEYCODE_BUTTON_Y: bit = 4096; break;
+            case KeyEvent.KEYCODE_BUTTON_B: bit = 8192; break;
+            case KeyEvent.KEYCODE_BUTTON_A: bit = 16384; break;
+            case KeyEvent.KEYCODE_BUTTON_X: bit = 32768; break;
+            case KeyEvent.KEYCODE_BUTTON_L2:
+            case KeyEvent.KEYCODE_BUTTON_R2:
+                boolean lt = e.getKeyCode() == KeyEvent.KEYCODE_BUTTON_L2;
+                InputDevice device = e.getDevice();
+                if (device != null && (device.getMotionRange(lt ? MotionEvent.AXIS_LTRIGGER : MotionEvent.AXIS_RTRIGGER) != null ||
+                                       device.getMotionRange(lt ? MotionEvent.AXIS_BRAKE : MotionEvent.AXIS_GAS) != null)) return true;
+                int value = e.getAction() == KeyEvent.ACTION_DOWN ? 255 : 0;
+                if (lt) left = value; else right = value;
+                padInput();
+                return true;
+            default: return super.dispatchKeyEvent(e);
+        }
+        if (e.getAction() == KeyEvent.ACTION_DOWN) keys |= bit; else keys &= ~bit;
+        padInput();
+        return true;
+    }
+    public boolean onGenericMotionEvent(MotionEvent e) {
+        if (!running || !e.isFromSource(InputDevice.SOURCE_JOYSTICK)) return super.onGenericMotionEvent(e);
+        stick = axis((1 + e.getAxisValue(MotionEvent.AXIS_X)) / 2);
+        float x = e.getAxisValue(MotionEvent.AXIS_HAT_X), y = e.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        hat = (x < -.5 ? 128 : x > .5 ? 32 : 0) | (y < -.5 ? 16 : y > .5 ? 64 : 0);
+        InputDevice device = e.getDevice();
+        if (device != null && (device.getMotionRange(MotionEvent.AXIS_LTRIGGER) != null || device.getMotionRange(MotionEvent.AXIS_BRAKE) != null))
+            left = axis(Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)));
+        if (device != null && (device.getMotionRange(MotionEvent.AXIS_RTRIGGER) != null || device.getMotionRange(MotionEvent.AXIS_GAS) != null))
+            right = axis(Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)));
+        // A resting stick drifts. That is nobody using it.
+        if (hat != 0 || left > 20 || right > 20 || Math.abs(stick - 128) > 30) padInput(); else send();
+        return true;
+    }
+}
