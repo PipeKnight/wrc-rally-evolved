@@ -73,7 +73,8 @@ picture, evenly. The same 20 minutes of the Clio race, one run each, both starte
 | Processor time per field | 39.4 ms | 33.2 ms |
 
 The battery was still rising by about 0.2 °C every two minutes at the end, so 40 °C may be passed in a longer race. Movement is 30 instead
-of 60 pictures a second. The switch stays off by default; which one suits better is the owner's choice. A race minute with a test build whose switch was on
+of 60 pictures a second. The owner chose it as the default for TOCA 3 on
+24 December; TOCA 2 stayed under 40 °C in its races and keeps every picture (`half` in each game's `game.env`). A race minute with a test build whose switch was on
 left out 1,750 of 3,500, so the way from the switch to the renderer works. A menu that keeps one picture buffer still shows every picture.
 
 ## CHD
@@ -94,6 +95,7 @@ The games now also open a CHD ([disc](disc/README.md)). TOCA 3 shrinks from 4.70
 
 ## The new APKs
 
+The build before the change of the default was tried on the phone; the change itself on an emulator: on in TOCA 3, off in TOCA 2, and a player's choice is kept.
 Both installed over the old ones and kept the installed disc. The start screen shows all four options without scrolling. TOCA 3 started from a CHD chosen in the file
 picker, TOCA 2 from its installed ISO, both with sound and without underruns in the opening films, and both closed cleanly with Back. The new switch is kept between
 starts. Races were driven only in the test builds, which contain the same runtime and renderer. TOCA 2 was not started from a CHD in the final APK.
