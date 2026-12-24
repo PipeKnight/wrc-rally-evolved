@@ -1,0 +1,101 @@
+From our desktop recomp of The Fast and the Furious (held-textures and vif-in-place): textures the game holds back are not moved to the
+front of the buffer after every packet, and a command that comes in two pieces is read where it lies. Same results, less copying.
+
+diff --git a/runtime/src/gs/gif.cpp b/runtime/src/gs/gif.cpp
+index 22a1db1..af4e2ee 100644
+--- a/runtime/src/gs/gif.cpp
++++ b/runtime/src/gs/gif.cpp
+@@ -287,7 +287,15 @@ struct Held {
+     bool masked = false, mid_packet = false, flowing = false;
+     std::uint64_t left = 0;
+     bool eop = false;
+-    std::vector<std::uint8_t> data;
++    std::vector<std::uint8_t> data;  // what waits starts at `first`; the bytes before it have gone out
++    std::size_t first = 0;
++    bool empty() const { return first == data.size(); }
++    // Drops what has gone out. A game can hand over a whole frame's textures and let them through one packet at a time: moving the rest to
++    // the front after each packet copied megabytes per frame, so release() does it only when the buffer is empty or 8 MiB and half of it are done.
++    void compact() {
++        data.erase(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(first));
++        first = 0;
++    }
+ } g_held;
+ 
+ bool hold_here() { return !gs::queue::vu_active() || gs::queue::role() == gs::queue::Role::Vu; }
+@@ -359,15 +367,16 @@ std::uint32_t packet_length(const std::uint8_t *data, std::uint32_t qwc) {
+ void release(bool only_one) {
+     Held &h = g_held;
+     std::size_t done = 0;
+-    const std::uint32_t total = static_cast<std::uint32_t>(h.data.size() / 16);
++    const std::uint32_t total = static_cast<std::uint32_t>((h.data.size() - h.first) / 16);
+     while (done < total && (!h.masked || h.mid_packet)) {
+-        const std::uint8_t *at = h.data.data() + done * 16;
++        const std::uint8_t *at = h.data.data() + h.first + done * 16;
+         const std::uint32_t n = packet_length(at, static_cast<std::uint32_t>(total - done));
+         out(3, at, n);
+         done += n;
+         if (only_one && !h.mid_packet) break;
+     }
+-    h.data.erase(h.data.begin(), h.data.begin() + static_cast<std::ptrdiff_t>(done * 16));
++    h.first += done * 16;
++    if (h.empty() || (h.first >= (8u << 20) && h.first * 2 >= h.data.size())) h.compact();
+ }
+ 
+ }
+@@ -459,7 +468,7 @@ void transfer(int path, const std::uint8_t *data, std::uint32_t qwc) {
+             release(false);
+         }
+         if ((path & 3) == 3) {
+-            if (!h.data.empty() || (h.masked && !h.mid_packet) || h.left < qwc) {  // it would be held or cut: as bytes, then
++            if (!h.empty() || (h.masked && !h.mid_packet) || h.left < qwc) {  // it would be held or cut: as bytes, then
+                 gs::TripTicket ticket;
+                 std::memcpy(&ticket, data, sizeof ticket);
+                 std::vector<std::uint8_t> bytes = gs::trip_fetch(ticket);
+@@ -486,7 +495,7 @@ void transfer(int path, const std::uint8_t *data, std::uint32_t qwc) {
+         out(path, data, qwc);
+         return;
+     }
+-    if (h.data.empty() && (!h.masked || h.mid_packet)) {
++    if (h.empty() && (!h.masked || h.mid_packet)) {
+         std::uint32_t done = 0;
+         while (done < qwc && (!h.masked || h.mid_packet)) done += packet_length(data + static_cast<std::size_t>(done) * 16, qwc - done);
+         out(3, data, done);
+@@ -635,9 +644,9 @@ void set_path3_masked(bool masked) {
+     h.masked = masked;
+     // The packet that starts as the mask drops gets through even if the mask goes straight
+     // back up; the rest waits for more GIF traffic or for VIF1 to go idle with it still down.
+-    if (was && !masked && !h.data.empty()) {
++    if (was && !masked && !h.empty()) {
+         release(true);
+-        h.flowing = !h.data.empty();
++        h.flowing = !h.empty();
+     }
+ }
+ 
+diff --git a/runtime/src/vif.cpp b/runtime/src/vif.cpp
+index 5cb4608..675ca9a 100644
+--- a/runtime/src/vif.cpp
++++ b/runtime/src/vif.cpp
+@@ -750,6 +750,22 @@ void transfer_words(int unit, const std::uint32_t *words, std::uint32_t count) {
+         return;
+     }
+     const std::size_t old = u.pending.size();
++    if (!u.stalled) {
++        // Not stalled, what waits is one command without all of its data. Only the words it misses are copied behind it; the rest of the
++        // block is read where it lies, as above.
++        const std::size_t whole = 1 + static_cast<std::size_t>(data_words(u.pending[0], u));
++        if (whole > old && whole - old < count) {
++            const std::uint32_t missing = static_cast<std::uint32_t>(whole - old);
++            const std::uint64_t at = g_hist[hist_index(unit)].received - count;  // the stream position of words[0]
++            u.pending.insert(u.pending.end(), words, words + missing);
++            run(unit, u.pending.data(), whole, at - old);
++            u.pending.clear();
++            const std::size_t left = count - missing;
++            const std::size_t pos = u.stalled ? 0 : run(unit, words + missing, left, at + missing);
++            if (pos < left) u.pending.assign(words + missing + pos, words + count);
++            return;
++        }
++    }
+     u.pending.resize(old + static_cast<std::size_t>(count));
+     std::memcpy(u.pending.data() + old, words, static_cast<std::size_t>(count) * 4);
+     process(unit);

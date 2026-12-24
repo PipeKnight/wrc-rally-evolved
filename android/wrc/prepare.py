@@ -32,8 +32,9 @@ def replace(path, before, after):
 
 
 def apply(tree, name):
-    """Apply one of the desktop's patches. The sources have Unix line ends here."""
-    text = (ROOT / "patches" / f"ps2-native-recomp-{name}.patch").read_bytes().replace(b"\r\n", b"\n")
+    """Apply one of the desktop's patches, or a patch of this folder. The sources have Unix line ends here."""
+    path = Path(__file__).parent / name if name.endswith(".patch") else ROOT / "patches" / f"ps2-native-recomp-{name}.patch"
+    text = path.read_bytes().replace(b"\r\n", b"\n")
     subprocess.run(["git", "apply", "--no-index", "-"], cwd=tree, input=text, check=True,
                    env={**os.environ, "GIT_CEILING_DIRECTORIES": str(tree.parent)})
 
@@ -158,6 +159,9 @@ bool attach_surface(const SurfaceTarget &target) {""")
     if (std::getenv("PS2_GPU_ANY")) limits = supported, limits.nextInChain = nullptr;
     WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT;
 """)
+    # Last, because they were made against the tree as it is here.
+    for name in ("vector-results.patch", "in-place.patch"):
+        apply(engine, name)
     engine.rename(work / "engine")
 
 

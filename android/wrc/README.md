@@ -8,6 +8,7 @@ The app of the TOCA games with this game's runtime patches. It shares the render
 |---|---|
 | `prepare.py` | Pinned runtime, the desktop patches that matter on a phone, and this game's own changes |
 | `build.sh` | `[--emulator] [--translations DIR]`; `BENCH=1` makes the separate `.bench` app |
+| `vector-results.patch`, `in-place.patch` | Faster vector programs and less copying; sources and authors are named in the files |
 | `vectors.sh` | Compiles recorded vector programs into an archive |
 | `driver.cpp`, `Driver.java`, `pad.hpp` | The native side, the Activity and the pad |
 | `pad_test.cpp`, `verify.py` | Host test of the pad protocol and check of a finished APK |
