@@ -20,6 +20,8 @@
 #include "frame_drop.hpp"
 #endif
 
+namespace ps2::vu { extern std::uint64_t g_vu0_compiled, g_vu0_interpreted; }
+
 namespace bench {
 inline std::string folder;
 inline std::map<std::string, std::string> keys;
@@ -193,6 +195,8 @@ bool field(Render &render, Audio &audio) {
                      (unsigned long long)ps2::now(), (unsigned long long)memory(), (unsigned long long)ps2::vu1_interpreted_calls(),
                      AAudioStream_getBufferSizeInFrames(audio.stream), AAudioStream_getFramesPerBurst(audio.stream),
                      AAudioStream_getBufferCapacityInFrames(audio.stream));
+        std::fprintf(out, "vu0 compiled %llu interpreted %llu\n", (unsigned long long)ps2::vu::g_vu0_compiled,
+                     (unsigned long long)ps2::vu::g_vu0_interpreted);
 #ifdef FRAME_DROP
         std::fprintf(out, "drop %llu of %llu\n", (unsigned long long)frame_drop::dropped, (unsigned long long)frame_drop::pictures);
 #endif

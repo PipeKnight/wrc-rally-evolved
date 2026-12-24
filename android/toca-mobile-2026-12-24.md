@@ -56,6 +56,18 @@ Pictures that were drawn are the same: 111 of 111 compared fields in TOCA 2 and 
   next change of the runtime, for heat and for the slower games.
 - Waiting for three queued fields before leaving pictures out: 86 % and 116 underruns.
 
+## VU0 is already compiled
+
+Battle Gear 3 lost most of its emulation thread to the VU0 interpreter. Neither TOCA game does. Counted from the checkpoint over the race drive:
+
+| | Fields | VU0 calls | Interpreted | Game thread if forced to interpret |
+|---|---:|---:|---:|---:|
+| TOCA 2 | 1,900 | 154,894 | 0 | 7.02 to 7.33 ms per field |
+| TOCA 3 | 1,500 | 942,769 | 0 | 9.82 to 11.28 ms per field |
+
+The forced arm (`PS2_VU0_INTERPRET=1`) moved every call to the other counter and ended on the same guest memory, so the counters work. Its cost is
+from one run per arm. Menus, other tracks and other cars were not counted. The bench prints both counters after each trial.
+
 ## Controls
 
 The [touch controls](touch/README.md) of GT3 Revisited replace the old zones. In a race with scripted buttons, both games use Cross for gas, Square for

@@ -85,6 +85,9 @@ def rows(text, hz):
         if word[0] == "drop":
             end |= dict(dropped=int(word[1]), pictures=int(word[3]))
             continue
+        if word[0] == "vu0":
+            end |= dict(vu0_compiled=int(word[2]), vu0_interpreted=int(word[4]))
+            continue
         f, *times = word[:7]
         wall, slept, main, vectors, render, process = map(float, times)
         blocks.append(dict(field=int(f), wall=wall, slept=slept, main=main, vectors=vectors, render=render,
