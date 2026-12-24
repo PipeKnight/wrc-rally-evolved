@@ -1,5 +1,11 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.26
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.26)
+
+Windows now checks the installed build tools before use. If direct launch detects damage, run setup again to restore the affected tools from verified archives. The portable Linux SDK now checks installed files and compiler wrappers. Run `--prepare` once after updating to refresh an older SDK. Your disc and saves stay in place.
+
 ## Changes in v0.2.25
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.25)

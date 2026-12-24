@@ -1,5 +1,6 @@
 [CmdletBinding()]
 param(
+    [string]$LauncherAssembly,
     [Parameter(Mandatory)][string]$Disc,
     [ValidateSet('Inspect', 'Prepare', 'Play')][string]$Mode = 'Play',
     [string]$DataDirectory,
@@ -127,24 +128,11 @@ try {
         }
         Install-VerifiedBackend $archive $backend
     }
+    $helperPath = Join-Path $PSScriptRoot 'VerifiedTools.ps1'
+    if ($PSVersionTable.PSVersion.Major -le 5) { $helperPath = [Management.Automation.WildcardPattern]::Escape($helperPath) }
+    . $helperPath
     $environment = Join-Path $toolchain 'env.ps1'
-    if (!(Test-Path -LiteralPath $environment -PathType Leaf) -or
-        !(Test-Path -LiteralPath (Join-Path $toolchain 'python/python.exe') -PathType Leaf) -or
-        !(Test-Path -LiteralPath (Join-Path $toolchain 'ninja/ninja.exe') -PathType Leaf)) {
-        if ($Direct) { throw 'Run Prepare before launching this disc.' }
-        # Keep installer errors in this scope so setup cannot continue after a failed tool.
-        & {
-            . (Join-Path $backend 'scripts/portable.ps1') -Dir $toolchain
-            try { Main }
-            catch {
-                # Main rechecks the verified archives and clears its own partial extraction.
-                if ($_.Exception.Message -notlike 'tar.exe could not unpack *') { throw }
-                Write-Warning 'Windows tar failed. Retrying portable setup with .NET ZIP extraction.'
-                $NoTar = $true
-                Main
-            }
-        }
-    }
+    Initialize-VerifiedTools $toolchain (Join-Path $backend 'scripts/portable.ps1') $LauncherAssembly -ReadOnly:$Direct
     $python = Join-Path $toolchain 'python/python.exe'
     $identityJson = & $python -B -I (Join-Path $PSScriptRoot 'Inspect-Disc.py') $backend $discPath
     if ($LASTEXITCODE) { throw 'Disc inspection failed.' }

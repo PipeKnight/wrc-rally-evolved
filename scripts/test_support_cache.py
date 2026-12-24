@@ -32,7 +32,7 @@ internal static class Harness {
                             "/reference:System.Windows.Forms.dll", "/out:" + str(exe),
                             "/resource:fixture.bin,support/scripts/test.bin,private",
                             "/resource:fixture.bin,support/sources/second.bin,private",
-                            source.resolve(), harness], cwd=root, check=True)
+                            source.resolve(), source.resolve().with_name("ToolIntegrity.cs"), harness], cwd=root, check=True)
             data = root / "test data [1]"
             data.mkdir()
             save = data / "save.dat"

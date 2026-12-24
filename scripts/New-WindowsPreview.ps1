@@ -21,6 +21,7 @@ $stage = [IO.Directory]::CreateDirectory((Join-Path $output ('.wrc-build-' + [Gu
 $candidate = Join-Path $stage $exeName
 $response = Join-Path $stage 'compile.rsp'
 $resources = [ordered]@{
+    'support/scripts/VerifiedTools.ps1' = (Join-Path $PSScriptRoot 'VerifiedTools.ps1')
     'support/scripts/Run-Windows.ps1' = (Join-Path $PSScriptRoot 'Run-Windows.ps1')
     'support/scripts/Inspect-Disc.py' = (Join-Path $PSScriptRoot 'Inspect-Disc.py')
     'support/scripts/Run-PreparedWindows.py' = (Join-Path $PSScriptRoot 'Run-PreparedWindows.py')
@@ -36,6 +37,7 @@ $options = @('/nologo', '/optimize+', '/target:exe', '/platform:x64', '/referenc
 foreach ($resource in $resources.GetEnumerator()) {
     $options += "/resource:`"$($resource.Value)`",$($resource.Key),private"
 }
+$options += '"' + (Join-Path $PSScriptRoot 'ToolIntegrity.cs') + '"'
 $options += '"' + (Join-Path $PSScriptRoot 'WrcRecomp.cs') + '"'
 try {
     [IO.File]::WriteAllLines($response, [string[]]$options, [Text.Encoding]::UTF8)

@@ -17,7 +17,7 @@ using System.Windows.Forms;
 
 internal static class WrcRecomp
 {
-    internal const string Version = "0.2.25";
+    internal const string Version = "0.2.26";
     private const string Backend = "ps2-native-recomp-157e1781de61c1b338986a8f6350024838c048f1.zip";
     private const string Help =
         "WRC: Rally Evolved Recomp\n\n" +
@@ -304,6 +304,7 @@ internal static class WrcRecomp
         string support = InstallSupport(data);
         if (direct)
         {
+            ToolIntegrity.Verify(Path.Combine(setup, "portable"));
             string python = Path.Combine(setup, "portable", "python", "python.exe");
             if (!File.Exists(python)) throw new IOException("Run --prepare with this disc before using --direct.");
             var prepared = new List<string> {
@@ -317,6 +318,7 @@ internal static class WrcRecomp
 
         var command = new List<string> {
             "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-File", Path.Combine(support, "scripts", "Run-Windows.ps1"),
+            "-LauncherAssembly", typeof(WrcRecomp).Assembly.Location,
             "-Disc", Path.GetFullPath(disc), "-Mode", mode, "-DataDirectory", data, "-SetupDirectory", setup,
             "-BackendArchive", Path.Combine(support, "sources", Backend)
         };
@@ -420,7 +422,7 @@ internal static class WrcRecomp
         if (MatchesSupportFile(file, contents)) return;
 
         Directory.CreateDirectory(Path.GetDirectoryName(file));
-        string temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temporary = Path.Combine(Path.GetDirectoryName(file), Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
             File.WriteAllBytes(temporary, contents);

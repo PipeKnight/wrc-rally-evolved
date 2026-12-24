@@ -10,55 +10,139 @@ host_linux_tools_available() {
     pkg-config --exists sdl2
 }
 
+# GNU tar includes names, modes, contents and symlink targets. Ignore changing
+# timestamps, owner IDs and hard link layout. Fail on any read error.
+linux_sdk_digest() (
+    set -o pipefail
+    export LC_ALL=C
+    unset TAR_OPTIONS
+    [[ -d $1 && ! -L $1 ]] || return 1
+    tar --sort=name --format=gnu --numeric-owner --owner=0 --group=0 \
+        --mtime=@0 --hard-dereference -C "$1" -cf - . | sha256sum | cut -d' ' -f1
+)
+
+linux_sdk_core() (
+    cd -- "$1" || return 1
+    [[ ! -L bin && -x bin/clang++ && -x bin/ld.lld && -x bin/pkg-config.bin &&
+       -x bin/ninja && -x bin/cmake && -x bin/python3 && -x bin/git ]] || return 1
+    # These entry points are byte-stable across install prefixes. Git, Python
+    # and pkg-config contain the selected directory and use the full receipt.
+    sha256sum --check --status <<'PINS'
+dbdb326f7e001899d8fe01296f688ead9dae2a6c4bd980eaefc35ea5b2072f3e  bin/clang++
+f2febeb33f1ec43684e533fff9db2c76af9141194eb0394c2875aff0f7863b8e  bin/ld.lld
+44fa79e40567826b6a2fec508bfe83a6331b969a07cd1e89b23cecded8597720  bin/cmake
+295d6db0235d00b2dd280f732e108568cc006a49918614db3f719d5a9d2d4ebf  bin/ninja
+PINS
+)
+
+linux_sdk_valid() {
+    local actual
+    [[ -f $tools_root/ready && ! -L $tools_root/ready && ! -L $sdk ]] || return 1
+    linux_sdk_core "$sdk" || return 1
+    actual=$(linux_sdk_digest "$sdk") || return 1
+    [[ $(<"$tools_root/ready") == "v2 $spec_hash $prefix_hash $actual" ]]
+}
+
+# Use a fresh package cache. A previous SDK may share modified files with
+# micromamba's unpacked package cache. Reuse only independently verified archives.
+install_linux_sdk() (
+    set -euo pipefail
+    local stage old= committed=0 line file rel src digest sum
+    stage=$(mktemp -d "$tools_root/.install-XXXXXXXX")
+    trap 'if [[ $committed == 0 && -n $old && -d $old/sdk ]]; then
+              if [[ -e $sdk ]]; then mv -T -- "$sdk" "$old/failed-sdk"; fi
+              mv -T -- "$old/sdk" "$sdk"
+          fi
+          if [[ $stage == "$tools_root"/.install-???????? && ! -L $stage ]]; then rm -rf -- "$stage"; fi' EXIT
+    while IFS= read -r line || [[ -n $line ]]; do
+        [[ $line == https://* ]] || continue
+        rel="https/${line#https://}"
+        rel=${rel%#*}
+        src="$tools_root/packages/$rel"
+        [[ -f $src && ! -L $src ]] || continue
+        file="$stage/packages/$rel"
+        mkdir -p -- "${file%/*}"
+        cp --reflink=auto -- "$src" "$file"
+        sum=$(sha256sum < "$file")
+        if [[ ${sum%% *} != "${line##*#}" ]]; then unlink -- "$file"; fi
+    done < "$spec"
+    if [[ -e $sdk ]]; then
+        old=$(mktemp -d "$tools_root/previous-XXXXXXXX")
+        mv -T -- "$sdk" "$old/sdk"
+    fi
+    MAMBA_ROOT_PREFIX="$stage/mamba" CONDA_PKGS_DIRS="$stage/packages" \
+        XDG_CACHE_HOME="$stage/cache" "$manager" --no-rc create --yes --no-pyc \
+        --safety-checks enabled --extra-safety-checks -p "$sdk" --file "$spec"
+    linux_sdk_core "$sdk" || exit 1
+    digest=$(linux_sdk_digest "$sdk")
+    printf 'v2 %s %s %s\n' "$spec_hash" "$prefix_hash" "$digest" > "$stage/ready"
+    mv -T -- "$stage/ready" "$tools_root/ready"
+    committed=1
+    # Keep a reusable download cache after the first setup.
+    if [[ ! -e $tools_root/packages && ! -L $tools_root/packages ]]; then
+        mv -T -- "$stage/packages" "$tools_root/packages"
+    fi
+)
+
 select_linux_tools() {
-    local spec package_key wrapper_key tools_root sdk manager log
+    local spec package_key wrapper_key tools_root sdk manager log spec_hash prefix_hash
     spec="$support/linux-sdk.explicit"
-    package_key=$(sha256sum < "$spec" | cut -c1-16)
+    spec_hash=$(sha256sum < "$spec" | cut -d' ' -f1)
+    [[ $spec_hash == a7ea2849bfd095b4a25325284b61c099595b786af9304a7ce6912371f45d32bc ]] ||
+        fail 3 'The Linux tool list has changed. Restore the launcher package.'
+    package_key=${spec_hash:0:16}
     tools_root="$setup/linux-tools-$package_key"
     sdk="$tools_root/sdk"
+    prefix_hash=$(printf '%s' "$sdk" | sha256sum | cut -d' ' -f1)
     if [[ ${WRC_LINUX_TOOLS:-} != portable && ! -f $tools_root/ready ]] && host_linux_tools_available; then
         sdk_key=
         return
     fi
-
-    if [[ ! -f $tools_root/ready ]]; then
-        ((prepare)) || fail 3 'Run --prepare to download the portable Linux build tools and prepare this disc.'
-        command -v curl >/dev/null || fail 3 'The portable Linux setup needs curl to download its build tools.'
+    [[ ! -L $tools_root && ! -L $sdk && ! -L $tools_root/ready ]] ||
+        fail 3 'Refusing a linked portable Linux tool folder or receipt.'
+    if ! linux_sdk_valid; then
+        ((prepare)) || fail 3 'Linux tools are missing, outdated or damaged. Run --prepare to repair them.'
         mkdir -p -- "$tools_root"
-        progress 0.1 'Downloading the pinned Linux build tools'
+        progress 0.1 'Preparing verified Linux build tools'
         manager="$tools_root/micromamba"
         local url='https://github.com/mamba-org/micromamba-releases/releases/download/2.9.0-0/micromamba-linux-64'
         local sha='366cd9cd8be14df1ab8ed50352a82111082a36686b2d389fdb79a92c3fafb3e3'
-        if [[ ! -x $manager ]]; then
-            curl -fLSs --retry 2 --output "$manager.part" "$url" ||
+        local part
+        if [[ ! -x $manager || -L $manager ]] || [[ $(sha256sum < "$manager") != "$sha  -" ]]; then
+            part=$(mktemp "$tools_root/.manager-XXXXXXXX")
+            curl -fLSs --retry 2 --output "$part" "$url" ||
                 fail 3 'Unable to download the Linux tool installer. Check your connection and retry setup.'
-            printf '%s  %s\n' "$sha" "$manager.part" | sha256sum --check --status ||
+            [[ $(sha256sum < "$part") == "$sha  -" ]] ||
                 fail 3 'The Linux tool installer did not match its published checksum.'
-            chmod +x -- "$manager.part"
-            mv -f -- "$manager.part" "$manager"
+            chmod 755 -- "$part"
+            mv -fT -- "$part" "$manager"
         fi
-        printf '%s  %s\n' "$sha" "$manager" | sha256sum --check --status ||
-            fail 3 'The cached Linux tool installer did not match its published checksum.'
         log="$data/logs/linux-tools.log"
-        if ! MAMBA_ROOT_PREFIX="$tools_root/mamba" CONDA_PKGS_DIRS="$tools_root/packages" \
-            XDG_CACHE_HOME="$tools_root/cache" "$manager" --no-rc create --yes -p "$sdk" --file "$spec" > "$log" 2>&1; then
+        # Run in a separate errexit context. Bash disables errexit throughout
+        # a function invoked as an if-condition.
+        local status=0
+        install_linux_sdk > "$log" 2>&1 &
+        wait "$!" || status=$?
+        if ((status)); then
             tail -n 8 -- "$log" >&2
-            fail 3 'Unable to install the pinned Linux build tools. See logs/linux-tools.log.'
+            fail 3 'Unable to verify or install the Linux build tools. See logs/linux-tools.log.'
         fi
-        [[ -x $sdk/bin/clang++ && -x $sdk/bin/ld.lld && -x $sdk/bin/pkg-config.bin ]] ||
-            fail 3 'The Linux build tool installation is incomplete.'
-        : > "$tools_root/ready"
     fi
-
     wrapper_key=$(sha256sum < "$support/LinuxCompiler.sh" | cut -c1-16)
     sdk_key="$package_key-$wrapper_key"
-    local wrappers="$tools_root/bin-$wrapper_key"
-    if [[ ! -x $wrappers/clang++ || ! -x $wrappers/clang || ! -x $wrappers/pkg-config ]]; then
-        mkdir -p -- "$wrappers"
-        install -m 755 -- "$support/LinuxCompiler.sh" "$wrappers/clang++"
-        ln -sf -- clang++ "$wrappers/clang"
-        ln -sf -- clang++ "$wrappers/pkg-config"
+    local wrappers="$tools_root/bin-$wrapper_key" fresh
+    [[ ! -L $wrappers ]] || fail 3 'Refusing a linked compiler wrapper directory.'
+    if [[ ! -x $wrappers/clang++ || -L $wrappers/clang++ ||
+          $(readlink -- "$wrappers/clang") != clang++ || $(readlink -- "$wrappers/pkg-config") != clang++ ]] ||
+          ! cmp -s -- "$support/LinuxCompiler.sh" "$wrappers/clang++"; then
+        fresh=$(mktemp -d "$tools_root/.wrappers-XXXXXXXX")
+        install -m 755 -- "$support/LinuxCompiler.sh" "$fresh/clang++"
+        ln -s -- clang++ "$fresh/clang"
+        ln -s -- clang++ "$fresh/pkg-config"
+        if [[ -e $wrappers ]]; then mv -T -- "$wrappers" "$(mktemp -d "$tools_root/previous-XXXXXXXX")/wrappers"; fi
+        mv -T -- "$fresh" "$wrappers"
     fi
+    export PYTHONDONTWRITEBYTECODE=1
     export PATH="$wrappers:$sdk/bin:$PATH"
     export WRC_SDK="$sdk" CC="$wrappers/clang" CXX="$wrappers/clang++"
     export CMAKE_PREFIX_PATH="$sdk${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
