@@ -143,7 +143,11 @@ inline bool pad() {
     static const size_t from = size_t(value("drive", 0)), again = size_t(value("tape_again", 1L << 30));
     static const uint32_t track = uint32_t(value("track", 0));
     if (track && f == from) drive.take(track, unsigned(value("track_count", 0)), unsigned(value("track_stride", 16))), limits();
-    const Row r = drive.ready() && f >= from && f < again ? drive() : tape[std::min(f, tape.size() - 1)];
+    // "track_gap METRES" instead of an address: find the line by the distance of its points.
+    static const float gap = float(value("track_gap", 0));
+    if (gap > 0 && f == from && drive.find(unsigned(value("track_stride", 16)), gap)) limits();
+    const bool seek = gap > 0 && f >= from && drive.lined() && !drive.ready();     // no "player": find the car too
+    const Row r = seek ? drive.seek() : drive.ready() && f >= from && f < again ? drive() : tape[std::min(f, tape.size() - 1)];
     // "write FILE": the rows of a driven race as a tape, to repeat it without the driver.
     static std::ofstream record(keys.count("write") ? path("write") : std::string());
     static Row was;

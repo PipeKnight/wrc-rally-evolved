@@ -33,6 +33,8 @@ translated game code: keep it local.
   of N, and `mute 1` (`host.sh` only) sends nothing to the chip at all. `write FILE` records a driven race as a tape.
 - `track`, `track_count` and `track_stride` take the racing line from the game's memory, from a start to a finish. `backwards` and
   `mirrored` describe the car's matrix.
+  Where the addresses change from track to track, `track_gap METRES` finds the line by the distance of its points, and without `player` the
+  bench holds the throttle for three seconds to find the car. Three seconds straight on must be possible at the start.
 
 A field is one tick of the guest's video clock: 20 ms PAL, 16.67 ms NTSC. "Potential" in the output is the speed without the
 sleep that paces the game. It says nothing when the audio buffer did the pacing.

@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import statistics
 import subprocess
 import sys
@@ -22,12 +23,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from device_slot import phone
 
 ADB = [str(Path.home() / "Tools/android-sdk/platform-tools/adb.exe"), "-P", os.environ.get("ANDROID_ADB_SERVER_PORT", "5037"), "-d"]
-SIZES = {2: 4687331328, 3: 4697882624}
-HZ = {2: 50, 3: 60}
+SIZES = {"2": 4687331328, "3": 4697882624, "wrc": 3691479040}
+HZ = {"2": 50, "3": 60, "wrc": 50}
+NAMES = {"2": "toca2", "3": "toca3", "wrc": "wrc"}
 HOT = 38.0      # the owner's limit for a start, battery sensor
+STOP = 44.0     # and for going on
+
+
+def lock():
+    """A phone that several projects share: PHONE_LOCK names the folder that whoever uses the phone has made, PHONE_OWNER the text that
+    its owner.txt has when it is this session's turn."""
+    folder = os.environ.get("PHONE_LOCK")
+    if folder and os.environ["PHONE_OWNER"] not in (Path(folder) / "owner.txt").read_text(encoding="utf-8"):
+        raise RuntimeError("somebody else has the phone")
 
 
 def adb(*args, timeout=120):
+    with socket.socket() as s:                      # adb would start a server where none runs, and that one takes the phone from the others
+        if s.connect_ex(("127.0.0.1", int(ADB[2]))):
+            raise RuntimeError("no adb server on port " + ADB[2])
     return subprocess.run([*ADB, *map(str, args)], timeout=timeout, text=True, errors="replace",
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.strip()
 
@@ -56,6 +70,7 @@ def free(app):
     """The owner or another project may be using the phone. Never take the screen from them."""
     if HELD.exists():
         raise RuntimeError("the phone is held: " + HELD.read_text(encoding="utf-8").strip())
+    lock()
     now = focus()
     # No focus means that an app is just opening: somebody may be there.
     if app not in now and not re.search(r"launcher|NotificationShade|Keyguard", now):
@@ -79,7 +94,7 @@ def disc(n, app):
     sh(f"am start -W -n {app}/org.pipeknight.mobile.Driver")
     time.sleep(2)
     sh(f"am force-stop {app}")
-    print(sh(f"cp /sdcard/Android/data/org.pipeknight.toca{n}.pilot/files/Disc.iso {dst}/Disc.iso; stat -c %s {dst}/Disc.iso", 600))
+    print(sh(f"cp /sdcard/Android/data/org.pipeknight.{NAMES[n]}.pilot/files/Disc.iso {dst}/Disc.iso; stat -c %s {dst}/Disc.iso", 600))
 
 
 def rows(text, hz):
@@ -151,6 +166,7 @@ def trial(n, app, arm, settings, out):
     gpu = subprocess.Popen([*ADB, "shell", f"while [ -d /proc/{pid} ]; do cat /sys/class/kgsl/kgsl-3d0/gpubusy; sleep 0.25; done"],
                            stdout=(out / "gpu.txt").open("w"), stderr=subprocess.DEVNULL)
     deadline = time.time() + int(settings.get("timeout", 420))
+    checked = time.time()
     heat, heat_at = [], time.time()                 # "heat": seconds between temperature readings on a long run
     while True:
         time.sleep(3)
@@ -171,6 +187,11 @@ def trial(n, app, arm, settings, out):
         if time.time() > deadline:
             log += "\ntimed out"
             break
+        if time.time() - checked > 15:
+            checked = time.time()
+            if temperature() >= STOP:
+                log += "\ntoo hot"
+                break
     (out / "driver.log").write_text(log)
     raw = sh(f"cat {files}/result.txt")
     (out / "result.txt").write_text(raw)
@@ -197,9 +218,9 @@ def trial(n, app, arm, settings, out):
 
 def run(args):
     n = args.game
-    app = f"org.pipeknight.toca{n}.bench"
+    app = f"org.pipeknight.{NAMES[n]}.bench"
     plan = json.loads(args.plan.read_text())
-    root = args.out or Path(__file__).resolve().parents[4] / f"toca-race-driver-{n}/local/android-build/bench" / time.strftime("%Y%m%d-%H%M%S")
+    root = args.out or Path(__file__).resolve().parents[4] / ("wrc-rally-evolved" if n == "wrc" else f"toca-race-driver-{n}") / "local/android-build/bench" / time.strftime("%Y%m%d-%H%M%S")
     root.mkdir(parents=True)
     (root / "plan.json").write_text(json.dumps(plan | {"apk": str(args.apk), "sha": digest(args.apk)}, indent=1))
     print(root, flush=True)
@@ -230,7 +251,7 @@ def run(args):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("game", type=int, choices=(2, 3))
+    p.add_argument("game", choices=tuple(NAMES))
     p.add_argument("apk", type=Path)
     p.add_argument("--plan", type=Path, required=True)
     p.add_argument("--out", type=Path)

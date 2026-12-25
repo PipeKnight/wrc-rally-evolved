@@ -4,6 +4,7 @@
 #include "ps2/memory.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <string>
@@ -11,6 +12,7 @@
 
 namespace bench {
 struct Row { unsigned mask = 0, lx = 128, ly = 128, gas = 0, brake = 0; };
+struct Body { uint32_t at; float x, z; };
 struct Point { float x, z, limit; };        // limit: m/s
 
 class Drive {
@@ -33,6 +35,63 @@ public:
         }
         open = true;
     }
+    // Look for the line in the game's memory: the longest run of points that lie `gap` metres apart. The address differs from track to track.
+    bool find(unsigned stride, float gap) {
+        constexpr uint32_t end = 0x02000000;
+        const auto next = [&](uint32_t from) {
+            if (from + stride + 12 > end) return false;
+            float a[3], b[3];
+            std::memcpy(a, ps2::g_ram + from, 12), std::memcpy(b, ps2::g_ram + from + stride, 12);
+            const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+            return std::fabs(std::sqrt(x * x + y * y + z * z) - gap) < gap * .01f;
+        };
+        uint32_t best = 0;
+        unsigned most = 0;
+        for (uint32_t at = 0x00100000; at < end; at += 16) {
+            unsigned n = 1;
+            while (next(at + (n - 1) * stride)) ++n;
+            if (n > most) most = n, best = at;
+            if (n > 50) at += (n - 1) * stride;
+        }
+        std::fprintf(stderr, "[drive] line at %08X, %u points\n", best, most);
+        if (most < 100) return false;
+        take(best, most, stride);
+        return true;
+    }
+    // Look for the car as well, for a `player` that was not given: hold the throttle for three seconds and see which matrix on the line
+    // moves the way it points.
+    Row seek() {
+        const auto value = [](uint32_t at) { float v; std::memcpy(&v, ps2::g_ram + at, 4); return v; };
+        if (!held++) {
+            for (uint32_t at = 0x00100000; at + 64 <= 0x02000000; at += 16) {
+                bool fits = true;
+                for (int a = 0; a < 3 && fits; ++a)
+                    for (int b = a; b < 3 && fits; ++b) {
+                        float dot = 0;
+                        for (int k = 0; k < 3; ++k) dot += value(at + 16 * a + 4 * k) * value(at + 16 * b + 4 * k);
+                        fits = std::fabs(dot - (a == b)) < .01f;
+                    }
+                const float x = value(at + 48), z = value(at + 56);
+                if (fits && std::any_of(road.begin(), road.end(), [&](const Point &p) { return std::hypot(p.x - x, p.z - z) < 15; })) bodies.push_back({at, x, z});
+            }
+            std::fprintf(stderr, "[drive] %zu matrices on the line\n", bodies.size());
+        }
+        Row out;
+        out.gas = 255;
+        if (held < 150) return out;
+        float most = 3;
+        for (const Body &b : bodies) {
+            const float x = value(b.at + 48) - b.x, z = value(b.at + 56) - b.z, way = std::hypot(x, z);
+            const float along = (x * value(b.at + 32) + z * value(b.at + 40)) / std::max(way, .001f);
+            if (!(way > 1 && way < 80 && std::fabs(std::fabs(along) - 1) < .0015f)) continue;      // buffers that hold something else now, cameras
+            std::fprintf(stderr, "[drive] %08X moved %.2f m, along itself %.3f\n", b.at, way, along);
+            if (way > most + .05f) most = way, address = b.at, ahead_is = along < 0 ? -1.f : 1.f;
+        }
+        std::fprintf(stderr, "[drive] car at %08X\n", address);
+        if (!address) bodies.clear(), held = 0;
+        return out;
+    }
+    bool lined() const { return road.size() > 2; }
     // `backwards`: the third row points out of the back of the car. `mirrored`: right is towards smaller X when the car looks along Z.
     void turn(bool backwards, bool mirrored) { ahead_is = backwards ? -1.f : 1.f, right_is = mirrored ? -1.f : 1.f; }
     unsigned point() const { return unsigned(at); }
@@ -119,6 +178,8 @@ public:
 
 private:
     std::vector<Point> road;
+    std::vector<Body> bodies;
+    unsigned held = 0;
     uint32_t address = 0;
     float top = 23, view = 90, slowing = 8, reach = 22;
     float rate = 50, speed = 0, yaw = 0, metres = 0, lastX = 0, lastZ = 0, lastFx = 0, lastFz = 0;
