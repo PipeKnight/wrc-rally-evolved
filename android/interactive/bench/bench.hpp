@@ -77,6 +77,7 @@ inline void load() {
     const auto metres = [](const char *key, float other) { return keys.count(key) ? std::strtof(keys[key].c_str(), nullptr) : other; };
     limits = [=] { drive.race(metres("grip", 0), metres("top", 60), metres("brakes", .55f * metres("grip", 0))); };
     limits();
+    drive.help(unsigned(value("rescue", 0)));       // the pad's bits: 1 is SELECT
     std::ifstream rows(path("tape"));
     for (std::string line; std::getline(rows, line);) {
         unsigned f;
@@ -147,7 +148,9 @@ inline bool pad() {
     static const float gap = float(value("track_gap", 0));
     if (gap > 0 && f == from && drive.find(unsigned(value("track_stride", 16)), gap)) limits();
     const bool seek = gap > 0 && f >= from && drive.lined() && !drive.ready();     // no "player": find the car too
+    const bool driven = drive.ready();
     const Row r = seek ? drive.seek() : drive.ready() && f >= from && f < again ? drive() : tape[std::min(f, tape.size() - 1)];
+    if (seek && !driven && drive.ready()) limits();         // the line under the car
     // "write FILE": the rows of a driven race as a tape, to repeat it without the driver.
     static std::ofstream record(keys.count("write") ? path("write") : std::string());
     static Row was;
@@ -213,7 +216,7 @@ bool field(Render &render, Audio &audio) {
     if (f == first) disc::chd.busy = disc::chd.worst = 0;
     if (f >= first && f % step == 0) {
         if (value("log", 0) && drive.ready())
-            std::fprintf(stderr, "[drive] field %ld metres %.0f point %u speed %.1f\n", f, drive.moved(), drive.point(), drive.pace());
+            std::fprintf(stderr, "[drive] field %ld metres %.0f point %u speed %.1f rescues %u\n", f, drive.moved(), drive.point(), drive.pace(), drive.rescues());
         double now[6] = {ms(CLOCK_MONOTONIC), sleeping, ms(CLOCK_THREAD_CPUTIME_ID),
                          render.vectors.joinable() ? cpu(render.vectors.native_handle()) : 0,
                          render.worker.joinable() ? cpu(render.worker.native_handle()) : 0, ms(CLOCK_PROCESS_CPUTIME_ID)};

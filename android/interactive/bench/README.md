@@ -34,7 +34,9 @@ translated game code: keep it local.
 - `track`, `track_count` and `track_stride` take the racing line from the game's memory, from a start to a finish. `backwards` and
   `mirrored` describe the car's matrix.
   Where the addresses change from track to track, `track_gap METRES` finds the line by the distance of its points, and without `player` the
-  bench holds the throttle for three seconds to find the car. Three seconds straight on must be possible at the start.
+  bench holds the throttle for three and a half seconds to find the car, and takes the longest line under it. That much straight on must
+  be possible at the start. `rescue BITS` holds these pad buttons for three seconds when the car stands still or leaves the line (1 is
+  SELECT, which puts the car back on the road in WRC: Rally Evolved).
 
 A field is one tick of the guest's video clock: 20 ms PAL, 16.67 ms NTSC. "Potential" in the output is the speed without the
 sleep that paces the game. It says nothing when the audio buffer did the pacing.
