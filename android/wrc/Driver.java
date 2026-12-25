@@ -6,6 +6,8 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.view.*;
 import android.widget.*;
 import java.io.File;
@@ -157,8 +159,12 @@ public final class Driver extends Activity implements SurfaceHolder.Callback {
             steering.setText("Touch steering: " + STEERING[next]);
         });
         steering.setText("Touch steering: " + STEERING[saved.getInt("steering", 0)]);
+        String last = remembered(saved.getString("disc", null));
+        if (last != null) button("Play " + last, v -> start(Uri.parse(saved.getString("disc", null))));
+        // Begin in Downloads, not among the recent files of other apps.
         button("Choose ISO or CHD", v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 7));
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                        DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download")), 7));
         File dir = getExternalFilesDir(null);
         if (dir != null) {
             File iso = new File(dir, "Disc.iso"), disc = iso.isFile() ? iso : new File(dir, "Disc.chd");
@@ -169,9 +175,28 @@ public final class Driver extends Activity implements SurfaceHolder.Callback {
         scroll.addView(menu);
         root.addView(scroll, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
     }
+    /** The name of the disc chosen last time, or null when it is gone or may not be read any more. */
+    private String remembered(String disc) {
+        if (disc == null) return null;
+        try (android.database.Cursor row = getContentResolver().query(Uri.parse(disc), new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            return row != null && row.moveToFirst() ? row.getString(0) : null;
+        } catch (RuntimeException e) { return null; }
+    }
+    /** Keep the permission for the chosen file, so that the next start needs one tap. Not every file provider allows it. */
+    private void remember(Uri disc) {
+        android.content.ContentResolver files = getContentResolver();
+        try { files.takePersistableUriPermission(disc, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch (SecurityException e) { return; }
+        for (android.content.UriPermission old : files.getPersistedUriPermissions())
+            if (!old.getUri().equals(disc)) files.releasePersistableUriPermission(old.getUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        getPreferences(MODE_PRIVATE).edit().putString("disc", disc.toString()).apply();
+    }
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == 7 && result == RESULT_OK && data != null && data.getData() != null) start(data.getData());
+        if (request == 7 && result == RESULT_OK && data != null && data.getData() != null) {
+            remember(data.getData());
+            start(data.getData());
+        }
     }
     private void start(Uri uri) {
         if (running || ended) return;

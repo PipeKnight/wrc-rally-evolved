@@ -15,5 +15,6 @@ The app of the TOCA games with this game's runtime patches. It shares the render
 | [`../interactive/bench/host.sh`](../interactive/bench/host.sh) | The same driver, renderer and translations on Linux, for checks without a phone |
 
 Supported disc: SCES-53247. Discs 1.01 and 2.00 have the same boot program.
+The app remembers the chosen file: the next start offers **Play** with its name. The `.bench` app is called "TEST WRC: Rally Evolved" and has a TEST band on its icon.
 
 State and measurements: [25 December 2026](../wrc-mobile-2026-12-25.md).

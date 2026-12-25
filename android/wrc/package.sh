@@ -14,7 +14,13 @@ fi
 test -s "$keydir/key.p12" && test -s "$keydir/password" || { echo "Incomplete local signing directory" >&2; exit 1; }
 cd "$work"
 mkdir -p res/mipmap-nodpi classes dex assets
-cp "$repo/store-art/icon.png" res/mipmap-nodpi/driver.png
+label=$title icon="$repo/store-art/icon.png"
+# On a phone a player sees one app per game, by its plain name. What is only for tests says so in its name and on its icon.
+if [[ $flavor == preview ]]; then label="$title preview"; fi
+if [[ $flavor == bench ]]; then
+    label="TEST $title"
+    java -Djava.awt.headless=true "$shared/interactive/bench/TestIcon.java" "$icon" res/mipmap-nodpi/driver.png
+else cp "$icon" res/mipmap-nodpi/driver.png; fi
 cat "$repo/LICENSE" "$engine/LICENSE" "$engine/runtime/src/ipu/NOTICE" \
     "$ndk/toolchains/llvm/prebuilt/linux-x86_64/NOTICE" > assets/NOTICE.txt
 printf '\nTouch controls from GT3 Revisited\n' >> assets/NOTICE.txt
@@ -28,7 +34,7 @@ cat >AndroidManifest.xml <<EOF
           android:versionCode="1" android:versionName="0.1.0-$flavor">
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
   <application android:allowBackup="false" android:extractNativeLibs="false" android:appCategory="game"
-               android:icon="@mipmap/driver" android:label="$title $flavor"
+               android:icon="@mipmap/driver" android:label="$label"
                android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
     <activity android:name="org.pipeknight.mobile.Driver" android:screenOrientation="landscape" android:launchMode="singleTask"
               android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|uiMode|screenLayout|smallestScreenSize"
