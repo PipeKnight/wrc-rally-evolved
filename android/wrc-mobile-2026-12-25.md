@@ -25,9 +25,24 @@ The complete stage with the new vector code ended with the same RAM hash as befo
 
 The lookup change is general: it can help every game with code windows, on the desktop too, when addresses without a translation are called often. The gain on a desktop build has not been measured.
 
+### The vector thread against 20 ms
+
+PAL leaves 20 ms per field. CPU time of the vector thread per field over the complete stage, in blocks of 500 fields, one run each on a 3.5 GHz E-core of a loaded server:
+
+| Sums | Lowest block | Highest block |
+|---|---|---|
+| Cut | 6.2 ms | 12.0 ms |
+| Exact | 8.6 ms | 16.6 ms |
+
+So the thread fits on that processor with either. The phone is open: on 21 December it took about 30 ms there, before any of these changes. One program (`1235F1D42799E4F2`) makes six exact sums per vertex and takes a quarter of the thread.
+
+The table was measured with the first form of the exact sum. The present one (`vkeep`) treats both numbers alike and does not wait for a comparison. Its 18 million test cases agree with the console's adder. Fields 14100 to 14600 on the same server, compared in two series of three rounds with a middle version: 18.0 → 17.6 ms, then 18.4 → 17.9 ms. RAM identical. All 15 pictures compared (one every 100 fields from 14000) are byte-identical to the first form.
+
+`llvm-mca` predicts for the longest loops of the five busiest programs, in cycles per pass, exact against cut: 1.4 to 2.3 times on the fastest core (first form: 1.7 to 2.9) and 1.7 to 2.2 times on the middle ones. That is a model without caches, not a measurement. It says that exact sums cost more on the phone than on x86-64.
+
 ## Known gaps
 
-- **Interpreted vector programs.** The stage made 2,587,980 interpreted VU1 calls with the recording from December 21. With 32 more programs it makes none, from the start to the result screen. Other rallies need their own: the first minute of Sweden lacked five. Android has no live compiler, so an unknown program stays in the interpreter.
+- **Interpreted vector programs.** The stage made 2,587,980 interpreted VU1 calls with the recording from December 21. With 32 more programs it makes none, from the start to the result screen. Other rallies need their own: eight others lacked 14 programs together with two that were cut short, all within about the first minute of driving. Seven of the fifteen rallies still need a complete recording (entries 7, 8, 10 and 12 to 15), and the rest of each stage is unknown. Android has no live compiler, so an unknown program stays in the interpreter.
 - Three EE functions (`002F52D0`, `002FE1B0`, `002D5B10`) have no translation and run in the interpreter.
 - The emulator has no usable Vulkan for this renderer. wgpu leaves its adapter out. With `PS2_GPU_ANY=1`, lavapipe reports buffer limits of zero, and the attempt with SwiftShader ended with WSL out of memory. App checks there have to use the software renderer.
 - A new card is unformatted and the game's own prompt starts on NO. On Linux, YES formats the card and the main menu follows. Saving a result and loading it after a restart is still open.
@@ -35,7 +50,7 @@ The lookup change is general: it can help every game with code windows, on the d
 
 ## To measure on a phone
 
-1. Vector thread, guest thread and GPU per field at the start and along the stage, with and without the 32 programs.
+1. Vector thread per field, exact against cut sums (`VU_FLAGS=-DPS2_VU_CUT_SUMS` for `vectors.sh`). Guest thread and GPU come out of the same runs.
 2. Fields/s and pictures/s with sound: same route, repeated pairs.
 3. Sound gaps, battery temperature and clocks over one whole stage.
 4. Handbrake and pedals by hand.

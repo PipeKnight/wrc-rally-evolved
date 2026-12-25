@@ -650,7 +650,7 @@ index 5f6b831..f2faffa 100644
  // The second half done by the processor itself, where the generator knows the "denormals are zero" bit is set (`daz_in`): a
  // multiply by one reads a denormal as the zero with its sign it stands for and gives that zero; every other number comes out as
  // it went in (a multiply by one is exact, and the value is never a NaN or an infinity: the lanes flushed hold results of vclamp_result
-@@ -1391,14 +1459,62 @@ PS2_VU_INLINE void vflush(Reg128 &r, v4u lanes) { vstore(r, vflush_value(vload(r
+@@ -1391,14 +1459,68 @@ PS2_VU_INLINE void vflush(Reg128 &r, v4u lanes) { vstore(r, vflush_value(vload(r
  // compiler would drop the multiply. vflush_mul_value(x, lanes) is vflush_value(x, lanes) on every input whose exponent is not 255,
  // with the bit set (tests/test_vu_cleanup.cpp).
  PS2_VU_INLINE v4u vflush_mul_value(v4u x, v4u lanes) { return vsel(x, (v4u)((v4f)x * (v4f)vopaque(vsplat(0x3F800000u))), lanes); }
@@ -674,19 +674,25 @@ index 5f6b831..f2faffa 100644
 +PS2_VU_INLINE v4u vaddd(v4u a, v4u b) { return vopaque(vresult((v4f)a + (v4f)b)); }
 +PS2_VU_INLINE v4u vsubd(v4u a, v4u b) { return vopaque(vresult((v4f)a - (v4f)b)); }
 +PS2_VU_INLINE v4u vmuld(v4u a, v4u b) { return vopaque(vresult((v4f)a * (v4f)b)); }
-+// The sum of a MADD or MSUB as the console's adder gives it (fp::add), bit for bit. The adder keeps one bit of the smaller number below the
-+// last place of the larger one and drops the rest before it adds. For two numbers of one sign the cut of the exact sum is the same. For a
-+// difference it is not: every second one would come out one step too small. WRC: Rally Evolved lost a triangle of road that way.
-+// `c` is half the larger number's power of two. The last place of |small| + c is the adder's extra bit while |small| is below c, so adding
-+// and subtracting c drops what is behind it. From c on the smaller number has nothing behind that bit. Needs the body's rounding.
++// The sum of a MADD or MSUB as the console's adder gives it (fp::add), bit for bit. For two numbers of one sign the cut of the exact sum is
++// the same. For a difference it is not: every second one would come out one step too small, and WRC: Rally Evolved lost a triangle of road
++// that way.
++// The console's adder keeps one bit behind the last place of the larger number and drops the rest of the smaller one. vkeep gives what
++// it keeps of x beside y. c is half of y's power of two. While |x| is below c, the last place of |x| + c is that extra bit, so adding
++// and subtracting c drops what is behind it. From c on x has nothing behind it, and that includes every x that is the larger number.
++// The saturating subtraction makes c zero for a zero y. Both numbers go through it, which saves the wait for a comparison of the two.
++// Needs the body's rounding.
++PS2_VU_INLINE v4u vkeep(v4u x, v4u y) {
++    const v4u c = vopaque(__builtin_elementwise_sub_sat(y & 0x7F800000u, vsplat(0x00800000u)));
++    const v4u k = vsel(c, x, vsplat(0x80000000u));
++    return vsel(x, (v4u)(((v4f)x + (v4f)k) - (v4f)k), (v4u)(__builtin_elementwise_abs((v4f)x) < __builtin_elementwise_abs((v4f)k)));
++}
 +PS2_VU_INLINE v4u vsumd(v4u x, v4u y) {
-+    const v4u ax = x & 0x7FFFFFFFu, ay = y & 0x7FFFFFFFu;
-+    const v4u first = (v4u)((v4i)ax >= (v4i)ay);
-+    const v4u large = vsel(y, x, first), small = vsel(x, y, first);
-+    const v4u c = (large & 0x7F800000u) - 0x00800000u;
-+    const v4u k = c | (small & 0x80000000u);
-+    const v4u kept = (v4u)(((v4f)small + (v4f)k) - (v4f)k);
-+    return vopaque((v4u)((v4f)large + (v4f)vsel(small, kept, (v4u)((v4i)(small & 0x7FFFFFFFu) < (v4i)c))));
++#if defined(PS2_VU_CUT_SUMS)  // only to measure what exactness costs
++    return vopaque((v4u)((v4f)x + (v4f)y));
++#else
++    return vopaque((v4u)((v4f)vkeep(x, y) + (v4f)vkeep(y, x)));
++#endif
 +}
 +PS2_VU_INLINE v4u vdiffd(v4u x, v4u y) { return vsumd(x, y ^ 0x80000000u); }
 +PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vsumd(acc, vresult((v4f)a * (v4f)b)); }
@@ -719,7 +725,7 @@ index 5f6b831..f2faffa 100644
  // MXCSR as the caller of a program has it. Reading it (STMXCSR) costs far more than the instruction: it has to wait until every float
  // instruction before it has left the processor, and with the value coming out of it the program's own float instructions cannot start
  // before that either (measured on a Zen 3: about 50 cycles per program call, more than the late clean-up saves in a short program).
-@@ -1408,42 +1524,63 @@ PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vsubd(acc, vclamp_resul
+@@ -1408,42 +1530,63 @@ PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vsubd(acc, vclamp_resul
  // and nothing in the runtime touches MXCSR. Builds with assertions check it at every call. The six status bits are free for any
  // function to change, so putting old ones back is allowed. (A value of 0, every float exception switched on, is read every time.)
  inline constexpr unsigned kMxcsrStatus = 0x003Fu;
@@ -794,7 +800,7 @@ index 5f6b831..f2faffa 100644
  PS2_VU_INLINE v4u vclamp(v4u x) { return vfix(x); }
  PS2_VU_INLINE v4u vclamp_result(v4f x) { return vfix((v4u)x); }
  PS2_VU_INLINE v4u vflush_value(v4u x, v4u) { return x; }
-@@ -1455,14 +1592,45 @@ PS2_VU_INLINE v4u vqd(std::uint32_t q) { return vfix(vsplat(q)); }
+@@ -1455,14 +1598,45 @@ PS2_VU_INLINE v4u vqd(std::uint32_t q) { return vfix(vsplat(q)); }
  PS2_VU_INLINE v4u vaddd(v4u a, v4u b) { return vaddn(a, b); }
  PS2_VU_INLINE v4u vsubd(v4u a, v4u b) { return vsubn(a, b); }
  PS2_VU_INLINE v4u vmuld(v4u a, v4u b) { return vmuln(a, b); }
