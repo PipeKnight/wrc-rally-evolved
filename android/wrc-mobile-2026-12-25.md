@@ -133,6 +133,16 @@ These runs also corrected something: a picture after a left-out one is not alway
 
 The desktop's strip patch (`strip-blocks.patch`) is not taken: this renderer already decodes whole strips, and the drawing thread is not what holds the game back.
 
+### Speed patches of the desktop
+
+The desktop session offered its 31 speed patches. None is taken now:
+
+- Already here: the VU0 programs with four lanes, most of the vector thread's patches (in `vector-results.patch`), the search for the code window.
+- `upstream-packed-triplets`, `upstream-timer-wait` and `draw-shortcuts` apply and were tried together on Linux, fields 14300–14500, two runs each in the order old, new, new, old. RAM, guest cycles and five of five pictures are the same. The drawing thread took 11.3 ms per field in both, the game thread 11.9 without and 12.2 with them. Runs of the same program differ by more than that, so there is no gain to see.
+- `upstream-defer-copies` only does something with texture packs, which the app does not have.
+- `upstream-vu0-known-flushed` needs the whole game translated again. Not tried. It belongs to the next new translation.
+- `decode-index` and the strip patch only relieve the drawing thread and need porting. They wait until a phone run shows that this thread holds the game back.
+
 ## Known gaps
 
 - **Interpreted vector programs.** The stage made 2,587,980 interpreted VU1 calls with the recording from December 21. With 32 more programs it makes none, from the start to the result screen. Android has no live compiler, so an unknown program stays in the interpreter, and other rallies need their own. See [the other rallies](#the-first-stage-of-every-rally). The other stages, the other cars, rally cross and the test track are unknown.
