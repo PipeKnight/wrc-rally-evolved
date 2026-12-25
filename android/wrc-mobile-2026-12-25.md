@@ -65,14 +65,25 @@ A cold start without a card file, format with YES, one whole stage (Monte Carlo 
 
 The rewards room needs one more vector program (`0DF2C6686C0762A7_1300`, 271 in all): 222,084 interpreted calls became none, RAM and the three pictures compared are identical. The apps built so far have 270.
 
+### The question that starts on NO
+
+After the name the game asks a question that starts on NO: "Format now?" on a blank card, "Create profile?" on a formatted one. NO leads to "Retry save?", which starts on YES, and YES leads back to the question. A player who only confirms goes round in this loop. An earlier version of this record said the player would go on without saves. That needs NO in the second question too.
+
+- The app now makes a formatted card where none exists. It is byte for byte the card of the runtime's own tool, `mcformat.py`, and has no game data. A file, a backup or a card made beside it is never replaced. The first question is then "Create profile?".
+- The card alone does not end the loop, so the start screen says to choose YES until the card has a profile.
+- The menu buttons have L2 and R2 under L1 and R1. The name screen changes the letter case with L2.
+
+On Linux the changed driver started without a card file, made the card, saved the profile and drove the stage to its result (04:46.08). A cold start with that card shows the profile with 3 miles and 20 points. The Java side (the hint) has not been compiled yet.
+
+The desktop versions start with a blank card on Windows, Linux and macOS, so players meet the same loop there.
+
 ## Known gaps
+
 
 
 - **Interpreted vector programs.** The stage made 2,587,980 interpreted VU1 calls with the recording from December 21. With 32 more programs it makes none, from the start to the result screen. Android has no live compiler, so an unknown program stays in the interpreter, and other rallies need their own. See [the other rallies](#the-first-stage-of-every-rally). The other stages, the other cars, rally cross and the test track are unknown.
 - Three EE functions (`002F52D0`, `002FE1B0`, `002D5B10`) have no translation and run in the interpreter.
 - The emulator has no usable Vulkan for this renderer. wgpu leaves its adapter out. With `PS2_GPU_ANY=1`, lavapipe reports buffer limits of zero, and the attempt with SwiftShader ended with WSL out of memory. App checks there have to use the software renderer.
-- A new card is unformatted and the game's own prompt starts on NO. A player who confirms without looking has no saves.
-- The name screen toggles the letter case with L2. The touch layout for menus has no L2.
 - Seen on the emulator with the software renderer: choosing the CHD in the file picker, boot, name, format, main menu, leaving, and the second start with **Play**, after which the card is still formatted. Still to do in the app itself: a whole stage with its result, and the saved profile after a restart.
 
 ## To measure on a phone

@@ -140,6 +140,12 @@ public final class Driver extends Activity implements SurfaceHolder.Callback {
                         BuildDisc.ID + " · Europe · Your PS2 disc image\nExperimental build. Slowdowns and audio gaps are expected.");
         message.setPadding(dp(12), dp(8), dp(12), dp(8));
         menu.addView(message);
+        if (!saved(new File(getFilesDir(), "card.ps2"))) {
+            TextView first = label("To keep your progress: when the game first asks \u201cCreate profile?\u201d, it starts on NO.\n" +
+                                   "Choose YES with \u25c0 or \u25b6, then press \u2715.");
+            first.setPadding(dp(12), dp(8), dp(12), dp(8));
+            menu.addView(first);
+        }
         LinearLayout options = new LinearLayout(this), pictures = new LinearLayout(this);
         vulkan = option("Vulkan", true);
         racing = option("Racing triggers", false);
@@ -174,6 +180,13 @@ public final class Driver extends Activity implements SurfaceHolder.Callback {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(menu);
         root.addView(scroll, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+    }
+    /** Whether the game has written a profile to this card. Its folder there begins with the disc's ID. */
+    private static boolean saved(File card) {
+        try {
+            return new String(java.nio.file.Files.readAllBytes(card.toPath()), java.nio.charset.StandardCharsets.ISO_8859_1)
+                    .contains("BE" + BuildDisc.ID.replace('_', '-').replace(".", ""));   // BESCES-53247...
+        } catch (IOException e) { return false; }
     }
     /** The name of the disc chosen last time, or null when it is gone or may not be read any more. */
     private String remembered(String disc) {

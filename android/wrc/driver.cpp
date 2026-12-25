@@ -1,6 +1,7 @@
 #include "pad.hpp"
 #include "touch/android.hpp"
 #include "disc/open.hpp"
+#include "new_card.hpp"
 #include "ps2/disc.hpp"
 #include "gs/gpu/gpu.hpp"
 #include <aaudio/AAudio.h>
@@ -243,7 +244,11 @@ std::string play(JNIEnv *env, jclass activity, int fd, const std::string &card, 
 #ifdef BENCH
     if (auto own = bench::path("card"); !own.empty()) options.memcard_path = own;
     if (bench::value("no_card", 0)) options.memcard_path.clear();
+    if (!bench::value("blank_card", 0))          // a fixed clock gives the same card, and so the same RAM, every time
 #endif
+    if (!options.memcard_path.empty() &&
+        new_card::make(options.memcard_path, options.rtc_epoch ? std::time_t(options.rtc_epoch) : std::time(nullptr)))
+        __android_log_print(ANDROID_LOG_INFO, "Driver", "New memory card, formatted");
     uint32_t entry;
     if (!ps2::load_elf(elf, entry)) return "Cannot load the boot program.";
     ps2::boot(entry, {path});
