@@ -1,20 +1,35 @@
-Finished results for the compiled VU1 programs, on x86-64 and on AArch64.
+Finished and exact results for the compiled vector programs, on x86-64 and on AArch64.
 
 From ps2-native-recomp (MIT), https://github.com/exoteric33/ps2-native-recomp, Copyright (c) 2026 exoteric33:
   f440586 by AsuraSerph: the interpreter's step limit for compiled programs (#177)
   a1a9e66, d61e7af, 2470d12, 3f5fcda, e5ac5be by exoteric33: adds, subtracts and multiplies cut toward zero as on the console
   063afc9 by ripsnort: narrower JR flag guard (#242)
   dbe0662 by exoteric33: DIV in line
+  5ba139d, 98c8abc by AsuraSerph: VU0 programs work on four lanes at once and leave out flags that nothing reads
 From our desktop recomps: vu1-processor-cleanup and vu1-add-immediate-guard (WRC 3).
-New here: the AArch64 half. FPCR gets round toward zero and flush to zero, so a result needs no integer clean-up there either.
+New here:
+  The AArch64 half. FPCR gets round toward zero and flush to zero, so a result needs no integer clean-up there either.
+  The exact sum of MADD and MSUB (vsumd). The console's adder drops all but one bit of the smaller number before it adds. Cutting the exact
+  sum instead gets about half of the differences one step too small, and a triangle of road lost its upper layer that way.
 Left out: the divide flags (520d344) and the XGKICK delay (960f196). The first changes a header that the translated game code has
 compiled in, and this game already holds back its kicks (PS2_VU_DEFER_XGKICK).
 The vector programs must be compiled again with this generator.
 
 diff --git a/recomp/vurecomp_gen.cpp b/recomp/vurecomp_gen.cpp
-index 260eeeb..bb9b151 100644
+index 260eeeb..6b6c80c 100644
 --- a/recomp/vurecomp_gen.cpp
 +++ b/recomp/vurecomp_gen.cpp
+@@ -94,8 +94,8 @@ Upper upper(std::uint32_t hi, bool flags_live, bool exact = false, FlagMode mode
+         if (mode == kFlagsEnd) return std::format("fl.push_last<{}u, kSticky>({}); ", d, value);
+         return late_flags ? std::format("fl.push<{}u, kSticky>({}); ", d, value) : std::format("flags(r, {}, {}u); fl.set_mac(r.mac, r.status); ", value, d);
+     };
+-    // the flags of a site are written when it is live, and of a VU1 program also when it is dead (its sticky bits)
+-    const bool flags_out = flags_live || !exact;
++    // the flags of a site are written when it is live, and when it is dead its sticky bits (set_flags)
++    const bool flags_out = true;
+     const unsigned dest = (hi >> 21) & 15u, ft = (hi >> 16) & 31u, fs = (hi >> 11) & 31u, fd = (hi >> 6) & 31u, bc = hi & 3u;
+     const unsigned funct = hi & 63u;
+     enum Kind { Nop, Add, Sub, Madd, Msub, Max, Min, Mul, Abs, Ftoi, Itof, Clip, Opmula, Opmsub } kind = Nop;
 @@ -216,7 +216,8 @@ Upper upper(std::uint32_t hi, bool flags_live, bool exact = false, FlagMode mode
              nb = ft ? std::format("vsplat(n{}[{}])", ft, bc) : std::format("vsplat({})", vf(0, static_cast<int>(bc)));
              break;
@@ -25,7 +40,7 @@ index 260eeeb..bb9b151 100644
          }
          std::string ns = operand(fs);
          if (outer) {
-@@ -232,13 +233,23 @@ Upper upper(std::uint32_t hi, bool flags_live, bool exact = false, FlagMode mode
+@@ -232,14 +233,88 @@ Upper upper(std::uint32_t hi, bool flags_live, bool exact = false, FlagMode mode
          const auto vf0_operand = [&](bool second) { return second ? ((src == Vec || src == Bc) && !ft) : !fs; };
          // (vf00 as one of the two registers makes every lane constant, so the lanes written do not matter here.)
          const bool constant_lanes = vf0_operand(false) || vf0_operand(true);
@@ -39,22 +54,87 @@ index 260eeeb..bb9b151 100644
 +        // denormal x (an operand is only clamped, not flushed) would stay where the instruction leaves a zero. MADD and MSUB may fold
 +        // their product (what follows reads a denormal as zero), but the product itself is opaque then: 0 * 0 makes ACC - 0.
 +        const std::string rs = vf0_operand(false) ? std::format("vopaque({})", ns) : ns, rb = vf0_operand(true) ? std::format("vopaque({})", nb) : nb;
++        switch (kind) {
++        case Add: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} + (v4f){}); ", rs, rb) : std::format("const v4u uv = vaddd({}, {}); ", ns, nb); break;
++        case Sub: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} - (v4f){}); ", rs, rb) : std::format("const v4u uv = vsubd({}, {}); ", ns, nb); break;
++        case Mul:
++        case Opmula: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} * (v4f){}); ", rs, rb) : std::format("const v4u uv = vmuld({}, {}); ", ns, nb); break;
++        case Madd: u.pre += constant_lanes ? std::format("const v4u uv = vsumd(nacc, vopaque((v4u)((v4f){} * (v4f){}))); ", ns, nb) : std::format("const v4u uv = vmaddd(nacc, {}, {}); ", ns, nb); break;
++        default: u.pre += constant_lanes ? std::format("const v4u uv = vdiffd(nacc, vopaque((v4u)((v4f){} * (v4f){}))); ", ns, nb) : std::format("const v4u uv = vmsubd(nacc, {}, {}); ", ns, nb); break;
++        }
++    }
++    // The exact form (VU0) of ADD, SUB, MUL, MADD, MSUB, OPMULA and OPMSUB: all four lanes at once with the four-lane helpers of
++    // vu.hpp (vu::v4), which give the bits of fp::add/fp::mul for every lane they do not mark. A lane they mark (an exponent of 255
++    // as operand or result, the one product on the edge of underflow) sends the instruction to the scalar code below, on the operands
++    // read here, so the result is fp:: lane for lane either way. The store and the flags are the scalar form's.
++    if (arithmetic && exact && d != 0) {
++        std::string ns = vreg(fs), nb;
++        switch (src) {
++        case Vec: nb = vreg(ft); break;
++        case Bc: nb = std::format("vsplat({})", vf(ft, static_cast<int>(bc))); break;
++        case Q: nb = "vsplat(r.q)"; break;
++        default: nb = "vsplat(r.i)"; break;
++        }
++        if (outer) {
++            ns = std::format("vswz<1, 2, 0, 3>({})", ns);
++            nb = std::format("vswz<2, 0, 1, 3>({})", nb);
++        }
++        const bool with_acc = kind == Madd || kind == Msub || kind == Opmsub;
++        u.pre += std::format("const v4u us = {}, ut = {}; ", ns, nb);
++        if (with_acc) u.pre += "const v4u ua = vload(r.acc); ";
++        u.pre += "v4u ub{}; ";
++        std::string op;
          switch (kind) {
 -        case Add: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} + (v4f){}); ", ns, nb) : std::format("const v4u uv = vaddd({}, {}); ", ns, nb); break;
 -        case Sub: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} - (v4f){}); ", ns, nb) : std::format("const v4u uv = vsubd({}, {}); ", ns, nb); break;
-+        case Add: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} + (v4f){}); ", rs, rb) : std::format("const v4u uv = vaddd({}, {}); ", ns, nb); break;
-+        case Sub: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} - (v4f){}); ", rs, rb) : std::format("const v4u uv = vsubd({}, {}); ", ns, nb); break;
++        case Add: op = "vu::v4::add(us, ut, ub)"; break;
++        case Sub: op = "vu::v4::sub(us, ut, ub)"; break;
          case Mul:
 -        case Opmula: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} * (v4f){}); ", ns, nb) : std::format("const v4u uv = vmuld({}, {}); ", ns, nb); break;
 -        case Madd: u.pre += constant_lanes ? std::format("const v4u uv = vaddd(nacc, (v4u)((v4f){} * (v4f){})); ", ns, nb) : std::format("const v4u uv = vmaddd(nacc, {}, {}); ", ns, nb); break;
 -        default: u.pre += constant_lanes ? std::format("const v4u uv = vsubd(nacc, (v4u)((v4f){} * (v4f){})); ", ns, nb) : std::format("const v4u uv = vmsubd(nacc, {}, {}); ", ns, nb); break;
-+        case Opmula: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} * (v4f){}); ", rs, rb) : std::format("const v4u uv = vmuld({}, {}); ", ns, nb); break;
-+        case Madd: u.pre += constant_lanes ? std::format("const v4u uv = vaddd(nacc, vopaque((v4u)((v4f){} * (v4f){}))); ", ns, nb) : std::format("const v4u uv = vmaddd(nacc, {}, {}); ", ns, nb); break;
-+        default: u.pre += constant_lanes ? std::format("const v4u uv = vsubd(nacc, vopaque((v4u)((v4f){} * (v4f){}))); ", ns, nb) : std::format("const v4u uv = vmsubd(nacc, {}, {}); ", ns, nb); break;
++        case Opmula: op = "vu::v4::mul(us, ut, ub)"; break;
++        case Madd: op = "vu::v4::madd(ua, us, ut, ub)"; break;
++        default: op = "vu::v4::msub(ua, us, ut, ub)"; break;
++        }
++        u.pre += std::format("v4u uv = {}; ", op);
++        std::string slow;
++        for (int i = 0; i < 4; ++i) {
++            if (!lane(d, i)) continue;
++            std::string e;
++            switch (kind) {
++            case Add: e = std::format("fp::add(us[{0}], ut[{0}])", i); break;
++            case Sub: e = std::format("fp::sub(us[{0}], ut[{0}])", i); break;
++            case Mul:
++            case Opmula: e = std::format("fp::mul(us[{0}], ut[{0}])", i); break;
++            case Madd: e = std::format("fp::add(ua[{0}], fp::mul(us[{0}], ut[{0}]))", i); break;
++            default: e = std::format("fp::sub(ua[{0}], fp::mul(us[{0}], ut[{0}]))", i); break;
++            }
++            slow += std::format("uv[{}] = {}; ", i, e);
++        }
++        u.pre += std::format("const bool uslow = __builtin_expect(vu::v4::tops(ub & {}) != 0u, 0); if (uslow) {{ {}}} ", lane_mask(d), slow);
++        // The flags of a dead site (nothing reads its MAC or low status bits) are only its sticky status bits. A result of the
++        // four-lane helpers has no exponent of 255, so of those it can only add the sticky zero and sign bits (0xC0): once the status
++        // holds both, as it does in nearly every call, there is nothing to add. A result from fp:: above can set the sticky overflow bit
++        // too, so after it the site always does its sticky work.
++        const auto lane_flags = [&]() {
++            if (flags_live || late_flags) return set_flags("uv", d);
++            return std::format("if (__builtin_expect(uslow || (r.status & 0xC0u) != 0xC0u, 0)) {}", set_flags("uv", d));
++        };
++        if (target == 0) {
++            u.post = "{ " + lane_flags() + "} ";
++            u.sets_flags = true;
++            return u;
          }
++        if (d == 0xF) u.post += std::format("vstore({}, uv); ", dst);
++        else u.post += std::format("vstore({0}, vsel(vload({0}), uv, {1})); ", dst, lane_mask(d));
++        u.sets_flags = flags;
++        if (flags && flags_out) u.post += lane_flags();
++        return u;
      }
      if (vector) {
-@@ -538,6 +549,23 @@ Lower lower(std::uint32_t w, std::uint32_t pc, std::uint32_t code_mask = kMask,
+         std::string vb;
+@@ -538,6 +613,23 @@ Lower lower(std::uint32_t w, std::uint32_t pc, std::uint32_t code_mask = kMask,
  }
  
  bool upper_sets_flags(std::uint32_t hi) { return upper(hi, true).sets_flags; }
@@ -78,7 +158,7 @@ index 260eeeb..bb9b151 100644
  
  void replace_all(std::string &s, const std::string &from, const std::string &to) {
      for (std::size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + to.size())) s.replace(at, from.size(), to);
-@@ -561,6 +589,7 @@ std::string local_vi(std::string o) {
+@@ -561,6 +653,7 @@ std::string local_vi(std::string o) {
      if (!sync.empty()) {
          replace_all(o, "vu::interpret(", sync + "vu::interpret(");
          replace_all(o, "r.tpc = ", sync + "r.tpc = ");
@@ -86,7 +166,18 @@ index 260eeeb..bb9b151 100644
      }
      return o;
  }
-@@ -735,6 +764,65 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+@@ -706,7 +799,9 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+     if (!plan.ok) return {};
+     std::set<std::uint32_t> in(pcs.begin(), pcs.end());
+     std::map<std::uint32_t, Lower> lowers;
+-    bool any_status = p.unit == 0, any_flags = false, any_q = false, any_status_low = false;
++    // A VU0 program's MAC and status are read by the EE after it: every way out counts as a reader in live_in below, so the last flag
++    // sites before an end stay live; the others only add their sticky bits, as in a VU1 program.
++    bool any_status = false, any_flags = false, any_q = false, any_status_low = false;
+     for (std::uint32_t pc : pcs) {
+         const std::uint32_t lo = word(p.code, pc), hi = word(p.code, pc + 4);
+         // A synchronous compiled call cannot hand execution back to the EE mid-program.
+@@ -735,6 +830,65 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
          }
          return s;
      };
@@ -152,7 +243,7 @@ index 260eeeb..bb9b151 100644
      for (std::uint32_t pc : pcs) live_in[pc] = false;
      for (bool changed = true; changed;) {
          changed = false;
-@@ -820,36 +908,22 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+@@ -820,36 +974,22 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
          Lanes observed{}, kill{}, gen{};
          bool stops = false;
      };
@@ -201,7 +292,7 @@ index 260eeeb..bb9b151 100644
      bool any_arith = false;
      std::map<std::uint32_t, Effect> effect;
      std::map<std::uint32_t, Lanes> a_in, a_out, raw_live;
-@@ -982,9 +1056,9 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+@@ -982,9 +1122,9 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
      // the function stay as they are: the code is the same, only where it stands differs. VU0 programs keep their addresses.
      const bool moved = p.unit == 1;
      const auto addr = [&](std::uint32_t a) { return moved ? std::format("(({}u + sh) & {}u)", a, kMask) : std::format("{}u", a); };
@@ -214,7 +305,7 @@ index 260eeeb..bb9b151 100644
      const std::string head = !lazy ? std::format("void {}(Vu0Regs &r, std::uint8_t *mem) {{\n", name)
                               : any_arith ? std::format("PS2_VU_BODY void {}_b(Vu0Regs &r, std::uint8_t *mem, VuDaz &daz, std::uint32_t &hop) {{\n    (void)daz;\n", name)
                                           : std::format("static inline __attribute__((always_inline)) void {}_b(Vu0Regs &r, std::uint8_t *mem, std::uint32_t &hop) {{\n", name);
-@@ -1003,7 +1077,25 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+@@ -1003,7 +1143,25 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
      // games every call starts so).
      std::string o = head + std::string(late_flags ? "    FlagPipeV fl;\n" : "    FlagPipe fl;\n") + std::string("    fl.start(r);\n    bool pend = false, pendj = false, ending = false;\n    std::uint32_t jpc = 0;\n    (void)pend;\n    (void)pendj;\n    (void)ending;\n    (void)jpc;\n") +
                      (moved ? std::format("    const std::uint32_t sh = (vu::entry() - {}u) & {}u;\n    (void)sh;\n", p.entry & kMask, kMask) : std::string());
@@ -241,7 +332,7 @@ index 260eeeb..bb9b151 100644
      if (dyn) o += "    const Vu0Regs saved = r;\n    std::uint8_t saved_mem[4096];\n    std::memcpy(saved_mem, mem, sizeof saved_mem);\n";
      if (!delay.empty()) o += "    std::uint16_t bk = 0, next_bk = 0;\n    unsigned bi = 0;\n    (void)bk;\n    (void)next_bk;\n    (void)bi;\n";
      // An instruction whose stall depends on the path that led to it reads the pipeline state index `st` the edges set.
-@@ -1044,6 +1136,8 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+@@ -1044,6 +1202,8 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
          if (const auto kb = keep_bk.find(pc); kb != keep_bk.end()) body += std::format("next_bk = r.vi[{}]; ", kb->second);
          body += u.pre;
          std::string lcode = l.code;
@@ -250,7 +341,7 @@ index 260eeeb..bb9b151 100644
          if (const auto d = delay.find(pc); d != delay.end()) {
              for (int reg = 1; reg < 16; ++reg) {
                  if (d->second == 2) replace_all(lcode, std::format("r.vi[{}]", reg), std::format("(bi == {} ? bk : r.vi[{}])", reg, reg));
-@@ -1117,7 +1211,18 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+@@ -1117,7 +1277,18 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
                  const std::string tpc = pl.branch ? std::format("pend ? {} : {}", addr(pl.target & kMask), after) : pl.jump ? "pendj ? jpc : " + after : after;
                  o += std::format("    if (ending) {{ {}r.tpc = {}; return; }}\n", leave(pc), tpc);
              }
@@ -270,7 +361,7 @@ index 260eeeb..bb9b151 100644
              if (pl.jump && dyn) {
                  // a call or a return (vu0_calls above): the targets this function knows, else the whole program in the interpreter
                  o += "    if (pendj) {\n        pendj = false;\n        switch (jpc) {\n";
-@@ -1135,6 +1240,15 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+@@ -1135,6 +1306,15 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
          else if (const std::string e = meet(pc, next) + edge(next); !e.empty()) o += "    " + e + "\n";
      }
      if (dyn) o += std::format("bail:\n    r = saved;\n    std::memcpy(mem, saved_mem, sizeof saved_mem);\n    vu::vu0_restart({}u);\n    return;\n", p.entry & kMask);
@@ -286,7 +377,7 @@ index 260eeeb..bb9b151 100644
      o += "dispatch:\n    vu::interpret(1, jpc);\n    return;\n}\n\n";
      // A FlagPipeV program with a flag site: its body becomes a template on kSticky (see above), the copy with kSticky true is called
      // through a cold function of its own (_c), so the copy that runs stays as small as the body was without the sticky work.
-@@ -1144,10 +1258,12 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+@@ -1144,10 +1324,12 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
          // outside the program) leaves the MAC and status in the registers
          replace_all(o, "vu::interpret(", "fl.finish(r); vu::interpret(");
          replace_all(o, "r.tpc = ", "fl.finish(r); r.tpc = ");
@@ -299,7 +390,7 @@ index 260eeeb..bb9b151 100644
      }
      if (p.unit == 0) {
          replace_all(o, "qword(mem,", "qword<255u>(mem,");
-@@ -1157,7 +1273,7 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+@@ -1157,7 +1339,7 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
      // Keep VI state in the register file for VU0 early-stop/budget exits.
      if (p.unit == 0) return o;
      if (!lazy) {
@@ -308,16 +399,16 @@ index 260eeeb..bb9b151 100644
          for (const auto &[from, to] : std::initializer_list<std::pair<const char *, const char *>>{
                   {"vaddd(", "vaddn("}, {"vsubd(", "vsubn("}, {"vmuld(", "vmuln("}, {"vmaddd(", "vmaddn("}, {"vmsubd(", "vmsubn("}, {"vshadow(", "vshadow_eager("}, {"vqd(", "vqd_eager("}})
              replace_all(o, from, to);
-@@ -1197,7 +1313,7 @@ namespace ps2::vurecomp {
+@@ -1197,7 +1379,7 @@ namespace ps2::vurecomp {
  // are then left alone and built again (vu_live.cpp). 16: VU1 programs keyed by program_key_moved, with the shift `sh` in them.
  // 17: a read of Q decided from the program's own pairs only (q_read_kind with the entry), so one key always means one result.
  // 19: VU0 programs that poll the EE in a branch to themselves are built to park there and go on at the CTC2 (#152).
 -const char *const kGeneratorVersion = "vurecomp 19";
-+const char *const kGeneratorVersion = "vurecomp 26h";
++const char *const kGeneratorVersion = "vurecomp 28h";
  
  // The key a program is built and found under, worked out from its code: VU0 keeps program_key (the address counts), VU1 has program_key_moved
  // (the same code at any address is one program). A recording of the old kind (VU1, its name holds a key that counted the address) is a
-@@ -1340,6 +1456,7 @@ ps2::vu::LiveHost g_host;
+@@ -1340,6 +1522,7 @@ ps2::vu::LiveHost g_host;
  }}
  
  namespace ps2::vu {{
@@ -325,7 +416,7 @@ index 260eeeb..bb9b151 100644
  void interpret(int unit, std::uint32_t pc) {{ g_host.interpret(unit, pc); }}
  void kick(int unit, std::uint32_t address) {{ g_host.kick(unit, address); }}
  std::uint32_t top() {{ return g_host.top(); }}
-@@ -1351,6 +1468,7 @@ PS2_LIVE_EXPORT std::uint64_t ps2_vu_live_stamp() {{ return 0x{:016X}ull; }}
+@@ -1351,6 +1534,7 @@ PS2_LIVE_EXPORT std::uint64_t ps2_vu_live_stamp() {{ return 0x{:016X}ull; }}
  
  PS2_LIVE_EXPORT const ps2::vu::Program *ps2_vu_live_init(const ps2::vu::LiveHost *host, std::uint32_t *count) {{
      g_host = *host;
@@ -335,10 +426,10 @@ index 260eeeb..bb9b151 100644
  }}
 diff --git a/runtime/include/ps2/vu_cut.hpp b/runtime/include/ps2/vu_cut.hpp
 new file mode 100644
-index 0000000..274df44
+index 0000000..6bd7037
 --- /dev/null
 +++ b/runtime/include/ps2/vu_cut.hpp
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,60 @@
 +#pragma once
 +// The fast VU interpreter's add, subtract and multiply, cut toward zero as the console cuts them, to the same bits as the compiled VU1
 +// programs, whose body runs with the rounding control of MXCSR set that way (ps2/vu_ops.hpp, "The rounding"; issue #128).
@@ -346,10 +437,13 @@ index 0000000..274df44
 +// two-sum of Knuth) tells whether it was rounded away from zero, and then it steps one unit back. A product of two floats is exact as a
 +// double; cut to float the same way. An infinite sum (an overflow) is left to the caller's clean-up, which makes it the largest float, as
 +// cutting would; an infinite product becomes the largest float here. Checked without a game by tests/test_vu_round.cpp.
++#include <bit>
 +#include <cmath>
 +#include <cstdint>
 +#include <cstring>
 +#include <limits>
++
++#include "ps2/fpu.hpp"
 +
 +namespace ps2::vucut {
 +
@@ -383,6 +477,10 @@ index 0000000..274df44
 +
 +inline float sub_cut(float a, float b) { return add_cut(a, -b); }
 +
++// The sum of a MADD or MSUB: the console's adder itself (vsumd in ps2/vu_ops.hpp, the same for four numbers).
++inline float add_exact(float a, float b) { return std::bit_cast<float>(fp::add(std::bit_cast<std::uint32_t>(a), std::bit_cast<std::uint32_t>(b))); }
++inline float sub_exact(float a, float b) { return add_exact(a, -b); }
++
 +inline float mul_cut(float a, float b) {
 +    const double d = static_cast<double>(a) * static_cast<double>(b);
 +    const float p = static_cast<float>(d);
@@ -393,7 +491,7 @@ index 0000000..274df44
 +
 +}  // namespace ps2::vucut
 diff --git a/runtime/include/ps2/vu_ops.hpp b/runtime/include/ps2/vu_ops.hpp
-index 5f6b831..502a86c 100644
+index 5f6b831..f2faffa 100644
 --- a/runtime/include/ps2/vu_ops.hpp
 +++ b/runtime/include/ps2/vu_ops.hpp
 @@ -12,9 +12,12 @@
@@ -552,7 +650,7 @@ index 5f6b831..502a86c 100644
  // The second half done by the processor itself, where the generator knows the "denormals are zero" bit is set (`daz_in`): a
  // multiply by one reads a denormal as the zero with its sign it stands for and gives that zero; every other number comes out as
  // it went in (a multiply by one is exact, and the value is never a NaN or an infinity: the lanes flushed hold results of vclamp_result
-@@ -1391,14 +1459,47 @@ PS2_VU_INLINE void vflush(Reg128 &r, v4u lanes) { vstore(r, vflush_value(vload(r
+@@ -1391,14 +1459,62 @@ PS2_VU_INLINE void vflush(Reg128 &r, v4u lanes) { vstore(r, vflush_value(vload(r
  // compiler would drop the multiply. vflush_mul_value(x, lanes) is vflush_value(x, lanes) on every input whose exponent is not 255,
  // with the bit set (tests/test_vu_cleanup.cpp).
  PS2_VU_INLINE v4u vflush_mul_value(v4u x, v4u lanes) { return vsel(x, (v4u)((v4f)x * (v4f)vopaque(vsplat(0x3F800000u))), lanes); }
@@ -576,8 +674,23 @@ index 5f6b831..502a86c 100644
 +PS2_VU_INLINE v4u vaddd(v4u a, v4u b) { return vopaque(vresult((v4f)a + (v4f)b)); }
 +PS2_VU_INLINE v4u vsubd(v4u a, v4u b) { return vopaque(vresult((v4f)a - (v4f)b)); }
 +PS2_VU_INLINE v4u vmuld(v4u a, v4u b) { return vopaque(vresult((v4f)a * (v4f)b)); }
-+PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vaddd(acc, vresult((v4f)a * (v4f)b)); }
-+PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vsubd(acc, vresult((v4f)a * (v4f)b)); }
++// The sum of a MADD or MSUB as the console's adder gives it (fp::add), bit for bit. The adder keeps one bit of the smaller number below the
++// last place of the larger one and drops the rest before it adds. For two numbers of one sign the cut of the exact sum is the same. For a
++// difference it is not: every second one would come out one step too small. WRC: Rally Evolved lost a triangle of road that way.
++// `c` is half the larger number's power of two. The last place of |small| + c is the adder's extra bit while |small| is below c, so adding
++// and subtracting c drops what is behind it. From c on the smaller number has nothing behind that bit. Needs the body's rounding.
++PS2_VU_INLINE v4u vsumd(v4u x, v4u y) {
++    const v4u ax = x & 0x7FFFFFFFu, ay = y & 0x7FFFFFFFu;
++    const v4u first = (v4u)((v4i)ax >= (v4i)ay);
++    const v4u large = vsel(y, x, first), small = vsel(x, y, first);
++    const v4u c = (large & 0x7F800000u) - 0x00800000u;
++    const v4u k = c | (small & 0x80000000u);
++    const v4u kept = (v4u)(((v4f)small + (v4f)k) - (v4f)k);
++    return vopaque((v4u)((v4f)large + (v4f)vsel(small, kept, (v4u)((v4i)(small & 0x7FFFFFFFu) < (v4i)c))));
++}
++PS2_VU_INLINE v4u vdiffd(v4u x, v4u y) { return vsumd(x, y ^ 0x80000000u); }
++PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vsumd(acc, vresult((v4f)a * (v4f)b)); }
++PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vdiffd(acc, vresult((v4f)a * (v4f)b)); }
 +// DIV in a body, at a pair where MXCSR is the body's for certain (the generator's `daz_in`): the processor's own single-precision
 +// divide, a few instructions in line instead of the call to vu::div (the biggest single piece of the vector-unit thread in the
 +// God of War fights: about 12 %). With the rounding toward zero, the quotient of two normal numbers comes out cut to 24 bits, as
@@ -606,7 +719,7 @@ index 5f6b831..502a86c 100644
  // MXCSR as the caller of a program has it. Reading it (STMXCSR) costs far more than the instruction: it has to wait until every float
  // instruction before it has left the processor, and with the value coming out of it the program's own float instructions cannot start
  // before that either (measured on a Zen 3: about 50 cycles per program call, more than the late clean-up saves in a short program).
-@@ -1408,42 +1509,63 @@ PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vsubd(acc, vclamp_resul
+@@ -1408,42 +1524,63 @@ PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vsubd(acc, vclamp_resul
  // and nothing in the runtime touches MXCSR. Builds with assertions check it at every call. The six status bits are free for any
  // function to change, so putting old ones back is allowed. (A value of 0, every float exception switched on, is read every time.)
  inline constexpr unsigned kMxcsrStatus = 0x003Fu;
@@ -681,10 +794,16 @@ index 5f6b831..502a86c 100644
  PS2_VU_INLINE v4u vclamp(v4u x) { return vfix(x); }
  PS2_VU_INLINE v4u vclamp_result(v4f x) { return vfix((v4u)x); }
  PS2_VU_INLINE v4u vflush_value(v4u x, v4u) { return x; }
-@@ -1457,12 +1579,41 @@ PS2_VU_INLINE v4u vsubd(v4u a, v4u b) { return vsubn(a, b); }
+@@ -1455,14 +1592,45 @@ PS2_VU_INLINE v4u vqd(std::uint32_t q) { return vfix(vsplat(q)); }
+ PS2_VU_INLINE v4u vaddd(v4u a, v4u b) { return vaddn(a, b); }
+ PS2_VU_INLINE v4u vsubd(v4u a, v4u b) { return vsubn(a, b); }
  PS2_VU_INLINE v4u vmuld(v4u a, v4u b) { return vmuln(a, b); }
- PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vmaddn(acc, a, b); }
- PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vmsubn(acc, a, b); }
+-PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vmaddn(acc, a, b); }
+-PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vmsubn(acc, a, b); }
++PS2_VU_INLINE v4u vsumd(v4u x, v4u y) { return vfix(v4u{fp::add(x[0], y[0]), fp::add(x[1], y[1]), fp::add(x[2], y[2]), fp::add(x[3], y[3])}); }
++PS2_VU_INLINE v4u vdiffd(v4u x, v4u y) { return vsumd(x, y ^ 0x80000000u); }
++PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vsumd(acc, vmuln(a, b)); }
++PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vdiffd(acc, vmuln(a, b)); }
 +PS2_VU_INLINE void vdivz(Vu0Regs &r, std::uint32_t s, std::uint32_t t) { vu::div(r, s, t); }  // no rounding control to rely on
 +// No DAZ here, but the same rounding as above: toward zero for the body, the caller's (round to nearest, which nothing in the runtime
 +// changes) for XGKICK and the elementary-function unit. Through <cfenv>, which also reaches the rounding mode of other processors.
@@ -820,7 +939,7 @@ index c20c36e..bc49a28 100644
      const Program *table = init(&host, &n);
      std::lock_guard lock(g->mutex);
 diff --git a/runtime/src/vu_micro.cpp b/runtime/src/vu_micro.cpp
-index e1366e5..02e77cf 100644
+index e1366e5..0be6d33 100644
 --- a/runtime/src/vu_micro.cpp
 +++ b/runtime/src/vu_micro.cpp
 @@ -9,6 +9,7 @@
@@ -875,9 +994,9 @@ index e1366e5..02e77cf 100644
 -        o.value.w[0] = fout(fin(r.acc.w[0]) - norm(fin(s.w[1]) * fin(t.w[2])));
 -        o.value.w[1] = fout(fin(r.acc.w[1]) - norm(fin(s.w[2]) * fin(t.w[0])));
 -        o.value.w[2] = fout(fin(r.acc.w[2]) - norm(fin(s.w[0]) * fin(t.w[1])));
-+        o.value.w[0] = fout(sub_cut(fin(r.acc.w[0]), norm(mul_cut(fin(s.w[1]), fin(t.w[2])))));
-+        o.value.w[1] = fout(sub_cut(fin(r.acc.w[1]), norm(mul_cut(fin(s.w[2]), fin(t.w[0])))));
-+        o.value.w[2] = fout(sub_cut(fin(r.acc.w[2]), norm(mul_cut(fin(s.w[0]), fin(t.w[1])))));
++        o.value.w[0] = fout(vucut::sub_exact(fin(r.acc.w[0]), norm(mul_cut(fin(s.w[1]), fin(t.w[2])))));
++        o.value.w[1] = fout(vucut::sub_exact(fin(r.acc.w[1]), norm(mul_cut(fin(s.w[2]), fin(t.w[0])))));
++        o.value.w[2] = fout(vucut::sub_exact(fin(r.acc.w[2]), norm(mul_cut(fin(s.w[0]), fin(t.w[1])))));
          return;
      default: break;
      }
@@ -893,8 +1012,8 @@ index e1366e5..02e77cf 100644
 +    case kAdd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(add_cut(d.source == kI ? vucut::guard(fin(s.w[i]), fin(b[i])) : fin(s.w[i]), fin(b[i]))); break;
 +    case kSub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(sub_cut(d.source == kI ? vucut::guard(fin(s.w[i]), fin(b[i])) : fin(s.w[i]), fin(b[i]))); break;
 +    case kMul: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(mul_cut(fin(s.w[i]), fin(b[i]))); break;
-+    case kMadd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(add_cut(fin(r.acc.w[i]), norm(mul_cut(fin(s.w[i]), fin(b[i]))))); break;
-+    case kMsub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(sub_cut(fin(r.acc.w[i]), norm(mul_cut(fin(s.w[i]), fin(b[i]))))); break;
++    case kMadd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(vucut::add_exact(fin(r.acc.w[i]), norm(mul_cut(fin(s.w[i]), fin(b[i]))))); break;
++    case kMsub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(vucut::sub_exact(fin(r.acc.w[i]), norm(mul_cut(fin(s.w[i]), fin(b[i]))))); break;
      case kMax: for (int i = 0; i < 4; ++i) o.value.w[i] = fp::max(s.w[i], b[i]); break;
      case kMin: for (int i = 0; i < 4; ++i) o.value.w[i] = fp::min(s.w[i], b[i]); break;
      default: break;
@@ -1002,7 +1121,7 @@ index e1366e5..02e77cf 100644
      for (int qw = 0; qw < 1024; ++qw) {
          float v[4];
 diff --git a/tests/test_vu_cleanup.cpp b/tests/test_vu_cleanup.cpp
-index d29b28a..b8410fd 100644
+index d29b28a..1c82fb2 100644
 --- a/tests/test_vu_cleanup.cpp
 +++ b/tests/test_vu_cleanup.cpp
 @@ -6,12 +6,15 @@
@@ -1022,7 +1141,32 @@ index d29b28a..b8410fd 100644
  // Build and run: c++ -std=c++20 -O2 -msse4.1 -Iruntime/include tests/test_vu_cleanup.cpp -o t && ./t     (or: ninja ps2vucleanuptest)
  // Without SSE4.1 the late helpers are the old ones and the test only shows that; it says which of the two it ran.
  #include "ps2/vu_ops.hpp"
-@@ -73,7 +76,6 @@ __attribute__((noinline)) void eager(const std::uint32_t *a, const std::uint32_t
+@@ -52,6 +55,9 @@ void take_flags(Out &o, int i, v4u unflushed) {
+     o.status[i] = r.status;
+ }
+ 
++// The sum of a MADD or MSUB as the console's adder gives it.
++v4u console(v4u x, v4u y) { return vfix(v4u{fp::add(x[0], y[0]), fp::add(x[1], y[1]), fp::add(x[2], y[2]), fp::add(x[3], y[3])}); }
++
+ // The old way: every operand cleaned, every result cleaned at once. Runs with the default MXCSR.
+ __attribute__((noinline)) void eager(const std::uint32_t *a, const std::uint32_t *b, const std::uint32_t *c, Out *out, std::size_t quads) {
+     for (std::size_t i = 0; i < quads; ++i) {
+@@ -60,11 +66,11 @@ __attribute__((noinline)) void eager(const std::uint32_t *a, const std::uint32_t
+         o.value[0] = vadd(A, B);
+         o.value[1] = vsub(A, B);
+         o.value[2] = vmul(A, B);
+-        o.value[3] = vmadd(C, A, B);
+-        o.value[4] = vmsub(C, A, B);
++        o.value[3] = console(vfix(C), vmul(A, B));
++        o.value[4] = console(vfix(C), vmul(A, B) ^ 0x80000000u);
+         o.value[5] = vmul(o.value[0], C);
+         o.value[6] = vadd(o.value[2], C);
+-        o.value[7] = vmadd(o.value[1], o.value[2], C);
++        o.value[7] = console(o.value[1], vmul(o.value[2], C));
+         o.value[8] = vsubn(vfix(A), vfix(vsplat(c[i * 4])));
+         for (int k = 0; k < kResults; ++k) take_flags(o, k, o.value[k]);
+     }
+@@ -73,7 +79,6 @@ __attribute__((noinline)) void eager(const std::uint32_t *a, const std::uint32_t
  // The late way, as the generated code does it. The caller has set "denormals are zero".
  __attribute__((noinline)) void late(const std::uint32_t *a, const std::uint32_t *b, const std::uint32_t *c, Out *out, std::size_t quads) {
      Reg128 ra, rb, rc;
@@ -1030,7 +1174,7 @@ index d29b28a..b8410fd 100644
      for (std::size_t i = 0; i < quads; ++i) {
          std::memcpy(&ra, a + i * 4, 16);
          std::memcpy(&rb, b + i * 4, 16);
-@@ -92,7 +94,7 @@ __attribute__((noinline)) void late(const std::uint32_t *a, const std::uint32_t
+@@ -92,7 +97,7 @@ __attribute__((noinline)) void late(const std::uint32_t *a, const std::uint32_t
          Out &o = out[i];
          for (int k = 0; k < kResults; ++k) {
              take_flags(o, k, v[k]);
@@ -1039,7 +1183,7 @@ index d29b28a..b8410fd 100644
          }
      }
  }
-@@ -100,7 +102,17 @@ __attribute__((noinline)) void late(const std::uint32_t *a, const std::uint32_t
+@@ -100,7 +105,17 @@ __attribute__((noinline)) void late(const std::uint32_t *a, const std::uint32_t
  int compare(const char *what, const std::vector<std::uint32_t> &a, const std::vector<std::uint32_t> &b, const std::vector<std::uint32_t> &c) {
      const std::size_t quads = a.size() / 4;
      std::vector<Out> want(quads), got(quads);
@@ -1058,7 +1202,7 @@ index d29b28a..b8410fd 100644
      {
          VuDaz daz;
          late(a.data(), b.data(), c.data(), got.data(), quads);
-@@ -175,6 +187,60 @@ int clamp_of_results() {
+@@ -175,6 +190,60 @@ int clamp_of_results() {
      return clamp_of_results_body();
  }
  
@@ -1119,7 +1263,7 @@ index d29b28a..b8410fd 100644
  int main() {
      int bad = 0;
      std::printf("the late clean-up is %s in this build\n", PS2_VU_DAZ ? "on (SSE4.1, denormals are zero)" : "off (the old functions)");
-@@ -189,9 +255,11 @@ int main() {
+@@ -189,9 +258,11 @@ int main() {
              const v4u want = vfix_generic(v), clamped = vclamp(v);
              if (!same(vflush_value(clamped, all), want)) ++wrong;
  #if PS2_VU_DAZ
@@ -1131,7 +1275,7 @@ index d29b28a..b8410fd 100644
              // the second half only touches the lanes it is told to
              if (!same(vflush_value(clamped, none), clamped)) ++wrong;
              if (!same(vflush_value(clamped, xz), (want & xz) | (clamped & ~xz))) ++wrong;
-@@ -275,6 +343,7 @@ int main() {
+@@ -275,6 +346,7 @@ int main() {
          }
          bad += compare("random bit patterns", a, b, c);
      }
@@ -1439,4 +1583,56 @@ index 0000000..938960b
 +    }
 +    std::printf("all passed\n");
 +    return 0;
++}
+diff --git a/tests/test_vu_sum.cpp b/tests/test_vu_sum.cpp
+new file mode 100644
+index 0000000..3871a08
+--- /dev/null
++++ b/tests/test_vu_sum.cpp
+@@ -0,0 +1,46 @@
++// The sum of the compiled MADD and MSUB (vsumd, vdiffd) against the console's adder in whole numbers (fp::add), lane by lane.
++#include "ps2/vu_ops.hpp"
++
++#include <cstdio>
++#include <random>
++
++using namespace ps2;
++using namespace ps2::vuops;
++
++static std::mt19937 rng(20261225);
++static std::uint32_t number(int kind) {
++    const std::uint32_t r = rng();
++    static constexpr std::uint32_t exponents[] = {0, 1, 2, 3, 24, 25, 26, 126, 127, 128, 150, 151, 152, 252, 253, 254};
++    const std::uint32_t mantissa = (r >> 8 & 3) == 0 ? 0u : (r >> 8 & 3) == 1 ? 0x7FFFFFu : r >> 9;
++    if (kind == 0) return (r & 0x80000000u) | exponents[r & 15] << 23 | mantissa;
++    if (kind == 1) return (r & 0x80000000u) | (100u + (r & 31)) << 23 | (rng() & 0x7FFFFFu);   // near each other: every distance up to 31
++    return vfix(vsplat(r))[0];
++}
++
++__attribute__((noinline)) static v4u sum(v4u a, v4u b) { return vsumd(a, b); }
++__attribute__((noinline)) static v4u difference(v4u a, v4u b) { return vdiffd(a, b); }
++
++int main() {
++    long wrong = 0, cut = 0, cases = 0;
++    for (int kind = 0; kind < 3; ++kind)
++        for (int n = 0; n < 1500000; ++n) {
++            v4u a{}, b{};
++            for (int i = 0; i < 4; ++i) a[i] = number(kind), b[i] = number(kind);
++            a = vfix(a), b = vfix(b);
++            v4u s, d, plain;
++            {
++                VuDaz daz;
++                s = sum(a, b), d = difference(a, b), plain = vaddd(a, b);
++            }
++            for (int i = 0; i < 4; ++i) {
++                const std::uint32_t want = vfix(vsplat(fp::add(a[i], b[i])))[0], less = vfix(vsplat(fp::sub(a[i], b[i])))[0];
++                ++cases;
++                cut += plain[i] != want;
++                if (s[i] != want || d[i] != less) {
++                    if (wrong++ < 10) std::printf("%08X %08X: sum %08X, console %08X; difference %08X, console %08X\n", a[i], b[i], s[i], want, d[i], less);
++                }
++            }
++        }
++    std::printf("%ld sums and differences, %ld wrong; the plain cut sum misses %ld\n", cases, wrong, cut);
++    return wrong != 0 || cut == 0;
 +}
