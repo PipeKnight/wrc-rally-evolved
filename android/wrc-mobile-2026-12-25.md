@@ -110,6 +110,29 @@ The TEST app with 271 programs started cold, went through the menus without pict
 - The player's app opened the ISO from the file picker, and its next start ran the game with one tap on **Play**.
 - Not measured: repeated runs, the speed without scrcpy and with the screen on, more than one stage at a time, driving by hand.
 
+### Why the sound has gaps
+
+- The gaps come in slow stretches: blocks of two seconds at full speed hold 20 of the 858. The game thread is the longest one in all 140 blocks, also in the last third (15.7 ms, vector thread 13.4, drawing 12.7). But 14.6 ms of work do not fill a field of 20 ms.
+- On average 5.1 ms per field are neither work nor the planned sleep. The same stretch on Linux without drawing has no wait for the vector thread and none for a picture read back, so it is the queue to the drawing thread or a missing processor core.
+- The chip needs about 35 ms for a picture. The game was allowed to be two fields (40 ms) ahead of the drawing. Every picture that takes a little longer stops the game, and with it the sound.
+- A model of the pacing with these times gives 98.2 % speed, 27 pictures/s, 4.5 ms of waiting and 565 gaps. The phone had 98.0 %, 27.7, 5.1 ms and 858. The model is a guide, not a measurement:
+
+| Change, in the model | Speed | Gaps | Pictures/s |
+|---|---|---|---|
+| None | 98.2 % | 565 | 27 |
+| Sound buffer twice as large (160 ms instead of 80) | 98.4 % | 521 | 27 |
+| Three fields ahead instead of two | 99.9 % | 62 | 27 |
+| Four fields ahead | 100.0 % | 11 | 27 |
+| "Half the pictures" (already in the app) | 100.0 % | 8 | 25 |
+| Game thread 2 ms faster | 99.6 % | 129 | 27 |
+| Chip 15 % faster | 99.4 % | 231 | 32 |
+
+A larger sound buffer would only add delay. The app now allows three fields (`frame_drop::ahead`). While the drawing is late, the player sees an input one field later than before. On Linux RAM and guest cycles are the same with two and three fields. So are five of five pictures without and 54 of 54 with leaving out. **Not yet measured on the phone.**
+
+These runs also corrected something: a picture after a left-out one is not always the picture of the full run. In 13 of 35 shown pictures up to a tenth of the pixels differed by at most 8 of 255 levels, with two fields as with three. The likely cause is the game's motion blur, which mixes in the picture before. The earlier test of 33 pictures did not meet it.
+
+The desktop's strip patch (`strip-blocks.patch`) is not taken: this renderer already decodes whole strips, and the drawing thread is not what holds the game back.
+
 ## Known gaps
 
 - **Interpreted vector programs.** The stage made 2,587,980 interpreted VU1 calls with the recording from December 21. With 32 more programs it makes none, from the start to the result screen. Android has no live compiler, so an unknown program stays in the interpreter, and other rallies need their own. See [the other rallies](#the-first-stage-of-every-rally). The other stages, the other cars, rally cross and the test track are unknown.
@@ -119,7 +142,7 @@ The TEST app with 271 programs started cold, went through the menus without pict
 
 ## To do on a phone
 
-1. The sound: the last 2 % of speed and the underruns. The sound buffer (5,772 frames) is the one of the TOCA runs without underruns, so the game has to become faster. The guest thread, the vector thread and the chip (89 % busy) each leave little room.
+1. Two against three fields ahead, and "Half the pictures", as pairs over fields 24000–28100, with `PS2_WAIT_STATS` and `unserved`. Then the whole stage with the better one.
 2. Repeated pairs, also with "Half the pictures" and without scrcpy. Exact against cut sums (`VU_FLAGS=-DPS2_VU_CUT_SUMS` for `vectors.sh`).
 3. Twenty minutes of play: temperature, clocks and sound.
 4. Handbrake and pedals by hand.

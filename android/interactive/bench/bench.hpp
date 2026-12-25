@@ -110,6 +110,15 @@ inline void pin(const char *key, const char *who) {
 inline void nice(const char *key) {
     if (keys.count(key)) setpriority(PRIO_PROCESS, gettid(), int(value(key, 0)));
 }
+// How long this thread was ready to run and got no core, in milliseconds since it began.
+inline double unserved() {
+    unsigned long long ran = 0, waited = 0;
+    if (FILE *file = std::fopen("/proc/thread-self/schedstat", "r")) {
+        if (std::fscanf(file, "%llu %llu", &ran, &waited) != 2) waited = 0;
+        std::fclose(file);
+    }
+    return waited / 1e6;
+}
 inline int khz(int policy) {
     static std::array<FILE *, 8> files{};
     char name[80];
@@ -191,6 +200,8 @@ inline std::string begin() {
     frame_drop::mute = value("mute", 0);
     frame_drop::every = unsigned(value("every", 0));
     frame_drop::blind = unsigned(value("blind", 0));      // no picture before this field: a quick way to a race on a slow machine
+    if (keys.count("ahead")) frame_drop::ahead = unsigned(value("ahead", 2));
+    frame_drop::half = value("half", 0);
     frame_drop::configure(unsigned(value("drop", 0)));
 #endif
     return {};
@@ -200,11 +211,12 @@ inline double sleeping = 0, slept_at = 0;
 inline void slept() { if (slept_at) sleeping += ms(CLOCK_MONOTONIC) - slept_at; slept_at = 0; }
 
 // Rows: field, wall ms, slept ms, CPU ms of the guest, vector and render threads and the process,
-// audio frames written, dropped frames, xruns, guest cores (one digit per 10 fields), clocks of the three clusters.
+// audio frames written, dropped frames, xruns, guest cores (one digit per 10 fields), clocks of the three clusters, pictures left out,
+// pictures, milliseconds the guest thread waited for a core.
 template <class Render, class Audio>
 bool field(Render &render, Audio &audio) {
     static const long first = value("first", 0), last = value("last", 0), step = value("step", 100);
-    static double prev[6]{};
+    static double prev[6]{}, idle = 0;
     static std::string cores, clocks;
     const long f = long(ps2::frames_run());
     if (f >= first && f % 10 == 0) cores += char('0' + sched_getcpu());
@@ -223,10 +235,11 @@ bool field(Render &render, Audio &audio) {
         if (f > first) {
             std::fprintf(out, "%ld", f);
             for (int i = 0; i < 6; ++i) std::fprintf(out, " %.3f", now[i] - prev[i]);
-            std::fprintf(out, " %llu %llu %d %s %s %llu %llu\n", (unsigned long long)audio.frames, (unsigned long long)audio.missed,
+            std::fprintf(out, " %llu %llu %d %s %s %llu %llu %.1f\n", (unsigned long long)audio.frames, (unsigned long long)audio.missed,
                          AAudioStream_getXRunCount(audio.stream), cores.c_str(), clocks.c_str(),
-                         (unsigned long long)frame_drop::dropped, (unsigned long long)frame_drop::pictures);
+                         (unsigned long long)frame_drop::dropped, (unsigned long long)frame_drop::pictures, unserved() - idle);
         }
+        idle = unserved();
         cores.clear();
         clocks.clear();
         std::copy(now, now + 6, prev);

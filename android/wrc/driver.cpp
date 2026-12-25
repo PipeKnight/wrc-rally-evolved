@@ -257,6 +257,7 @@ std::string play(JNIEnv *env, jclass activity, int fd, const std::string &card, 
     if (audio.prime <= 0) return "Cannot open 48 kHz stereo audio. Check the output device and reopen.";
     __android_log_print(ANDROID_LOG_INFO, "Driver", "Boot %s Vulkan=%d audio=%d", BOOT_FILE,
                         gpu::mode() == gpu::Mode::primary, audio.prime > 0);
+    frame_drop::ahead = 3;                      // the chip needs nearly two fields for a picture of this game
     frame_drop::single = true;                  // the finished picture is copied into the one buffer that is shown
 #ifdef BENCH
     if (auto why = bench::begin(); !why.empty()) return why;

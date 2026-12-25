@@ -117,7 +117,8 @@ def rows(text, hz):
         wall, slept, main, vectors, render, process = map(float, times)
         blocks.append(dict(field=int(f), wall=wall, slept=slept, main=main, vectors=vectors, render=render,
                            process=process, frames=int(word[7]), missed=int(word[8]), xruns=int(word[9]),
-                           cores=word[10], clocks=word[11].rstrip(","), dropped=int(word[12]), pictures=int(word[13])))
+                           cores=word[10], clocks=word[11].rstrip(","), dropped=int(word[12]), pictures=int(word[13]),
+                           unserved=float(word[14]) if len(word) > 14 else 0.))
     if not blocks or not end:
         raise ValueError("incomplete trial")
     n = blocks[-1]["field"] - blocks[0]["field"]
@@ -125,7 +126,7 @@ def rows(text, hz):
     fields = step * len(blocks)
     total = lambda k: sum(b[k] for b in blocks) / fields
     result = dict(fields=fields, ms=total("wall"), busy=total("wall") - total("slept"), main=total("main"),
-                  vectors=total("vectors"), render=total("render"), process=total("process"),
+                  vectors=total("vectors"), render=total("render"), process=total("process"), unserved=total("unserved"),
                   worst100=max(b["wall"] for b in blocks) / step, worst_busy=max(b["wall"] - b["slept"] for b in blocks) / step,
                   worst_main=max(b["main"] for b in blocks) / step,
                   xruns=blocks[-1]["xruns"] - blocks[0]["xruns"], **end)

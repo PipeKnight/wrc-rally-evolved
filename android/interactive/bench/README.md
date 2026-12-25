@@ -15,6 +15,9 @@ translated game code: keep it local.
 - `drive.hpp` follows a racing line (`road`, `player`, `drive` in the plan) where a tape does not fit: a tape recorded on another
   build can be a few fields off and send the car into a wall. Look at the pictures of a route before you time it.
   `grip` (sideways m/s²) and `top` (m/s) make it race instead of cruise. For a long run, `heat N` reads the battery temperature every N seconds.
+- `half 1` draws every second picture, `ahead N` lets the game run N fields ahead of the drawing before it waits (2 without it, 3 in WRC:
+  Rally Evolved). `env PS2_WAIT_STATS 1` with `log 1` writes to `runtime.txt` what the game thread waits for. `unserved` in the results is
+  the time in which it was ready to run and got no processor core.
 - Left-out pictures are counted from `first` on. The lead-in runs flat out and always leaves some out. Make `first` a multiple of 100.
 - `bench.py GAME APK --plan plan.json` runs the arms of a plan in the given order and prints speed, time per thread, underruns and the
   hash of guest memory. The hash must be the same in every arm. It waits while the battery is above 38 °C, takes the

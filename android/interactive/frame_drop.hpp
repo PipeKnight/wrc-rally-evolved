@@ -11,6 +11,10 @@
 #include <cstdlib>
 
 namespace frame_drop {
+// Fields the game may be ahead of the drawing thread before it has to wait. Two are right when the chip needs less than a field for a
+// picture. When it needs nearly two, every picture that takes a little longer stops the game and with it the sound: then three. The third
+// is used only while the drawing is late, and shows the player's input one field later.
+inline unsigned ahead = 2;
 inline unsigned behind = 2;                     // queued fields, with the one being shown, that count as behind
 inline unsigned limit = 0;                       // pictures that may be left out in a row; 0 turns this off
 constexpr int kFar = -20000;                     // so late that a second picture in a row may go
