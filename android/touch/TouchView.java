@@ -36,6 +36,7 @@ final class TouchView extends View implements SensorEventListener {
     boolean clear = true;
     private boolean tilting;
     private float roll;
+    private int fingers;
 
     TouchView(Context context) { super(context); }
 
@@ -76,7 +77,8 @@ final class TouchView extends View implements SensorEventListener {
     }
     public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked(), which = e.getActionIndex();
-        if (action == MotionEvent.ACTION_CANCEL) { release(); return true; }
+        if (action == MotionEvent.ACTION_CANCEL) { fingers = 0; release(); return true; }
+        fingers = e.getPointerCount() - (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP ? 1 : 0);
         for (int i = 0; i < e.getPointerCount(); i++) {
             if (action != MotionEvent.ACTION_MOVE && i != which) continue;
             int kind = action == MotionEvent.ACTION_MOVE ? MOVE
@@ -161,12 +163,14 @@ final class TouchView extends View implements SensorEventListener {
         String[] labels = widgets(rows).split("\n", -1);
         float unit = getHeight() / 360f;
         paint.clearShadowLayer();
+        boolean any = false;
         for (int i = 0; i + 1 < labels.length; i++) {
             int at = i * ROW, kind = (int)rows[at], button = (int)rows[at + 6];
             boolean round = rows[at + 1] == 1, held = rows[at + 7] != 0;
             float x = rows[at + 2], y = rows[at + 3], w = rows[at + 4], h = rows[at + 5], value = rows[at + 8];
             float alpha = rows[at + 12], ink = Math.min(1, alpha * (glass ? 2 : 1.7f));
             int color = held ? HOT : INK;
+            any |= held;
             if (kind == STEERING) {
                 // Only the thumb's place: the area itself is empty screen.
                 if (!held) continue;
@@ -240,5 +244,7 @@ final class TouchView extends View implements SensorEventListener {
             else text(canvas, labels[i], cx, cy, Math.max(9 * unit, Math.min(13 * unit, round ? w * .55f : 0)), color, ink);
             paint.clearShadowLayer();
         }
+        // A field can take longer than refresh() waits, while a disc loads for example. Look again until the guest has read the release.
+        if (any && fingers == 0) postInvalidateDelayed(100);
     }
 }
