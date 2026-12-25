@@ -63,7 +63,7 @@ A cold start without a card file, format with YES, one whole stage (Monte Carlo 
 - The game saves by itself after the prize screen. The picture stands still in dark stripes meanwhile. That is the game's own picture: the reference renderer (mode 0) gives the same bytes in all seven pictures compared.
 - After the restart the game asks for no name and goes to the main menu. Rewards, unlocks shows the profile with 3 miles and 20 points. The time is not in the stage's high scores, because it is slower than the last one there.
 
-The rewards room needs one more vector program (`0DF2C6686C0762A7_1300`, 271 in all): 222,084 interpreted calls became none, RAM and the three pictures compared are identical. The apps built so far have 270.
+The rewards room needs one more vector program (`0DF2C6686C0762A7_1300`, 271 in all): 222,084 interpreted calls became none, RAM and the three pictures compared are identical. The apps have all 271.
 
 ### The question that starts on NO
 
@@ -73,18 +73,31 @@ After the name the game asks a question that starts on NO: "Format now?" on a bl
 - The card alone does not end the loop, so the start screen says to choose YES until the card has a profile.
 - The menu buttons have L2 and R2 under L1 and R1. The name screen changes the letter case with L2.
 
-On Linux the changed driver started without a card file, made the card, saved the profile and drove the stage to its result (04:46.08). A cold start with that card shows the profile with 3 miles and 20 points. The Java side (the hint) has not been compiled yet.
+On Linux the changed driver started without a card file, made the card, saved the profile and drove the stage to its result (04:46.08). A cold start with that card shows the profile with 3 miles and 20 points. The emulator shows the hint in full, and L2 on the screen changes the case of the letters.
 
 The desktop versions start with a blank card on Windows, Linux and macOS, so players meet the same loop there.
 
+## On the emulator
+
+Android 11, x86-64, software renderer, apps with 271 programs. In the player's app: the start with **Play**, boot, the hint and the name screen with L2. Choosing the CHD in the file picker, the main menu and leaving were seen with the build of 269 programs that morning.
+
+The TEST app played the recorded drive of Monte Carlo SS1 from a cold start, with a fixed clock and no pictures before field 28400:
+
+- The result table shows 04:46.08 and the same five splits as Linux. The game saved and went back to its menu. No interpreted vector program.
+- The card file is byte for byte the one of the Linux run that also let the game format its card (`c36c6a66…`). A backup from an earlier try kept the app from making its own card here. The app-made card with a whole stage was checked on Linux only.
+- Started again with this card, the app shows the profile with 3 miles and 20 points.
+
+This says nothing about speed or about the Vulkan renderer. For it, `blind N` of the test bench now works with the software renderer too.
+
 ## Known gaps
+
 
 
 
 - **Interpreted vector programs.** The stage made 2,587,980 interpreted VU1 calls with the recording from December 21. With 32 more programs it makes none, from the start to the result screen. Android has no live compiler, so an unknown program stays in the interpreter, and other rallies need their own. See [the other rallies](#the-first-stage-of-every-rally). The other stages, the other cars, rally cross and the test track are unknown.
 - Three EE functions (`002F52D0`, `002FE1B0`, `002D5B10`) have no translation and run in the interpreter.
 - The emulator has no usable Vulkan for this renderer. wgpu leaves its adapter out. With `PS2_GPU_ANY=1`, lavapipe reports buffer limits of zero, and the attempt with SwiftShader ended with WSL out of memory. App checks there have to use the software renderer.
-- Seen on the emulator with the software renderer: choosing the CHD in the file picker, boot, name, format, main menu, leaving, and the second start with **Play**, after which the card is still formatted. Still to do in the app itself: a whole stage with its result, and the saved profile after a restart.
+- Right after Android has started, the app can open without its **Play** button, because the file service does not answer yet. The next start shows it. Both TOCA games have the same code.
 
 ## To measure on a phone
 

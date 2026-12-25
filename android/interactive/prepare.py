@@ -51,6 +51,10 @@ def frame_drop(gs):
     gs = once(gs, "            on_present(regs);\n",
               "            if (frame_drop::present(h.arg0, regs.dispfb[regs.pmode & 1u ? 0 : 1],\n"
               "                                    g_posted_presents - g_presented.load())) on_present(regs);\n")
+    # "blind N" for the software renderer, which has no drawing thread to ask.
+    gs = once(gs, "            if (cpu_raster()) raster::draw(s, vertices, needed);",
+              "            if (cpu_raster() && !(frame_drop::blind && ps2::frames_run() < frame_drop::blind)) "
+              "raster::draw(s, vertices, needed);")
     # The drawing thread reads the guest's count now.
     gs = once(gs, "std::uint32_t g_posted_presents = 0;", "std::atomic<std::uint32_t> g_posted_presents{0};")
     return '#include "frame_drop.hpp"\n' + gs
