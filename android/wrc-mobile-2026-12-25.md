@@ -1,6 +1,6 @@
 # WRC: Rally Evolved on Android, 25 December 2026
 
-Nothing here was measured on a phone. The Linux bench ran on a shared desktop PC with other load, so its times show direction only. The last phone measurement is from 21 December: 14.1 of 50 fields/s.
+The phone run of the evening is [below](#on-the-phone). Everything else was measured on Linux. The Linux bench ran on a shared desktop PC with other load, so its times show direction only. On 21 December the phone reached 14.1 of 50 fields/s.
 
 ## Test route
 
@@ -89,19 +89,37 @@ The TEST app played the recorded drive of Monte Carlo SS1 from a cold start, wit
 
 This says nothing about speed or about the Vulkan renderer. For it, `blind N` of the test bench now works with the software renderer too.
 
+## On the phone
+
+One run on the evening of 25 December: Xiaomi 13 Ultra (Adreno 740), updated that day to Android 16 (`OS3.0.308.0.WMACNXM`), Vulkan driver 512.676.1 (build `bad34dcf83`). The measurements of 21 December were made on Android 15 with another driver, so the two are no clean comparison. The phone was on USB, and scrcpy kept it awake with its screen off.
+
+The TEST app with 271 programs started cold, went through the menus without pictures and drove Monte Carlo SS1 with sound and the player's settings (mode 66, vector thread, up to two pictures left out in a row).
+
+| Fields 14100–28100, 286 s | |
+|---|---|
+| Speed | 98.0 % of 50 fields/s, blocks of 1,000 fields between 94.6 and 99.8 % |
+| Pictures | 27.7 per second |
+| Underruns | 858. In 59 of 139 blocks of two seconds there was none |
+| Processor time per field | guest 14.6 ms, vector thread 12.2 ms, renderer 11.8 ms, whole process 41.9 ms |
+| Graphics chip busy | 89 % (81 samples) |
+| Battery | 30.0 °C at the start, 36.3 °C at the end, no throttling reported. The skin sensor reached 49.5 °C |
+
+- The hardest part is fields 25400–28100: 96 to 97 %, vector thread 14 to 15 ms.
+- Result 04:46.08. RAM, guest cycles and the absence of interpreted vector programs are the same as on Linux, so exact sums and VU0 on ARM give the same game.
+- A second cold start shows the profile with 3 miles and 20 points, again with the RAM and cycles of Linux. This card was made by the app itself.
+- The player's app opened the ISO from the file picker, and its next start ran the game with one tap on **Play**.
+- Not measured: repeated runs, the speed without scrcpy and with the screen on, more than one stage at a time, driving by hand.
+
 ## Known gaps
-
-
-
 
 - **Interpreted vector programs.** The stage made 2,587,980 interpreted VU1 calls with the recording from December 21. With 32 more programs it makes none, from the start to the result screen. Android has no live compiler, so an unknown program stays in the interpreter, and other rallies need their own. See [the other rallies](#the-first-stage-of-every-rally). The other stages, the other cars, rally cross and the test track are unknown.
 - Three EE functions (`002F52D0`, `002FE1B0`, `002D5B10`) have no translation and run in the interpreter.
 - The emulator has no usable Vulkan for this renderer. wgpu leaves its adapter out. With `PS2_GPU_ANY=1`, lavapipe reports buffer limits of zero, and the attempt with SwiftShader ended with WSL out of memory. App checks there have to use the software renderer.
 - Right after Android has started, the app can open without its **Play** button, because the file service does not answer yet. The next start shows it. Both TOCA games have the same code.
 
-## To measure on a phone
+## To do on a phone
 
-1. Vector thread per field, exact against cut sums (`VU_FLAGS=-DPS2_VU_CUT_SUMS` for `vectors.sh`). Guest thread and GPU come out of the same runs.
-2. Fields/s and pictures/s with sound: same route, repeated pairs.
-3. Sound gaps, battery temperature and clocks over one whole stage.
+1. The sound: the last 2 % of speed and the underruns. The sound buffer (5,772 frames) is the one of the TOCA runs without underruns, so the game has to become faster. The guest thread, the vector thread and the chip (89 % busy) each leave little room.
+2. Repeated pairs, also with "Half the pictures" and without scrcpy. Exact against cut sums (`VU_FLAGS=-DPS2_VU_CUT_SUMS` for `vectors.sh`).
+3. Twenty minutes of play: temperature, clocks and sound.
 4. Handbrake and pedals by hand.
