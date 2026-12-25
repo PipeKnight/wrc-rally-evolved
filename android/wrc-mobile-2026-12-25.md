@@ -29,14 +29,17 @@ The lookup change is general: it can help every game with code windows, on the d
 
 PAL leaves 20 ms per field. CPU time of the vector thread per field over the complete stage, in blocks of 500 fields, one run each on a 3.5 GHz E-core of a loaded server:
 
-| Sums | Lowest block | Highest block |
-|---|---|---|
-| Cut | 6.2 ms | 12.0 ms |
-| Exact | 8.6 ms | 16.6 ms |
+| Sums | Lowest block | Mean | Highest block |
+|---|---|---|---|
+| Cut | 6.2 ms | 8.9 ms | 12.0 ms |
+| Exact, first form | 8.6 ms | 12.8 ms | 16.6 ms |
+| Exact, present form (`vkeep`) | 8.5 ms | 12.6 ms | 17.0 ms |
+
+All three runs ended at field 29950 with the same RAM hash and without an interpreted vector program.
 
 So the thread fits on that processor with either. The phone is open: on 21 December it took about 30 ms there, before any of these changes. One program (`1235F1D42799E4F2`) makes six exact sums per vertex and takes a quarter of the thread.
 
-The table was measured with the first form of the exact sum. The present one (`vkeep`) treats both numbers alike and does not wait for a comparison. Its 18 million test cases agree with the console's adder. Fields 14100 to 14600 on the same server, compared in two series of three rounds with a middle version: 18.0 → 17.6 ms, then 18.4 → 17.9 ms. RAM identical. All 15 pictures compared (one every 100 fields from 14000) are byte-identical to the first form.
+The present form treats both numbers alike and does not wait for a comparison. Its 18 million test cases agree with the console's adder. Fields 14100 to 14600 on the same server, compared in two series of three rounds with a middle version: 18.0 → 17.6 ms, then 18.4 → 17.9 ms. RAM identical. All 15 pictures compared (one every 100 fields from 14000) are byte-identical to the first form.
 
 `llvm-mca` predicts for the longest loops of the five busiest programs, in cycles per pass, exact against cut: 1.4 to 2.3 times on the fastest core (first form: 1.7 to 2.9) and 1.7 to 2.2 times on the middle ones. That is a model without caches, not a measurement. It says that exact sums cost more on the phone than on x86-64.
 
