@@ -10,7 +10,7 @@ in `gt3/LICENSE`. The licence text goes into every APK's notices. Changes here a
 | File | Change |
 |---|---|
 | `base/config.*` | file loading and saving left out |
-| `input/touch_controls.*` | buttons and labels per game (`bind`); a tapped pedal is full for a moment; the zero point of a drag follows the thumb past full lock |
+| `input/touch_controls.*` | buttons and labels per game (`bind`); a tapped pedal is full for a moment; L2 and R2 under L1 and R1 in the menu buttons; the zero point of a drag follows the thumb past full lock |
 | `tests/test_touch.cpp` | the 32 upstream tests that need only these files |
 
 The other files are ours:

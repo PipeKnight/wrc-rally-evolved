@@ -163,6 +163,29 @@ TEST(pause_brings_the_menu_buttons) {
     CHECK(find("DRIVE", sx, sy) && find("L1", lx, ly) && sx - lx > 46 * 4);
 }
 
+// "Toggle Case : L2 button" on WRC's name screen: every shoulder button is there, alone under the finger.
+TEST(menu_has_every_shoulder_button) {
+    const std::pair<const char *, PadButton> all[] = {{"menu.l1", PadButton::L1}, {"menu.l2", PadButton::L2},
+                                                      {"menu.r1", PadButton::R1}, {"menu.r2", PadButton::R2}};
+    for (const char *game : {"WRC", "RD2", "RDH"}) {
+        auto t = racing();
+        t.bind(mobile::bindings(game));
+        t.set_layout(TouchLayout::Menu);
+        for (const auto &[key, wanted] : all) {
+            const Widget w = at(t, key);
+            CHECK(!w.hidden && w.button == wanted);
+            t.finger_down(1, w.x + w.w / 2, w.y + w.h / 2, 1);
+            t.update(.02, 0);
+            for (const auto &[other, button] : all) CHECK(t.pad().down(button) == (button == wanted));
+            t.finger_up(1);
+            t.update(.02, 0);
+            CHECK(!t.pad().down(wanted));
+        }
+        const Widget pad = at(t, "menu.dpad"), low = at(t, "menu.l2");
+        CHECK(low.y + low.h < pad.y);
+    }
+}
+
 // The rally game's own controls screen: Circle is the handbrake, L2 looks back, Select puts the car back on the road.
 TEST(rally_buttons) {
     auto t = racing();

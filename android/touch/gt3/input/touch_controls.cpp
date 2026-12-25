@@ -42,7 +42,9 @@ std::string format_float(float v) {
 constexpr const char* kDriveKeys[] = {"drive.gas",     "drive.brake", "drive.up",     "drive.down",  "drive.handbrake",
                                       "drive.reverse", "drive.pause", "drive.camera", "drive.steer", "drive.music",
                                       "drive.extra",   "drive.ghost", "drive.line",   "drive.look"};
-constexpr const char* kMenuKeys[] = {"menu.dpad", "menu.buttons", "menu.l1", "menu.r1", "menu.select", "menu.start"};
+// PS2: menu.l2 and menu.r2
+constexpr const char* kMenuKeys[] = {"menu.dpad", "menu.buttons", "menu.l1",     "menu.r1",
+                                     "menu.l2",   "menu.r2",      "menu.select", "menu.start"};
 
 std::string_view layout_prefix(TouchLayout layout) {
     return layout == TouchLayout::Driving ? "drive."
@@ -530,6 +532,9 @@ void TouchControls::build_layout() {
         if (menu_top_row_) {
             add(rect_button(mL, mT, bw, bh, PadButton::L1, "L1"), "menu.l1");
             add(rect_button(mR - bw, mT, bw, bh, PadButton::R1, "R1"), "menu.r1");
+            // PS2: under L1 and R1. Some menus use them, such as the letter case on a name screen.
+            add(rect_button(mL, mT + bh + kGap, bw, bh, PadButton::L2, "L2"), "menu.l2");
+            add(rect_button(mR - bw, mT + bh + kGap, bw, bh, PadButton::R2, "R2"), "menu.r2");
             add(rect_button(cx_mid - bw - 4, mT, bw, bh, PadButton::Select, "SEL"), "menu.select");
             add(rect_button(cx_mid + 4, mT, bw, bh, PadButton::Start, "START"), "menu.start");
         }
