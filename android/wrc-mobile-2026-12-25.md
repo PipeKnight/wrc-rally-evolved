@@ -43,13 +43,27 @@ The present form treats both numbers alike and does not wait for a comparison. I
 
 `llvm-mca` predicts for the longest loops of the five busiest programs, in cycles per pass, exact against cut: 1.4 to 2.3 times on the fastest core (first form: 1.7 to 2.9) and 1.7 to 2.2 times on the middle ones. That is a model without caches, not a measurement. It says that exact sums cost more on the phone than on x86-64.
 
+## The first stage of every rally
+
+An earlier version of this record said that about the first minute of every rally had been driven. That was wrong. The autopilot followed something other than the car in entries 1, 3, 5 and 11, and in 5 and 11 the car stood almost all the time. In 12 and 15 it had the wrong line. That recording gave 14 programs, 263 in all.
+
+The autopilot now takes the car's place from the matrices that agree and the longest line under it, and asks the game to put the car back when it is stuck. With it, 14 of the 15 first stages were driven to their end on Linux, with the default car, a fixed clock and no pictures. In entries 1 and 15, repeated with pictures, the finish, the way back to the menu and the prize screen or the question about saving are visible. In the other twelve only the car's position says so: it reaches the last part of the line, is then put near the start of the line and stands.
+
+| | |
+|---|---|
+| New programs from these stages | 6 (269 in all): four in entries 1, 6, 12 and 14, two in trial drives before them |
+| Interpreted VU1 calls with 263 programs | 1: 1,490 · 4: 203 · 6: 165 · 12: 291 · 14: 2,757 · none in the nine others |
+| The same five with 269 | none; RAM and guest cycles identical in 1, 6, 12 and 14. Entry 4 ran longer, because the first run ended before the finish, and has no comparison |
+
+**Entry 10 (Germany) is open.** Two runs reached their time limit on the loaded server before the finish. The second one brought one more program (`3834C7228F9DC90A_0340`), which is not in the builds yet, so 269 is not the complete set.
+
 ## Known gaps
 
-- **Interpreted vector programs.** The stage made 2,587,980 interpreted VU1 calls with the recording from December 21. With 32 more programs it makes none, from the start to the result screen. Other rallies need their own. The first stage of each of the fifteen entries has now been recorded for about its first minute of driving, which brought 14 more programs: 263 in all. The last seven recordings (entries 7, 8, 10 and 12 to 15) added none. Entries 10, 12 and 14 still made 76, 174,054 and 36,480 interpreted calls with a host that lacked the three newest programs. With all 263 they make none, and RAM, guest cycles and all 39 pictures compared are identical. The drives are rough: the autopilot did not find the car in entries 12 and 15, which drove without steering help, and several cars stood against an obstacle for a while. The rest of these stages, the other stages and the other cars are unknown. Android has no live compiler, so an unknown program stays in the interpreter.
+- **Interpreted vector programs.** The stage made 2,587,980 interpreted VU1 calls with the recording from December 21. With 32 more programs it makes none, from the start to the result screen. Android has no live compiler, so an unknown program stays in the interpreter, and other rallies need their own. See [the other rallies](#the-first-stage-of-every-rally). The other stages, the other cars, rally cross and the test track are unknown.
 - Three EE functions (`002F52D0`, `002FE1B0`, `002D5B10`) have no translation and run in the interpreter.
 - The emulator has no usable Vulkan for this renderer. wgpu leaves its adapter out. With `PS2_GPU_ANY=1`, lavapipe reports buffer limits of zero, and the attempt with SwiftShader ended with WSL out of memory. App checks there have to use the software renderer.
 - A new card is unformatted and the game's own prompt starts on NO. On Linux, YES formats the card and the main menu follows. Saving a result and loading it after a restart is still open.
-- Still to do on the emulator: disc picker, CHD, a whole stage with its result, save and restart.
+- On the emulator the app installs, and its file picker opens in Download and shows the folder with the CHD. Still to do there: boot from the CHD, menu, a whole stage with its result, save and restart.
 
 ## To measure on a phone
 
