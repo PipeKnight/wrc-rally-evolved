@@ -219,6 +219,12 @@ bool field(Render &render, Audio &audio) {
     static double prev[6]{}, idle = 0;
     static std::string cores, clocks;
     const long f = long(ps2::frames_run());
+#ifdef FRAME_DROP
+    // "swap N": every N fields change between "ahead" and "other". Two runs with the two values the other way round compare them on the
+    // same road and at the same heat.
+    static const long swap = value("swap", 0), ahead = value("ahead", 2), other = value("other", 2);
+    if (swap) frame_drop::ahead = unsigned(f / swap & 1 ? other : ahead);
+#endif
     if (f >= first && f % 10 == 0) cores += char('0' + sched_getcpu());
     if (f >= first && f % 25 == 0) {
         char text[64];

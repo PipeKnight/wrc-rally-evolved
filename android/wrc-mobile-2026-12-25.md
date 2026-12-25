@@ -133,6 +133,14 @@ These runs also corrected something: a picture after a left-out one is not alway
 
 The desktop's strip patch (`strip-blocks.patch`) is not taken: this renderer already decodes whole strips, and the drawing thread is not what holds the game back.
 
+### Built without WSL
+
+`NATIVE_ONLY=1 bash android/wrc/build.sh --translations DIR` stops after the link. It needs the NDK r27c but no SDK, Java or key, so a Linux server can do it. The rest of the app is taken from the last APK while `Driver.java`, `TouchView.java`, `package.sh`, the icon and the licences are unchanged, and the APK is signed on the PC.
+
+Check: the server's build of `54e6b37` is byte for byte the `libdriver.so` that ran on the phone, in the player's app and in the TEST app. The key of the kept runtime depended on the language setting of the machine; it is now sorted with `LC_ALL=C`.
+
+The TEST app can change between two and three fields ahead during one drive (`swap`). Two drives with the settings the other way round then compare them on the same road. The new apps have passed `verify.py`, but **have not yet run on a phone**.
+
 ### Speed patches of the desktop
 
 The desktop session offered its 31 speed patches. None is taken now:
@@ -152,7 +160,7 @@ The desktop session offered its 31 speed patches. None is taken now:
 
 ## To do on a phone
 
-1. Two against three fields ahead, and "Half the pictures", as pairs over fields 24000–28100, with `PS2_WAIT_STATS` and `unserved`. Then the whole stage with the better one.
+1. The whole stage three times: two and three fields ahead changing every 1000 fields, the same the other way round, then "Half the pictures". With `PS2_WAIT_STATS` and `unserved`.
 2. Repeated pairs, also with "Half the pictures" and without scrcpy. Exact against cut sums (`VU_FLAGS=-DPS2_VU_CUT_SUMS` for `vectors.sh`).
 3. Twenty minutes of play: temperature, clocks and sound.
 4. Handbrake and pedals by hand.

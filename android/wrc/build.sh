@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # WRC: Rally Evolved for Android. Game-free by default. An APK with --translations holds translated game code: it stays on
 # this computer. The release exception in AGENTS.md is for the two TOCA games only.
+# NATIVE_ONLY=1 stops after the link and leaves libdriver.so in the output folder. It needs the NDK but no SDK, Java or key.
 set -euo pipefail
 umask 077
 src=$(cd "$(dirname "$0")" && pwd)
@@ -28,11 +29,12 @@ fi
 if [[ ${BENCH:-0} == 1 ]]; then test "$flavor" = personal; flavor=bench; bench=true; fi
 test -s "$shared/touch/android.hpp"
 test -s "$shared/disc/open.hpp"
-sdk=${ANDROID_HOME:?Set ANDROID_HOME}
+native=${NATIVE_ONLY:-0}
+if [[ $native == 1 ]]; then sdk=; else sdk=${ANDROID_HOME:?Set ANDROID_HOME}; fi
 ndk=${ANDROID_NDK_HOME:-$sdk/ndk/27.2.12479018}
 grep -q '^Pkg.Revision = 27.2.12479018' "$ndk/source.properties"
 jar=${ANDROID_JAR:-$sdk/platforms/android-35/android.jar}
-test -s "$jar"
+[[ $native == 1 ]] || test -s "$jar"
 export PATH="${ANDROID_BUILD_TOOLS:-$sdk/build-tools/35.0.0}:$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
 host_cxx=${CXX_HOST:-/usr/bin/clang++-18}
 jobs=${JOBS:-4}
@@ -67,7 +69,7 @@ if [[ ${CHECK_PAD:-0} == 1 ]]; then
     "$work/check-pad"
 fi
 # The runtime takes most of the time and rarely changes: keep it by the content of its sources.
-key=$(cd "$engine" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+key=$(cd "$engine" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
 kept=$cache/runtime-$abi-$key.a
 mkdir "$work/native"
 if [[ -s $kept ]]; then cp "$kept" "$work/native/libps2runtime.a"
@@ -91,4 +93,10 @@ if [[ $flavor == bench ]]; then defines+=(-DBENCH -DFRAME_DROP); fi
     -I"$shared" -I"$shared/touch" -I"$shared/touch/gt3" -I"$chdr/include" \
     "$src/driver.cpp" "$work/chdr.o" "$shared"/touch/gt3/input/*.cpp "$shared"/touch/gt3/base/*.cpp "${libs[@]}" "$work/native/libps2runtime.a" \
     "$work/wgpu/lib/libwgpu_native.a" -laaudio -landroid -llog -ldl -o "$work/libdriver.so"
+if [[ $native == 1 ]]; then
+    mv "$work/libdriver.so" "$out/"
+    cd "$out"
+    sha256sum libdriver.so
+    exit
+fi
 source "$src/package.sh"
