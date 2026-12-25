@@ -1,0 +1,142 @@
+diff --git a/recomp/vurecomp_gen.cpp b/recomp/vurecomp_gen.cpp
+--- a/recomp/vurecomp_gen.cpp
++++ b/recomp/vurecomp_gen.cpp
+@@ -1005,7 +1005,7 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+     // (it has no FSSET), and its sticky overflow bit is never set (vu_ops.hpp), so the sticky work would change nothing. That is
+     // one branch per call instead of the sticky work at every flag site (in Silent Hill 2 and both God of War
+     // games every call starts so).
+-    std::string o = head + std::string(late_flags ? "    FlagPipeV fl;\n" : "    FlagPipe fl;\n") + std::string("    fl.start(r);\n    bool pend = false, pendj = false, ending = false;\n    std::uint32_t jpc = 0;\n    (void)pend;\n    (void)pendj;\n    (void)ending;\n    (void)jpc;\n") +
++    std::string o = head + std::string(late_flags ? "    FlagPipeV fl;\n" : "    FlagPipe fl;\n") + std::string("    fl.start(r);\n    bool pend = false, pendj = false, ending = false, pkw = false;\n    std::uint32_t pk = 0;\n    (void)pk;\n    (void)pkw;\n    std::uint32_t jpc = 0;\n    (void)pend;\n    (void)pendj;\n    (void)ending;\n    (void)jpc;\n") +
+                     (moved ? std::format("    const std::uint32_t sh = (vu::entry() - {}u) & {}u;\n    (void)sh;\n", p.entry & kMask, kMask) : std::string());
+     if (p.unit == 0) o += "    std::uint32_t steps = 0;\n";
+     if (dyn) o += "    const Vu0Regs saved = r;\n    std::uint8_t saved_mem[4096];\n    std::memcpy(saved_mem, mem, sizeof saved_mem);\n";
+@@ -1031,6 +1031,11 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+         const std::uint32_t slot = (pc + 8u) & kMask;
+         if (targets.count(slot) && in.count(slot)) split_slot.insert(slot);
+     }
++    const auto waits = [&](std::uint32_t pc) {
++        const std::uint32_t next = (pc + 8u) & kMask;
++        return p.unit == 1 && !(word(p.code, pc + 4) & 0x80000000u) && lowers[pc].supported && lowers[pc].code.find("vu::kick(") != std::string::npos &&
++               in.count(next) && lowers[next].supported && ps2::vu::kick_waits(p.code.data(), kMask, pc);
++    };
+     for (std::uint32_t pc : pcs) {
+         const std::uint32_t lo = word(p.code, pc), hi = word(p.code, pc + 4);
+         bool out_live = false;
+@@ -1058,12 +1063,19 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+         else if (!l.supported) body += "vu::interpret(1, " + addr(pc) + "); return; ";
+         else {
+             if (lazy && any_arith && !daz_in[pc]) replace_all(lcode, "vu::kick(1, ", "vkick_last(daz, 1, ");
++            // The packet of a kick whose next pair stores to data memory leaves after that pair (kick_waits).
++            if (waits(pc)) {
++                const std::size_t open = lcode.find('('), comma = lcode.find("1, ", open), close = lcode.rfind("); ");
++                lcode = "pk = " + lcode.substr(comma + 3, close - comma - 3) + "; pkw = true; ";
++            }
+             body += lcode;
+         }
+         if (keep_bk.count(pc)) body += "bk = next_bk; ";
+         if (set_bi.count(pc)) body += std::format("bi = {}u; ", std::max(def[pc], 0));
+         body += u.post;
+         if (!(hi & 0x80000000u) && l.supported) body += l.after_upper;
++        if (const std::uint32_t kick = (pc - 8u) & kMask; in.count(kick) && waits(kick))
++            body += std::string("if (pkw) { pkw = false; ") + (lazy && any_arith && !daz_in[kick] ? "vkick_last(daz, 1, pk)" : "vu::kick(1, pk)") + "; } ";
+         std::string stop;
+         if (p.unit == 0) {
+             stop = std::format("if (steps >= 1000000u) {{ std::fprintf(stderr, \"[vu0] program at 0x{:04X} did not end\\n\"); return; }} ", p.entry);
+@@ -1201,7 +1213,7 @@ namespace ps2::vurecomp {
+ // are then left alone and built again (vu_live.cpp). 16: VU1 programs keyed by program_key_moved, with the shift `sh` in them.
+ // 17: a read of Q decided from the program's own pairs only (q_read_kind with the entry), so one key always means one result.
+ // 19: VU0 programs that poll the EE in a branch to themselves are built to park there and go on at the CTC2 (#152).
+-const char *const kGeneratorVersion = "vurecomp 19";
++const char *const kGeneratorVersion = "vurecomp 19 kick-store";
+ 
+ // The key a program is built and found under, worked out from its code: VU0 keeps program_key (the address counts), VU1 has program_key_moved
+ // (the same code at any address is one program). A recording of the old kind (VU1, its name holds a key that counted the address) is a
+diff --git a/runtime/include/ps2/vu_ops.hpp b/runtime/include/ps2/vu_ops.hpp
+--- a/runtime/include/ps2/vu_ops.hpp
++++ b/runtime/include/ps2/vu_ops.hpp
+@@ -120,6 +120,18 @@ inline bool branch_in_delay_slot(const std::uint8_t *code, std::uint32_t mask, s
+     std::memcpy(&next_hi, code + ((pc + 12u) & mask), 4);
+     return !(hi & 0x80000000u) && is_branch(lo) && !(next_hi & 0x80000000u) && is_branch(next_lo);
+ }
++// XGKICK only starts the transfer. The pair right after it still runs before the GIF reads far into the packet, and Genki's
++// programs finish the last vertex there (its "do not draw" bit). So when that pair stores to data memory the packet leaves after
++// it. Later stores do not count: other programs reuse the buffer by then. A kick in a delay slot leaves at once, as before.
++inline bool kick_waits(const std::uint8_t *code, std::uint32_t mask, std::uint32_t pc) {
++    const auto word = [&](std::uint32_t at) { std::uint32_t w; std::memcpy(&w, code + (at & mask), 4); return w; };
++    const std::uint32_t prev_hi = word(pc - 4u), next_hi = word(pc + 12u), w = word(pc + 8u);
++    if ((prev_hi & 0x40000000u) || (!(prev_hi & 0x80000000u) && is_branch(word(pc - 8u))) || (next_hi & 0x80000000u)) return false;
++    if ((w >> 25) == 0x01u || (w >> 25) == 0x05u) return true;  // SQ, ISW
++    if ((w >> 25) != 0x40u || (w & 0x3Cu) != 0x3Cu) return false;
++    const std::uint32_t index = ((w >> 6) & 31u) * 4u + (w & 3u);
++    return index == 0x35u || index == 0x37u || index == 0x3Fu;  // SQI, SQD, ISWR
++}
+ inline bool is_jump_register(std::uint32_t lo) { return lower_major(lo) == 0x24 || lower_major(lo) == 0x25; }
+ inline bool is_unconditional(std::uint32_t lo) { return lower_major(lo) == 0x20 || lower_major(lo) == 0x21; }
+ inline bool links(std::uint32_t lo) { return lower_major(lo) == 0x21 || lower_major(lo) == 0x25; }
+diff --git a/runtime/src/vu_micro.cpp b/runtime/src/vu_micro.cpp
+--- a/runtime/src/vu_micro.cpp
++++ b/runtime/src/vu_micro.cpp
+@@ -57,6 +57,9 @@ struct Unit {
+     std::int32_t fsset = -1;
+     // where this run of the interpreter started: a read of Q is decided from the pairs it can reach (q_read_kind)
+     std::uint32_t start = 0;
++    // An XGKICK whose next pair stores to data memory waits for that pair (kick_waits).
++    std::uint32_t kick_address = 0;
++    bool kick_pending = false;
+ };
+ 
+ Vu0Regs g_vu1;
+@@ -734,7 +737,14 @@ void lower(Unit &u, std::uint32_t w, std::uint32_t pc, std::uint32_t &npc, bool
+         // ITOP in the VIF0. Sharing them lost VU1 its TOP whenever the VIF0 started a program, and gave VU0 whatever VU1 had latched.
+         case 0x68: store_vi(r, it, u.code == g_vu1_code ? g_top : 0u); break;
+         case 0x69: store_vi(r, it, u.code == g_vu1_code ? g_itop : vif::itop(0)); break;
+-        case 0x6C: issue_kick(u, r.vi[is]); break;
++        case 0x6C:
++            if (u.code == g_vu1_code && kick_waits(u.code, u.code_mask, pc)) {
++                u.kick_address = r.vi[is];
++                u.kick_pending = true;
++            } else {
++                issue_kick(u, r.vi[is]);
++            }
++            break;
+         case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75: case 0x76: case 0x78: case 0x79: case 0x7A: case 0x7C: case 0x7D: case 0x7E:
+             vuops::efu(r, index, fs, fsf);
+             break;
+@@ -1474,6 +1484,7 @@ void run_fast(int n, std::uint32_t address) {
+         std::uint16_t was[16];
+         view.snapshot(r, was);
+         view.arm(u, r);
++        const bool kick_due = u.kick_pending;
+         if (hi & 0x80000000u) {
+             r.i = lo;
+         } else {
+@@ -1485,6 +1496,10 @@ void run_fast(int n, std::uint32_t address) {
+         }
+         u.branch_vi = nullptr;
+         view.commit(was, lo, hi);
++        if (kick_due) {
++            u.kick_pending = false;
++            issue_kick(u, u.kick_address);
++        }
+         if (out.target > 0) {
+             Reg128 &dst = out.target == kAcc ? r.acc : r.vf[out.target];
+             for (int i = 0; i < 4; ++i)
+@@ -1607,6 +1622,7 @@ void run_reference(int n, std::uint32_t address) {
+         std::uint16_t was[16];
+         view.snapshot(r, was);
+         view.arm(u, r);
++        const bool kick_due = u.kick_pending;
+         if (hi & 0x80000000u) {
+             r.i = lo;
+         } else {
+@@ -1631,6 +1647,10 @@ void run_reference(int n, std::uint32_t address) {
+         }
+         u.branch_vi = nullptr;
+         view.commit(was, lo, hi);
++        if (kick_due) {
++            u.kick_pending = false;
++            issue_kick(u, u.kick_address);
++        }
+         commit(r, out);
+         if (out.target >= 0 && out.flags) pipe.set_mac(r.mac, r.status);
+         if (u.fsset >= 0) {

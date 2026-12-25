@@ -1,0 +1,16 @@
+PS2_ROAD_AF=0 works again
+
+Without the road filter the number of taps is 0, and the shader divided a constant by it, which the shader compiler refuses.
+
+diff --git a/runtime/src/gs/gpu/gs.wgsl b/runtime/src/gs/gpu/gs.wgsl
+--- a/runtime/src/gs/gpu/gs.wgsl
++++ b/runtime/src/gs/gpu/gs.wgsl
+@@ -1319,7 +1319,7 @@ fn af_axis(s: Setup, depth: u32, t: vec4<f32>, a: vec4<f32>, b: vec4<f32>, c: ve
+             let minor = sqrt(max(1.0, hi - gap));
+             // Use the short axis for LOD, with a lower bound for long
+             // footprints. All taps still follow the surface direction.
+-            let lod = clamp(log2(max(minor, major * (0.52 / f32(AF_TAPS)))), 0.0, 3.0);
++            let lod = clamp(log2(max(minor, major * (0.52 / f32(max(AF_TAPS, 1u))))), 0.0, 3.0);
+             let span = min(32.0, sqrt(max(0.0, hi - minor * minor)));
+             let initial = select(min(major, f32(AF_TAPS) * 2.5) * smoothstep(1.5, 3.0, ratio), 0.0, has(s, F_ABE));
+             // On distant strips the ordinary two-tap footprint can blend

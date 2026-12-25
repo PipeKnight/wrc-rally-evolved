@@ -1,0 +1,701 @@
+From ps2-native-recomp (MIT), https://github.com/exoteric33/ps2-native-recomp
+  commit 4a9953e by AsuraSerph: Leave out the flush of VU0 macro operands that the unit's own arithmetic wrote
+Taken from my port the-fast-and-the-furious and fitted to this patch stack.
+
+diff --git a/recomp/codegen.cpp b/recomp/codegen.cpp
+--- a/recomp/codegen.cpp
++++ b/recomp/codegen.cpp
+@@ -662,6 +662,29 @@ private:
+         });
+     }
+ 
++    // "Known flushed" (recomp::vu0_known_flushed, vu.hpp fl<K>): the lanes `lanes` (dest bits, x = 8) of vf[reg] (reg 32:
++    // ACC), as the instruction at `pc` reads them, are results of the unit's own arithmetic. The straight line ends, here,
++    // at anything the code can be entered at (a label, a probe, a switched instruction), at the start of the unit, and at
++    // a branch, jump or call or the delay slot of one. PS2_VU0_KNOWN=0 in the environment writes every call without it.
++    bool vu0_known_flushed(std::uint32_t pc, unsigned reg, unsigned lanes) const {
++        if (vu0_old_ || known_off_) return false;
++        return recomp::vu0_known_flushed(pc, reg, lanes, [&](std::uint32_t a, Insn &prev) {
++            if (labels_.count(a) || options_.probes.count(a) || options_.toggles.count(a)) return false;
++            if (a < base_ + 8u || !in_unit(a - 4u) || !p_.is_code(a - 4u) || !p_.is_code(a - 8u)) return false;
++            prev = at(a - 4u);
++            if (flow(prev.op) != Flow::None || flow(at(a - 8u).op) != Flow::None) return false;  // a jump, or the delay slot of one
++            return !options_.probes.count(a - 4u) && !options_.toggles.count(a - 4u);
++        });
++    }
++    // The K arguments for a call: "<F, KS, KT, KA>" when any is known, else "" (the call stays as it was).
++    std::string known_args(const char *name, const Insn &i, bool flagged, unsigned fs, unsigned fs_lanes, int ft, unsigned ft_lanes, unsigned acc_lanes) const {
++        const bool ks = vu0_known_flushed(i.pc, fs, fs_lanes), kt = ft >= 0 && vu0_known_flushed(i.pc, static_cast<unsigned>(ft), ft_lanes),
++                   ka = acc_lanes && vu0_known_flushed(i.pc, 32u, acc_lanes);
++        if (!ks && !kt && !ka) return "";
++        (void)name;
++        return std::format("<{}, {}, {}, {}>", flagged ? (flags_dead_ ? 0 : 1) : 1, ks, kt, ka);
++    }
++
+     // The name of a helper of the first vector unit (runtime/include/ps2/vu.hpp). The four-lane forms end in 4; the ones
+     // that set flags take whether the flags are wanted as a template argument. PS2_VU0_HELPERS=old in the environment
+     // writes the calls of the one-lane helpers as before (to compare the two, or to rule the new ones out).
+@@ -676,20 +699,34 @@ private:
+         return !o.starts_with("max") && !o.starts_with("mini");
+     }
+ 
++    // The name with its K arguments (known_args) for a flag-setting four-lane helper; reads_acc: madd/msub forms.
++    std::string vu_name_k(const char *op, const Insn &i, int ft, unsigned ft_lanes) const {
++        if (vu0_old_ || !vu_sets_flags(op)) return vu_name(op, vu_sets_flags(op));
++        const std::string_view o = op;
++        const bool reads_acc = o.starts_with("madd") || o.starts_with("msub");
++        const std::string k = known_args(op, i, true, i.fs(), i.dest(), ft, ft_lanes, reads_acc ? i.dest() : 0u);
++        if (k.empty()) return vu_name(op, true);
++        return std::string(o) + "4" + k;
++    }
++    static unsigned bc_lane(const Insn &i) { return 8u >> i.bc(); }
++    bool bc_of_vf(const std::string &t, const Insn &i) { return t == bcv(i); }
++
+     void vec(const char *op, const Insn &i) {
+-        line(std::format("vu::{}(c.vu0, {}u, {}u, {}u, {}u);", vu_name(op, vu_sets_flags(op)), i.dest(), i.fd(), i.fs(), i.ft()));
++        line(std::format("vu::{}(c.vu0, {}u, {}u, {}u, {}u);", vu_name_k(op, i, static_cast<int>(i.ft()), i.dest()), i.dest(), i.fd(), i.fs(), i.ft()));
+     }
+ 
+     void vecbc(const char *op, const Insn &i, const std::string &t) {
+-        line(std::format("vu::{}(c.vu0, {}u, {}u, {}u, {});", vu_name(op, vu_sets_flags(op)), i.dest(), i.fd(), i.fs(), t));
++        const bool lane = bc_of_vf(t, i);
++        line(std::format("vu::{}(c.vu0, {}u, {}u, {}u, {});", vu_name_k(op, i, lane ? static_cast<int>(i.ft()) : -1, lane ? bc_lane(i) : 0u), i.dest(), i.fd(), i.fs(), t));
+     }
+ 
+     void vacc(const char *op, const Insn &i) {
+-        line(std::format("vu::{}(c.vu0, {}u, {}u, {}u);", vu_name(op), i.dest(), i.fs(), i.ft()));
++        line(std::format("vu::{}(c.vu0, {}u, {}u, {}u);", vu_name_k(op, i, static_cast<int>(i.ft()), i.dest()), i.dest(), i.fs(), i.ft()));
+     }
+ 
+     void vaccbc(const char *op, const Insn &i, const std::string &t) {
+-        line(std::format("vu::{}(c.vu0, {}u, {}u, {});", vu_name(op), i.dest(), i.fs(), t));
++        const bool lane = bc_of_vf(t, i);
++        line(std::format("vu::{}(c.vu0, {}u, {}u, {});", vu_name_k(op, i, lane ? static_cast<int>(i.ft()) : -1, lane ? bc_lane(i) : 0u), i.dest(), i.fs(), t));
+     }
+ 
+     std::string bcv(const Insn &i) { return std::format("{}.w[{}]", vf(i.ft()), i.bc()); }
+@@ -986,7 +1023,11 @@ private:
+         case Vsub: vec("sub", i); break;
+         case Vmsub: vec("msub", i); break;
+         case Vmini: vec("mini", i); break;
+-        case Vopmsub: line(std::format("vu::{}(c.vu0, {}u, {}u, {}u);", vu_name("opmsub"), i.fd(), i.fs(), i.ft())); break;
++        case Vopmsub: {
++            const std::string k = vu0_old_ ? "" : known_args("opmsub", i, true, i.fs(), 14u, static_cast<int>(i.ft()), 14u, 14u);
++            line(std::format("vu::{}(c.vu0, {}u, {}u, {}u);", k.empty() ? vu_name("opmsub") : "opmsub4" + k, i.fd(), i.fs(), i.ft()));
++            break;
++        }
+         case Viadd: line(std::format("vu::set_vi(c.vu0, {}u, {} + {});", i.id(), vi(i.is()), vi(i.it()))); break;
+         case Visub: line(std::format("vu::set_vi(c.vu0, {}u, {} - {});", i.id(), vi(i.is()), vi(i.it()))); break;
+         case Viaddi: line(std::format("vu::set_vi(c.vu0, {}u, {} + {});", i.it(), vi(i.is()), i.imm5())); break;
+@@ -1014,7 +1055,12 @@ private:
+         case Vmula: vacc("mula", i); break;
+         case Vsuba: vacc("suba", i); break;
+         case Vmsuba: vacc("msuba", i); break;
+-        case Vopmula: line(std::format("vu::{}(c.vu0, {}u, {}u);", vu_name("opmula"), i.fs(), i.ft())); break;
++        case Vopmula: {
++            std::string k = vu0_old_ ? "" : known_args("opmula", i, true, i.fs(), 14u, static_cast<int>(i.ft()), 14u, 0u);
++            if (!k.empty()) k = k.substr(0, k.rfind(',')) + ">";  // opmula4 has no accumulator argument: <F, KS, KT>
++            line(std::format("vu::{}(c.vu0, {}u, {}u);", k.empty() ? vu_name("opmula") : "opmula4" + k, i.fs(), i.ft()));
++            break;
++        }
+         case Vitof0: case Vitof4: case Vitof12: case Vitof15: {
+             const int frac = i.op == Vitof0 ? 0 : i.op == Vitof4 ? 4 : i.op == Vitof12 ? 12 : 15;
+             line(std::format("vu::itof(c.vu0, {}u, {}u, {}u, {});", i.dest(), i.ft(), i.fs(), frac));
+@@ -1073,6 +1119,7 @@ private:
+     std::set<std::uint32_t> labels_;
+     bool flags_dead_{};  // the instruction simple() is writing sets vector-unit flags that nothing can see (vu0_flags_unseen)
+     const bool vu0_old_ = [] { const char *e = std::getenv("PS2_VU0_HELPERS"); return e && std::string_view(e) == "old"; }();
++    const bool known_off_ = [] { const char *e = std::getenv("PS2_VU0_KNOWN"); return e && std::string_view(e) == "0"; }();
+     const bool countdown_off_ = [] { const char *e = std::getenv("PS2_EE_COUNTDOWN"); return e && std::string_view(e) == "0"; }();
+     std::size_t unserved_{};  // branch targets without a label that left through the dispatcher (see unserved())
+     std::string *capture_{};
+diff --git a/recomp/r5900.cpp b/recomp/r5900.cpp
+--- a/recomp/r5900.cpp
++++ b/recomp/r5900.cpp
+@@ -287,6 +287,33 @@ Vu0Flags vu0_flag_effect(const Insn &insn) {
+     }
+ }
+ 
++Vu0Write vu0_vf_write(const Insn &insn) {
++    switch (insn.op) {
++    case Vaddabc: case Vsubabc: case Vmaddabc: case Vmsubabc: case Vmulabc: case Vmulaq: case Vmulai:
++    case Vaddaq: case Vmaddaq: case Vaddai: case Vmaddai: case Vsubaq: case Vmsubaq: case Vsubai: case Vmsubai:
++    case Vadda: case Vmadda: case Vmula: case Vsuba: case Vmsuba:
++        return {32u, insn.dest(), true};
++    case Vopmula: return {32u, 14u, true};
++    case Vopmsub: return {insn.fd(), 14u, true};
++    case Vaddbc: case Vsubbc: case Vmaddbc: case Vmsubbc: case Vmulbc: case Vmulq: case Vmuli:
++    case Vaddq: case Vmaddq: case Vaddi: case Vmaddi: case Vsubq: case Vmsubq: case Vsubi: case Vmsubi:
++    case Vadd: case Vmadd: case Vmul: case Vsub: case Vmsub:
++        return {insn.fd(), insn.dest(), true};
++    case Vmaxbc: case Vminibc: case Vmaxi: case Vminii: case Vmax: case Vmini: return {insn.fd(), insn.dest(), false};
++    case Vitof0: case Vitof4: case Vitof12: case Vitof15: case Vftoi0: case Vftoi4: case Vftoi12: case Vftoi15:
++    case Vabs: case Vmove: case Vmr32: case Vmfir: case Vrnext: case Vrget:
++        return {insn.ft(), insn.dest(), false};
++    case Lqc2: return {insn.ft(), 15u, false};
++    case Qmtc2: return {insn.fs(), 15u, false};
++    // COP2 instructions that write no vf register and not ACC (integer registers, Q, P, R, CLIP, control registers).
++    case Viadd: case Visub: case Viaddi: case Viand: case Vior: case Vclip: case Vnop: case Vdiv: case Vsqrt: case Vrsqrt:
++    case Vwaitq: case Vmtir: case Vrinit: case Vrxor: case Qmfc2: case Cfc2: case Ctc2:
++        return {};
++    default:
++        return (insn.word >> 26) == 0x12u ? Vu0Write{65u, 0u, false} : Vu0Write{};  // COP2 not listed: not known
++    }
++}
++
+ std::string disassemble(const Insn &insn) {
+     char text[96];
+     std::snprintf(text, sizeof text, "%08X: %08X %s", insn.pc, insn.word, name(insn.op));
+diff --git a/recomp/r5900.hpp b/recomp/r5900.hpp
+--- a/recomp/r5900.hpp
++++ b/recomp/r5900.hpp
+@@ -115,4 +115,41 @@ bool vu0_flags_dead(std::uint32_t pc, Next &&next) {
+     return false;
+ }
+ 
++// What an instruction writes in the registers of the first vector unit: the register (0 to 31 vf, 32 ACC, 64 none of
++// them, 65 not known: a COP2 instruction this table does not list), the lanes (destination bits, x = 8) and whether the
++// values are results of the unit's own flag-setting arithmetic, which never leaves a denormal. MAX, MINI, MOVE, ABS, the
++// conversions, LQC2 and QMTC2 can write anything. Only COP2 instructions and LQC2 write these registers.
++struct Vu0Write {
++    unsigned reg = 64u, lanes = 0u;
++    bool arithmetic = false;
++};
++Vu0Write vu0_vf_write(const Insn &insn);
++
++// True when the lanes `lanes` of vf[reg] (32: ACC), as the instruction at `pc` reads them, are known to hold no
++// denormal, so that the flush of the four-lane helpers can be left out (runtime/include/ps2/vu.hpp, fl<K>): on the
++// straight line before it, flag-setting arithmetic wrote each of those lanes last. The walk back crosses the Sets and
++// Keeps instructions of vu0_flag_effect and LQC2 (whose write counts); it ends, as not known, at every other
++// instruction and at a write of one of the lanes by anything but that arithmetic. vf0 holds (0, 0, 0, 1).
++// `prev(pc, insn)` fills in the instruction in front of `pc` and answers false where the straight line ends there:
++// something can jump to pc, the code starts there, or the instruction in front is a branch or the delay slot of one.
++template <typename Prev>
++bool vu0_known_flushed(std::uint32_t pc, unsigned reg, unsigned lanes, Prev &&prev) {
++    lanes &= 15u;
++    if (!lanes) return false;
++    if (reg == 0u) return true;
++    while (lanes) {
++        Insn insn;
++        if (!prev(pc, insn)) return false;
++        if (insn.op != Op::Lqc2 && vu0_flag_effect(insn) == Vu0Flags::Reads) return false;
++        const Vu0Write write = vu0_vf_write(insn);
++        if (write.reg == 65u) return false;  // an instruction the table does not know: it could write anything
++        if (write.reg == reg && (write.lanes & lanes)) {
++            if (!write.arithmetic) return false;
++            lanes &= ~write.lanes;
++        }
++        pc -= 4u;
++    }
++    return true;
++}
++
+ }
+diff --git a/runtime/include/ps2/vu.hpp b/runtime/include/ps2/vu.hpp
+--- a/runtime/include/ps2/vu.hpp
++++ b/runtime/include/ps2/vu.hpp
+@@ -306,6 +306,20 @@ PS2_VU4 u32x4 mul_flushed(u32x4 a, u32x4 b, u32x4 &bad) {
+     return flush(r);
+ }
+ 
++// An operand the recompiler knows to be flushed already (K: a result of the unit's own arithmetic, which never holds a denormal;
++// recomp::vu0_known_flushed in recomp/r5900.hpp) skips flush(). PS2_VU4_CHECK_KNOWN: a build that tests every such claim and reports one
++// that is wrong.
++#if defined(PS2_VU4_CHECK_KNOWN)
++void known_flush_miss(u32x4 x);
++#endif
++// `m`: the lanes the claim is about (the instruction's dest; the rest of the result is thrown away).
++template <bool K> PS2_VU4 u32x4 fl(u32x4 x, [[maybe_unused]] u32x4 m) {
++#if defined(PS2_VU4_CHECK_KNOWN)
++    if (K && __builtin_reduce_or((u32x4)(flush(x) != x) & m)) known_flush_miss(x);
++#endif
++    return K ? x : flush(x);
++}
++
+ PS2_VU4 u32x4 add(u32x4 a, u32x4 b, u32x4 &bad) { return add_flushed(flush(a), flush(b), bad); }
+ PS2_VU4 u32x4 sub(u32x4 a, u32x4 b, u32x4 &bad) { return add_flushed(flush(a), flush(b) ^ 0x80000000u, bad); }
+ PS2_VU4 u32x4 mul(u32x4 a, u32x4 b, u32x4 &bad) { return mul_flushed(flush(a), flush(b), bad); }
+@@ -318,6 +332,19 @@ PS2_VU4 u32x4 msub(u32x4 acc, u32x4 a, u32x4 b, u32x4 &bad) {
+     return add_flushed(flush(acc), product ^ 0x80000000u, bad);
+ }
+ 
++// The same with the K arguments (KS, KT: the operands; KA: the accumulator). With all of them false these are the ones above.
++template <bool KS, bool KT> PS2_VU4 u32x4 add_k(u32x4 a, u32x4 b, u32x4 &bad, u32x4 m) { return add_flushed(fl<KS>(a, m), fl<KT>(b, m), bad); }
++template <bool KS, bool KT> PS2_VU4 u32x4 sub_k(u32x4 a, u32x4 b, u32x4 &bad, u32x4 m) { return add_flushed(fl<KS>(a, m), fl<KT>(b, m) ^ 0x80000000u, bad); }
++template <bool KS, bool KT> PS2_VU4 u32x4 mul_k(u32x4 a, u32x4 b, u32x4 &bad, u32x4 m) { return mul_flushed(fl<KS>(a, m), fl<KT>(b, m), bad); }
++template <bool KA, bool KS, bool KT> PS2_VU4 u32x4 madd_k(u32x4 acc, u32x4 a, u32x4 b, u32x4 &bad, u32x4 m) {
++    const u32x4 product = mul_k<KS, KT>(a, b, bad, m);
++    return add_flushed(fl<KA>(acc, m), product, bad);
++}
++template <bool KA, bool KS, bool KT> PS2_VU4 u32x4 msub_k(u32x4 acc, u32x4 a, u32x4 b, u32x4 &bad, u32x4 m) {
++    const u32x4 product = mul_k<KS, KT>(a, b, bad, m);
++    return add_flushed(fl<KA>(acc, m), product ^ 0x80000000u, bad);
++}
++
+ // fp::order_key, fp::vu_max and fp::vu_min.
+ PS2_VU4 s32x4 order(u32x4 x) {
+     const s32x4 negative = (s32x4)x >> 31;
+@@ -370,54 +397,54 @@ PS2_VU4 void keep(Vu0Regs &v, unsigned dest, unsigned fd, u32x4 r) {
+ }
+ 
+ #define PS2_VU4_FD(name, expr) \
+-    template <bool F> PS2_VU4 void name##4(Vu0Regs &v, unsigned dest, unsigned fd, unsigned fs, unsigned ft) { \
++    template <bool F, bool KS = false, bool KT = false, bool KA = false> PS2_VU4 void name##4(Vu0Regs &v, unsigned dest, unsigned fd, unsigned fs, unsigned ft) { \
+         u32x4 bad{}; \
+         const u32x4 s = v.vf[fs].uw4, t = v.vf[ft].uw4; \
+         const u32x4 r = expr; \
+         v4::put<F>(v, dest, v.vf[fd], fd != 0u, r, bad, [&]() PS2_VU4_COLD { name(v, dest, fd, fs, ft); }); \
+     } \
+-    template <bool F> PS2_VU4 void name##bc4(Vu0Regs &v, unsigned dest, unsigned fd, unsigned fs, std::uint32_t bc) { \
++    template <bool F, bool KS = false, bool KT = false, bool KA = false> PS2_VU4 void name##bc4(Vu0Regs &v, unsigned dest, unsigned fd, unsigned fs, std::uint32_t bc) { \
+         u32x4 bad{}; \
+         const u32x4 s = v.vf[fs].uw4, t = v4::splat(bc); \
+         const u32x4 r = expr; \
+         v4::put<F>(v, dest, v.vf[fd], fd != 0u, r, bad, [&]() PS2_VU4_COLD { name##bc(v, dest, fd, fs, bc); }); \
+     }
+ #define PS2_VU4_ACC(name, expr) \
+-    template <bool F> PS2_VU4 void name##a4(Vu0Regs &v, unsigned dest, unsigned fs, unsigned ft) { \
++    template <bool F, bool KS = false, bool KT = false, bool KA = false> PS2_VU4 void name##a4(Vu0Regs &v, unsigned dest, unsigned fs, unsigned ft) { \
+         u32x4 bad{}; \
+         const u32x4 s = v.vf[fs].uw4, t = v.vf[ft].uw4; \
+         const u32x4 r = expr; \
+         v4::put<F>(v, dest, v.acc, true, r, bad, [&]() PS2_VU4_COLD { name##a(v, dest, fs, ft); }); \
+     } \
+-    template <bool F> PS2_VU4 void name##abc4(Vu0Regs &v, unsigned dest, unsigned fs, std::uint32_t bc) { \
++    template <bool F, bool KS = false, bool KT = false, bool KA = false> PS2_VU4 void name##abc4(Vu0Regs &v, unsigned dest, unsigned fs, std::uint32_t bc) { \
+         u32x4 bad{}; \
+         const u32x4 s = v.vf[fs].uw4, t = v4::splat(bc); \
+         const u32x4 r = expr; \
+         v4::put<F>(v, dest, v.acc, true, r, bad, [&]() PS2_VU4_COLD { name##abc(v, dest, fs, bc); }); \
+     }
+-PS2_VU4_FD(add, v4::add(s, t, bad))
+-PS2_VU4_FD(sub, v4::sub(s, t, bad))
+-PS2_VU4_FD(mul, v4::mul(s, t, bad))
+-PS2_VU4_FD(madd, v4::madd(v.acc.uw4, s, t, bad))
+-PS2_VU4_FD(msub, v4::msub(v.acc.uw4, s, t, bad))
+-PS2_VU4_ACC(add, v4::add(s, t, bad))
+-PS2_VU4_ACC(sub, v4::sub(s, t, bad))
+-PS2_VU4_ACC(mul, v4::mul(s, t, bad))
+-PS2_VU4_ACC(madd, v4::madd(v.acc.uw4, s, t, bad))
+-PS2_VU4_ACC(msub, v4::msub(v.acc.uw4, s, t, bad))
++PS2_VU4_FD(add, (v4::add_k<KS, KT>(s, t, bad, v4::lanes(dest))))
++PS2_VU4_FD(sub, (v4::sub_k<KS, KT>(s, t, bad, v4::lanes(dest))))
++PS2_VU4_FD(mul, (v4::mul_k<KS, KT>(s, t, bad, v4::lanes(dest))))
++PS2_VU4_FD(madd, (v4::madd_k<KA, KS, KT>(v.acc.uw4, s, t, bad, v4::lanes(dest))))
++PS2_VU4_FD(msub, (v4::msub_k<KA, KS, KT>(v.acc.uw4, s, t, bad, v4::lanes(dest))))
++PS2_VU4_ACC(add, (v4::add_k<KS, KT>(s, t, bad, v4::lanes(dest))))
++PS2_VU4_ACC(sub, (v4::sub_k<KS, KT>(s, t, bad, v4::lanes(dest))))
++PS2_VU4_ACC(mul, (v4::mul_k<KS, KT>(s, t, bad, v4::lanes(dest))))
++PS2_VU4_ACC(madd, (v4::madd_k<KA, KS, KT>(v.acc.uw4, s, t, bad, v4::lanes(dest))))
++PS2_VU4_ACC(msub, (v4::msub_k<KA, KS, KT>(v.acc.uw4, s, t, bad, v4::lanes(dest))))
+ #undef PS2_VU4_FD
+ #undef PS2_VU4_ACC
+ 
+-template <bool F> PS2_VU4 void opmula4(Vu0Regs &v, unsigned fs, unsigned ft) {
++template <bool F, bool KS = false, bool KT = false> PS2_VU4 void opmula4(Vu0Regs &v, unsigned fs, unsigned ft) {
+     u32x4 bad{};
+     const u32x4 s = v.vf[fs].uw4, t = v.vf[ft].uw4;
+-    const u32x4 r = v4::mul(__builtin_shufflevector(s, s, 1, 2, 0, 3), __builtin_shufflevector(t, t, 2, 0, 1, 3), bad);
++    const u32x4 r = v4::mul_k<KS, KT>(__builtin_shufflevector(s, s, 1, 2, 0, 3), __builtin_shufflevector(t, t, 2, 0, 1, 3), bad, v4::lanes(14u));
+     v4::put<F>(v, 14u, v.acc, true, r, bad, [&]() PS2_VU4_COLD { opmula(v, fs, ft); });
+ }
+-template <bool F> PS2_VU4 void opmsub4(Vu0Regs &v, unsigned fd, unsigned fs, unsigned ft) {
++template <bool F, bool KS = false, bool KT = false, bool KA = false> PS2_VU4 void opmsub4(Vu0Regs &v, unsigned fd, unsigned fs, unsigned ft) {
+     u32x4 bad{};
+     const u32x4 s = v.vf[fs].uw4, t = v.vf[ft].uw4;
+-    const u32x4 r = v4::msub(v.acc.uw4, __builtin_shufflevector(s, s, 1, 2, 0, 3), __builtin_shufflevector(t, t, 2, 0, 1, 3), bad);
++    const u32x4 r = v4::msub_k<KA, KS, KT>(v.acc.uw4, __builtin_shufflevector(s, s, 1, 2, 0, 3), __builtin_shufflevector(t, t, 2, 0, 1, 3), bad, v4::lanes(14u));
+     v4::put<F>(v, 14u, v.vf[fd], fd != 0u, r, bad, [&]() PS2_VU4_COLD { opmsub(v, fd, fs, ft); });
+ }
+ 
+diff --git a/runtime/src/vu_micro.cpp b/runtime/src/vu_micro.cpp
+--- a/runtime/src/vu_micro.cpp
++++ b/runtime/src/vu_micro.cpp
+@@ -1740,3 +1740,13 @@ void state(ps2::state::Stream &s) {
+ }
+ 
+ }
++
++#if defined(PS2_VU4_CHECK_KNOWN)
++// The check build of the recompiler's "known flushed" operands (vu.hpp fl<K>): an operand it claimed to be flushed that is not.
++namespace ps2::vu::v4 {
++void known_flush_miss(u32x4 x) {
++    static std::atomic<unsigned> n{0};
++    if (n++ < 20) std::fprintf(stderr, "[vu-known] an operand said to be flushed is not: %08X %08X %08X %08X (pc 0x%08X)\n", x[0], x[1], x[2], x[3], ps2::g_cpu.pc);
++}
++}
++#endif
+diff --git a/tests/codegen_vu0_flags.py b/tests/codegen_vu0_flags.py
+--- a/tests/codegen_vu0_flags.py
++++ b/tests/codegen_vu0_flags.py
+@@ -66,8 +66,9 @@ def translate(work, name, words, env=None):
+     return out, '\n'.join(unit.read_text() for unit in sorted(out.glob('*unit*.cpp')))
+ 
+ def calls(text):
+-    """The four-lane calls that take the flag argument, in the order they are written: [(name, '0' or '1')]."""
+-    return re.findall(r'vu::(\w+?)4<([01])>\(', text)
++    """The four-lane calls that take the flag argument, in the order they are written: [(name, '0' or '1')]. A call may
++    carry three more arguments, which operands are known to hold no denormal (tests/codegen_vu0_known.py)."""
++    return re.findall(r'vu::(\w+?)4<([01])(?:, \w+){0,3}>\(', text)
+ 
+ def compile_errors(out):
+     if not compiler:
+diff --git a/tests/codegen_vu0_known.py b/tests/codegen_vu0_known.py
+new file mode 100644
+--- /dev/null
++++ b/tests/codegen_vu0_known.py
+@@ -0,0 +1,133 @@
++#!/usr/bin/env python3
++"""Operands of the first vector unit that are known to hold no denormal: the translator's proof, read back from its output.
++
++The four-lane helpers (runtime/include/ps2/vu.hpp) flush denormal inputs to zero before the arithmetic. When an operand
++is the result of the unit's own flag-setting arithmetic, which never leaves a denormal, that flush changes nothing, and
++the translator says so with three more template arguments: `vu::add4<F, KS, KT, KA>` (KS: vf[fs], KT: vf[ft], KA: ACC).
++This test feeds the translator made-up programs (no game data) and checks:
++
++  * an operand is known when, on the straight line before it, flag-setting arithmetic last wrote every lane it reads
++    (both operands, ACC, a broadcast lane, lanes written in two steps, vf0);
++  * it is not known when a lane it reads was written by anything else (MAX, MOVE, LQC2, QMTC2) or not at all, or when
++    the line is cut by a store, a branch or a label;
++  * PS2_VU0_KNOWN=0 writes every call without the arguments, as before;
++  * the programs compile (with clang++ on the PATH), also with PS2_VU4_CHECK_KNOWN, the build that checks every claim
++    while the game runs.
++"""
++from pathlib import Path
++import argparse
++import os
++import re
++import shutil
++import struct
++import subprocess
++import tempfile
++
++root = Path(__file__).resolve().parents[1]
++parser = argparse.ArgumentParser(description=__doc__)
++parser.add_argument('--recompiler', type=Path, default=root / 'build/tools/eerecomp')
++args = parser.parse_args()
++compiler = shutil.which('clang++')
++BASE = 0x100000
++
++NOP = 0
++JR_RA = 0x03E00008
++T0, A0 = 8, 4
++def beq(rs, rt, off): return 0x10000000 | rs << 21 | rt << 16 | off & 0xFFFF
++def sw(rt, base): return 0xAC000000 | base << 21 | rt << 16
++def lqc2(ft, base): return 0xD8000000 | base << 21 | ft << 16
++def qmtc2(rt, fs): return 0x48A00000 | rt << 16 | fs << 11
++def special1(funct, dest=15, ft=1, fs=2, fd=3): return 0x4A000000 | dest << 21 | ft << 16 | fs << 11 | fd << 6 | funct
++def special2(index, dest=15, ft=1, fs=2): return 0x4A000000 | dest << 21 | ft << 16 | fs << 11 | (index >> 2) << 6 | 0x3C | index & 3
++def vadd(dest=15, ft=1, fs=2, fd=3): return special1(0x28, dest, ft, fs, fd)
++VADD = vadd()
++VMAX = special1(0x2B, fd=2)                   # vf2 = max(vf2, vf1)
++VADDX = special1(0x00)                        # vf3 = vf2 + vf1.x
++VMOVE = special2(0x30)                        # vf1 = vf2
++VMULAX, VMADDAY = special2(0x18), special2(0x09)
++VOPMULA, VOPMSUB = special2(0x2E), special1(0x2E)   # the outer product: ACC = vf2 x vf1, then vf3 = ACC - vf2 x vf1
++
++def elf(words):
++    data = bytearray(0x100 + 4 * len(words))
++    data[:7] = b'\x7fELF\x01\x01\x01'
++    struct.pack_into('<HHIIIIIHHHHHH', data, 16, 2, 8, 1, BASE, 52, 0, 0, 52, 32, 1, 40, 0, 0)
++    struct.pack_into('<8I', data, 52, 1, 0x100, BASE, 0, 4 * len(words), 4 * len(words), 5, 4)
++    struct.pack_into(f'<{len(words)}I', data, 0x100, *words)
++    return bytes(data)
++
++def translate(work, name, words, env=None):
++    (work / f'{name}.elf').write_bytes(elf(words))
++    out = work / f'{name}-out'
++    result = subprocess.run([str(args.recompiler.resolve()), str(work / f'{name}.elf'), '--out', str(out)], capture_output=True, text=True,
++                            env={**os.environ, **(env or {})})
++    assert result.returncode == 0, result.stderr
++    return out, '\n'.join(unit.read_text() for unit in sorted(out.glob('*unit*.cpp')))
++
++def known(text):
++    """The flag-setting four-lane calls in the order they are written: [(name, what is known)], e.g. ('add', 'fs ft'). OPMULA takes no ACC argument."""
++    found = []
++    for name, rest in re.findall(r'vu::(\w+?)4<([01](?:, \w+){0,3})>\(', text):
++        parts = rest.split(', ')[1:]
++        found.append((name, ' '.join(n for n, k in zip(('fs', 'ft', 'acc'), parts) if k == 'true')))
++    return found
++
++def compile_errors(out, *defines):
++    if not compiler:
++        return []
++    units = sorted(Path(out).glob('*.cpp'))
++    result = subprocess.run([compiler, '-std=c++20', '-fsyntax-only', *defines, '-I' + str(root / 'runtime/include'), '-I' + str(out), *map(str, units)],
++                            capture_output=True, text=True)
++    return [line for line in result.stderr.splitlines() if 'error' in line] if result.returncode else []
++
++END = [JR_RA, NOP]
++SUM2 = vadd(fd=2)                             # vf2 = vf2 + vf1: every lane of vf2 is a result of the arithmetic
++cases = [
++    ('a sum feeds the next', [SUM2, VADD], [('add', ''), ('add', 'fs')]),
++    ('both operands', [vadd(fd=1), SUM2, VADD], [('add', ''), ('add', 'ft'), ('add', 'fs ft')]),
++    ('vf0', [vadd(ft=0)], [('add', 'ft')]),
++    ('only some of the lanes read were written', [vadd(dest=0b1100, fd=2), VADD], [('add', ''), ('add', '')]),
++    ('the lanes written in two steps', [vadd(dest=0b1100, fd=2), vadd(dest=0b0011, fd=2), VADD], [('add', ''), ('add', ''), ('add', 'fs')]),
++    ('only the lanes written are read', [vadd(dest=0b1100, fd=2), vadd(dest=0b1100)], [('add', ''), ('add', 'fs')]),
++    ('max writes it', [VMAX, VADD], [('add', '')]),
++    ('a move writes the other one', [SUM2, VMOVE, VADD], [('add', ''), ('add', 'fs')]),
++    ('lqc2 writes it', [SUM2, lqc2(2, A0), VADD], [('add', ''), ('add', '')]),
++    ('qmtc2 writes it', [SUM2, qmtc2(T0, 2), VADD], [('add', ''), ('add', '')]),
++    ('a store in between', [SUM2, sw(T0, A0), VADD], [('add', ''), ('add', '')]),
++    ('a branch in between', [SUM2, beq(T0, 0, 1), NOP, VADD], [('add', ''), ('add', '')]),
++    # the branch goes to the second vadd: the code can be entered there, with anything in vf2
++    ('a label', [beq(T0, 0, 2), NOP, SUM2, VADD], [('add', ''), ('add', '')]),
++    ('the accumulator', [VMULAX, VMADDAY], [('mulabc', ''), ('maddabc', 'acc')]),
++    ('the lane of a broadcast', [vadd(dest=0b1000, fd=1), VADDX], [('add', ''), ('addbc', 'ft')]),
++    ('the outer product', [SUM2, VOPMULA, VOPMSUB], [('add', ''), ('opmula', 'fs'), ('opmsub', 'fs acc')]),
++    ('another lane of a broadcast', [vadd(dest=0b0100, fd=1), VADDX], [('add', ''), ('addbc', '')]),
++]
++# Every case starts with a NOP: the walk back needs the word in front of the writer, to know that it is no delay slot.
++# Without it (the writer is the first instruction translated) nothing is known.
++first = ('the writer is the first instruction', [SUM2, VADD], [('add', ''), ('add', '')])
++
++with tempfile.TemporaryDirectory(prefix='ps2-vu0-known-test-') as temp:
++    work = Path(temp)
++    problems = []
++    outs = []
++    for number, (name, words, expected) in enumerate(cases):
++        out, text = translate(work, f'case{number}', [NOP] + words + END)
++        outs.append(out)
++        if known(text) != expected:
++            problems.append(f'{name}: written as {known(text)}, expected {expected}')
++
++    out, text = translate(work, 'first', first[1] + END)
++    if known(text) != first[2]:
++        problems.append(f'{first[0]}: written as {known(text)}, expected {first[2]}')
++
++    out, text = translate(work, 'off', [NOP, vadd(fd=1), SUM2, VADD] + END, env={'PS2_VU0_KNOWN': '0'})
++    if re.search(r'4<[01],', text) or len(known(text)) != 3:
++        problems.append(f'PS2_VU0_KNOWN=0: written as {known(text)}, expected three calls without the arguments')
++
++    for out in outs:
++        for defines in ((), ('-DPS2_VU4_CHECK_KNOWN',)):
++            problems += [f'{out.name} {" ".join(defines)}: clang++: {e.split("error:")[-1].strip()}' for e in compile_errors(out, *defines)]
++
++for problem in problems:
++    print('FAIL', problem)
++print('ok' if not problems else f'FAILED: {len(problems)}', '' if compiler else '(no clang++ on the PATH: the compile checks were skipped)')
++raise SystemExit(1 if problems else 0)
+diff --git a/tests/vu0_inline.cpp b/tests/vu0_inline.cpp
+--- a/tests/vu0_inline.cpp
++++ b/tests/vu0_inline.cpp
+@@ -14,6 +14,12 @@
+ //   3. The same lines with a liveness that is wrong on purpose (flags dropped everywhere; flags dropped across a
+ //      reader). The comparison of part 2 must notice both, or the test could not see a dropped flag.
+ //   4. A few lines written by hand with the answers recomp::vu0_flags_dead must give.
++//   5. Random straight lines again, run once with the old helpers and once with the four-lane ones told which operands
++//      hold no denormal (the K arguments), where recomp::vu0_known_flushed says so. Every lane it claims must hold no
++//      denormal, and the two machines must be the same after every instruction. Two claims that are wrong on purpose
++//      (a write by MOVE, MAX and the like counts as arithmetic; a write of some lanes counts for all four) must be
++//      caught by the same check, or the test could not see a wrong claim. Every COP2 instruction the flags analysis
++//      crosses must be listed in recomp::vu0_vf_write (an unlisted one ends the walk: safe, but it should be listed).
+ //
+ // Usage: ps2vu0inlinetest [rounds]   (rounds multiplies the number of random cases; 1 when missing)
+ #include "ps2/vu.hpp"
+@@ -189,11 +195,26 @@ int singles(std::uint64_t cases) {
+ 
+ // --- part 2: straight lines, the way the recompiler writes them
+ 
+-enum Mode { Old, WithFlags, WithoutFlags };
++enum Mode { Old, WithFlags, WithoutFlags, Known };
++
++// Calls fn.operator()<KS, KT, KA>() for the three bits of k (1: vf[fs], 2: vf[ft], 4: ACC known to hold no denormal).
++template <typename Fn>
++void with_known(unsigned k, Fn &&fn) {
++    switch (k & 7u) {
++    case 0: fn.template operator()<false, false, false>(); break;
++    case 1: fn.template operator()<true, false, false>(); break;
++    case 2: fn.template operator()<false, true, false>(); break;
++    case 3: fn.template operator()<true, true, false>(); break;
++    case 4: fn.template operator()<false, false, true>(); break;
++    case 5: fn.template operator()<true, false, true>(); break;
++    case 6: fn.template operator()<false, true, true>(); break;
++    default: fn.template operator()<true, true, true>(); break;
++    }
++}
+ 
+ // One instruction on a machine; false when this test does not know the instruction. The calls are the ones
+-// recomp/codegen.cpp writes for the instruction.
+-bool exec(Vu0Regs &v, const Insn &i, Mode mode) {
++// recomp/codegen.cpp writes for the instruction; Known: with the flags and the K arguments `k` (with_known).
++bool exec(Vu0Regs &v, const Insn &i, Mode mode, [[maybe_unused]] unsigned k = 0u) {
+     using enum Op;
+     const unsigned dest = i.dest(), fd = i.fd(), fs = i.fs(), ft = i.ft();
+     const unsigned fsf = (i.word >> 21) & 3u, ftf = (i.word >> 23) & 3u;
+@@ -202,7 +223,8 @@ bool exec(Vu0Regs &v, const Insn &i, Mode mode) {
+     do { \
+         if (mode == Old) vu::name(v, __VA_ARGS__); \
+         else if (mode == WithFlags) vu::name##4<true>(v, __VA_ARGS__); \
+-        else vu::name##4<false>(v, __VA_ARGS__); \
++        else if (mode == WithoutFlags) vu::name##4<false>(v, __VA_ARGS__); \
++        else with_known(k, [&]<bool S, bool T, bool A>() { vu::name##4<true, S, T, A>(v, __VA_ARGS__); }); \
+         return true; \
+     } while (0)
+ #define PLAIN(name, name4, ...) \
+@@ -253,7 +275,12 @@ bool exec(Vu0Regs &v, const Insn &i, Mode mode) {
+     case Vmula: ARITH(mula, dest, fs, ft);
+     case Vsuba: ARITH(suba, dest, fs, ft);
+     case Vmsuba: ARITH(msuba, dest, fs, ft);
+-    case Vopmula: ARITH(opmula, fs, ft);
++    case Vopmula:  // opmula4 reads no accumulator: <F, KS, KT>
++        if (mode == Old) vu::opmula(v, fs, ft);
++        else if (mode == WithFlags) vu::opmula4<true>(v, fs, ft);
++        else if (mode == WithoutFlags) vu::opmula4<false>(v, fs, ft);
++        else with_known(k, [&]<bool S, bool T, bool>() { vu::opmula4<true, S, T>(v, fs, ft); });
++        return true;
+     case Vmaxbc: PLAIN(maxbc, maxbc4, dest, fd, fs, bcv);
+     case Vminibc: PLAIN(minibc, minibc4, dest, fd, fs, bcv);
+     case Vmaxi: PLAIN(maxbc, maxbc4, dest, fd, fs, v.i);
+@@ -427,6 +454,141 @@ int known() {
+     return failures;
+ }
+ 
++// --- part 5: operands known to hold no denormal
++
++// The lanes of vf[fs], of vf[ft] (or the one lane of a broadcast) and of ACC that a flag-setting instruction reads, the
++// way recomp/codegen.cpp asks recomp::vu0_known_flushed about them; ft_lanes 0: the operand is Q or I, no register.
++struct Operands {
++    unsigned fs_lanes = 0u, ft_lanes = 0u, acc_lanes = 0u;
++};
++Operands operands(const Insn &i) {
++    using enum Op;
++    const unsigned d = i.dest(), lane = 8u >> i.bc();
++    switch (i.op) {
++    case Vadd: case Vmul: case Vsub: case Vadda: case Vmula: case Vsuba: return {d, d, 0u};
++    case Vmadd: case Vmsub: case Vmadda: case Vmsuba: return {d, d, d};
++    case Vaddbc: case Vsubbc: case Vmulbc: case Vaddabc: case Vsubabc: case Vmulabc: return {d, lane, 0u};
++    case Vmaddbc: case Vmsubbc: case Vmaddabc: case Vmsubabc: return {d, lane, d};
++    case Vmulq: case Vmuli: case Vaddq: case Vaddi: case Vsubq: case Vsubi:
++    case Vmulaq: case Vmulai: case Vaddaq: case Vaddai: case Vsubaq: case Vsubai: return {d, 0u, 0u};
++    case Vmaddq: case Vmaddi: case Vmsubq: case Vmsubi: case Vmaddaq: case Vmaddai: case Vmsubaq: case Vmsubai: return {d, 0u, d};
++    case Vopmula: return {14u, 14u, 0u};
++    case Vopmsub: return {14u, 14u, 14u};
++    default: return {};
++    }
++}
++
++bool denormal(std::uint32_t w) { return (w & 0x7F800000u) == 0u && (w & 0x7FFFFFu) != 0u; }
++
++enum Claims { Honest, AnyWrite, AllLanes };
++struct Tally {
++    std::uint64_t claims = 0, wrong = 0;
++};
++
++// Runs one line on two machines: the old helpers, and the four-lane ones with the K arguments that
++// recomp::vu0_known_flushed gives (AnyWrite, AllLanes: a walk that is wrong on purpose, by changing what it is shown).
++// Counts the claims and the wrong ones (a claimed lane held a denormal); false when the machines differ after an
++// instruction.
++bool run_known(const std::vector<Insn> &line, const Vu0Regs &start, Claims mode, Tally &tally, bool report) {
++    Vu0Regs want, got;
++    copy(want, start);
++    copy(got, start);
++    const auto prev = [&](std::uint32_t pc, Insn &insn) {
++        if (pc == 0u || pc / 4u > line.size()) return false;
++        insn = line[pc / 4u - 1u];
++        const recomp::Vu0Write w = recomp::vu0_vf_write(insn);
++        if (w.reg < 32u && ((mode == AnyWrite && !w.arithmetic) || (mode == AllLanes && w.arithmetic && w.lanes != 15u)))  // vadd fd = vf0 + vf0
++            insn = recomp::decode(0x4A000028u | (mode == AllLanes ? 15u : w.lanes) << 21 | w.reg << 6, insn.pc);
++        return true;
++    };
++    for (const Insn &insn : line) {
++        if (recomp::vu0_flag_effect(insn) == Vu0Flags::Reads) continue;
++        unsigned k = 0u;
++        if (recomp::vu0_flag_effect(insn) == Vu0Flags::Sets) {
++            const Operands o = operands(insn);
++            const auto claim = [&](unsigned bit, unsigned reg, unsigned lanes, const std::uint32_t *w) {
++                if (!lanes || !recomp::vu0_known_flushed(insn.pc, reg, lanes, prev)) return;
++                k |= bit;
++                ++tally.claims;
++                for (unsigned n = 0; n < 4; ++n)
++                    if ((lanes & (8u >> n)) && denormal(w[n])) {
++                        ++tally.wrong;
++                        if (report) std::printf("FAIL known: %s claims a denormal %08X\n", recomp::disassemble(insn).c_str(), w[n]);
++                        break;
++                    }
++            };
++            claim(1u, insn.fs(), o.fs_lanes, got.vf[insn.fs()].w);
++            claim(2u, insn.ft(), o.ft_lanes, got.vf[insn.ft()].w);
++            claim(4u, 32u, o.acc_lanes, got.acc.w);
++        }
++        Vu0Regs before;
++        copy(before, got);
++        exec(want, insn, Old);
++        exec(got, insn, Known, k);
++        if (!same(want, got)) {
++            if (report) {
++                std::printf("FAIL known: the machines differ after %s (K %u)\n", recomp::disassemble(insn).c_str(), k);
++                show("after it", before, want, got);
++            }
++            return false;
++        }
++    }
++    return true;
++}
++
++// Every COP2 instruction that recomp::vu0_flag_effect lets the walk cross is listed in recomp::vu0_vf_write.
++int vf_writes_listed() {
++    int failures = 0;
++    std::vector<std::uint32_t> words;
++    for (std::uint32_t f = 0; f < 0x3Cu; ++f) words.push_back(0x4BE00000u | (1u << 16) | (2u << 11) | (3u << 6) | f);   // special1
++    for (std::uint32_t i = 0; i < 0x80u; ++i) words.push_back(0x4BE00000u | (1u << 16) | (2u << 11) | (i >> 2) << 6 | 0x3Cu | (i & 3u));  // special2
++    for (const std::uint32_t mov : {0x48200000u, 0x48400000u, 0x48A00000u, 0x48C00000u})                               // qmfc2 cfc2 qmtc2 ctc2
++        for (const std::uint32_t fs : {1u, 16u}) words.push_back(mov | (8u << 16) | (fs << 11));
++    for (const std::uint32_t word : words) {
++        const Insn insn = recomp::decode(word, 0);
++        if (recomp::vu0_flag_effect(insn) != Vu0Flags::Reads && recomp::vu0_vf_write(insn).reg == 65u) {
++            std::printf("FAIL %s is crossed by the flags analysis but not listed in vu0_vf_write\n", recomp::disassemble(insn).c_str());
++            ++failures;
++        }
++    }
++    std::printf("COP2 instructions checked against vu0_vf_write: %zu\n", words.size());
++    return failures;
++}
++
++int known_lines(std::uint64_t count) {
++    int failures = 0, shown = 0;
++    Tally honest, any_write, all_lanes;
++    std::uint64_t differ_any = 0, differ_all = 0;
++    for (std::uint64_t n = 0; n < count; ++n) {
++        std::vector<Insn> line(2 + pick(14));
++        for (std::size_t k = 0; k < line.size(); ++k) line[k] = recomp::decode(random_word(), static_cast<std::uint32_t>(4 * k));
++        Vu0Regs start;
++        fill(start, 4);
++        const std::uint64_t wrong_before = honest.wrong;
++        if (!run_known(line, start, Honest, honest, shown < 3) || honest.wrong != wrong_before) {
++            ++failures;
++            if (shown++ < 3)
++                for (const Insn &insn : line) std::printf("    %s\n", recomp::disassemble(insn).c_str());
++        }
++        differ_any += !run_known(line, start, AnyWrite, any_write, false);
++        differ_all += !run_known(line, start, AllLanes, all_lanes, false);
++    }
++    std::printf("known operands: %llu lines, %llu claims\n", static_cast<unsigned long long>(count), static_cast<unsigned long long>(honest.claims));
++    std::printf("wrong on purpose: any write as arithmetic: %llu wrong claims, machines differed in %llu lines; "
++                "some lanes as all: %llu wrong claims, machines differed in %llu lines\n",
++                static_cast<unsigned long long>(any_write.wrong), static_cast<unsigned long long>(differ_any),
++                static_cast<unsigned long long>(all_lanes.wrong), static_cast<unsigned long long>(differ_all));
++    if (!any_write.wrong || !all_lanes.wrong) {
++        std::printf("FAIL a claim that is wrong on purpose was not caught\n");
++        ++failures;
++    }
++    if (!honest.claims) {
++        std::printf("FAIL no operand was ever claimed, so nothing was tested\n");
++        ++failures;
++    }
++    return failures;
++}
++
+ // VFTOI on every exponent, both signs and a spread of significands (the ends of each exponent included), every scale,
+ // every lane: the four-lane form against fp::to_fixed one lane at a time.
+ int ftoi_all() {
+@@ -459,6 +621,8 @@ int main(int argc, char **argv) {
+     failures += singles(cases);
+     std::printf("single instructions: %zu kinds, %llu cases each\n", sizeof kSingles / sizeof *kSingles, static_cast<unsigned long long>(cases));
+     failures += lines(cases);
++    failures += known_lines(cases);
++    failures += vf_writes_listed();
+     failures += ftoi_all();
+     std::printf(failures ? "FAILED: %d\n" : "ok\n", failures);
+     return failures ? 1 : 0;

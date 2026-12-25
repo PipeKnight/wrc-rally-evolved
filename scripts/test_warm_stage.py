@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -21,7 +22,8 @@ class StageTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.args = SimpleNamespace(cache=self.root, serial="SCES-53247", version="2.00",
-                                    compiler="cc", disc="disc", runner="runner", progress=True)
+                                    compiler="cc", disc="disc", progress=True,
+                                    runner=self.root / "backend/build/native-game/ps2run")
 
     def simulate(self, command, work, env, log, progress):
         self.assertEqual(env["PS2_THREADS"], "0")
@@ -174,6 +176,35 @@ class StageTests(unittest.TestCase):
             stage.warm(self.args)
             self.assertEqual(library.read_bytes(), b"exe")
             self.assertEqual(run.call_count, 2)
+
+    def test_every_script_looks_for_the_same_marker(self):
+        scripts = Path(__file__).parent
+        found = {name: set(re.findall(r"easy-setup-monte-carlo-v\d+", (scripts / name).read_text(encoding="utf-8")))
+                 for name in ("Warm-Stage.py", "AppRun", "Run-Windows.ps1", "Run-PreparedWindows.py")}
+        self.assertEqual(len(set.union(*found.values())), 1, found)
+        self.assertTrue(all(found.values()), found)
+
+    def test_no_vector_cache_when_the_programs_are_built_in(self):
+        def simulate(command, work, env, log, progress):
+            self.simulate(command, work, env, log, progress)
+            for file in (work / "vu").glob("*"):
+                file.unlink()
+
+        with patch.object(stage, "run_bounded", side_effect=simulate) as run:
+            with self.assertRaises(OSError):  # not built in: a run without vector programs is no warm-up
+                stage.warm(self.args)
+            game = self.root / "backend/games/game"
+            (game / "vu1").mkdir(parents=True)
+            (game / ".vector-programs").touch()
+            with self.assertRaises(OSError):  # a version of the game that is not known has no files
+                stage.warm(self.args)
+            (game / "vu1/0000000000000400_00F8.bin").touch()
+            stage.warm(self.args)
+            stage.warm(self.args)
+            self.assertEqual(run.call_count, 3)
+            (game / ".vector-programs").unlink()  # built without them later
+            with self.assertRaises(OSError):
+                stage.warm(self.args)
 
     def test_locked_source_and_stale_target_of_equal_size(self):
         source, target = self.root / "a.dll", self.root / "b.dll"

@@ -1,0 +1,60 @@
+Go from road set-up to road set-up when joining road strips
+
+road_joins looked at every shape of a batch to find the few that belong to the road. The batch now knows its first shape of each set-up.
+
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -532,6 +532,7 @@ struct Batch {
+     Shapes &prims = g_shapes;
+     std::vector<std::uint32_t> setups;
+     std::vector<std::uint64_t> pixels;  // per setup: pixels in the boxes of its shapes, summed as they are drawn (plan_decodes)
++    std::vector<std::uint32_t> first;  // per setup: its first shape; the shapes of a setup lie next to each other (road_joins)
+     std::vector<std::uint32_t> mips;  // kMipWords per setup, the same index as `setups` (make_mip)
+     bool any_mip = false;             // a setup of the batch has mipmap words that are not zero: the table goes to the chip
+     std::uint32_t setup_serial = 0;  // the cache serial of the setup that is the last one of `setups`; 0: none (see draw)
+@@ -2683,13 +2684,25 @@ static std::uint32_t road_joins(std::uint32_t prims) {
+     unsigned count = 0;
+     std::uint32_t offset = 0;
+     std::uint32_t* links = nullptr;
++    const auto road = [](const std::uint32_t* w) {
++        return (w[0] == 0x6A03u || w[0] == 0x4A4Bu) && w[2] == 8u &&
++               w[3] == PSMCT32 && w[14] == PSMT8 && w[15] == 0x607u &&
++               (w[7] >> 24) == 4u && (w[24] >> 28) == 8u;
++    };
++    // Go from road set-up to road set-up instead of through every shape.
++    const std::uint32_t setups = static_cast<std::uint32_t>(batch.setups.size() / kSetupWords);
++    const bool indexed = batch.first.size() == setups;
++    std::uint32_t next = 0;  // the set-up after the one of shape i
+     for (std::uint32_t i = 0; i < prims; ++i) {
++        if (indexed && (next >= setups ? i == 0 : i == batch.first[next])) {
++            while (next < setups && !road(batch.setups.data() + kSetupWords * next)) ++next;
++            if (next >= setups) break;
++            i = batch.first[next++];
++        }
+         const auto* p = batch.prims.data() + kPrimWords * i;
+         if (p[1] != 0u) continue;
+         const auto* w = batch.setups.data() + kSetupWords * p[0];
+-        if ((w[0] != 0x6A03u && w[0] != 0x4A4Bu) || w[2] != 8u ||
+-            w[3] != PSMCT32 || w[14] != PSMT8 || w[15] != 0x607u ||
+-            (w[7] >> 24) != 4u || (w[24] >> 28) != 8u) continue;
++        if (!indexed && !road(w)) continue;
+         for (unsigned j = 0; j < 3; ++j) {
+             unsigned k = (j + 1) % 3, a = j;
+             if (p[4+2*a] > p[4+2*k] || (p[4+2*a] == p[4+2*k] && p[5+2*a] > p[5+2*k]))
+@@ -3064,6 +3077,7 @@ void reset_batch() {
+     b.only_triangles = true;
+     b.setups.clear();
+     b.pixels.clear();
++    b.first.clear();
+     b.mips.clear();
+     b.any_mip = false;
+     b.setup_serial = 0;
+@@ -6092,6 +6106,7 @@ void draw(const State &st, const Vertex *v, int count) {
+             setup_index = static_cast<std::uint32_t>(setups);
+             b.setups.insert(b.setups.end(), setup, setup + kSetupWords);
+             b.pixels.push_back(0);
++            b.first.push_back(b.shape_count);
+             b.mips.insert(b.mips.end(), cache.mip, cache.mip + kMipWords);
+             if (cache.mip[0]) {
+                 b.any_mip = true;

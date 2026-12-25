@@ -1,0 +1,309 @@
+Upload through ordinary memory when the card's own memory is slow (Linux, Vulkan)
+
+wgpu puts its upload buffers into the card's memory where the processor can reach it. With the NVIDIA driver this mapping can lose its fast memory
+type: the copy then runs at 2.3 MB/s instead of more than 1 GB/s, and the game shows 0.3 pictures a second until it is restarted. Seen in about one of
+20 starts beside other programs that use the card. The submit thread now times its uploads. When uploads in a row have lost 250 ms
+against 50 MB/s, or some within a second 500 ms, it changes over to buffers of the kind wgpu keeps in the computer's own memory. Losses under a millisecond count as normal. PS2_GPU_HOST_UPLOADS=0 never
+changes over, 1 starts this way, and PS2_TEST_SLOW_UPLOADS=N[,K] slows the uploads from the N-th on (every K-th) to 2.3 MB/s. The log says when it happens and counts
+both ways. Test: ninja ps2uploadtest.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -698,6 +698,8 @@
+     if(WIN32)
+         target_link_libraries(ps2vifdefertest PRIVATE synchronization)
+     endif()
++    # when uploads have become too slow for the usual way, no game data and no card: ninja ps2uploadtest
++    add_executable(ps2uploadtest EXCLUDE_FROM_ALL tests/slow_uploads.cpp)
+     # QFSRV (mmi.hpp) equals the byte-buffer form it replaced for every shift amount, also written over its inputs, no game needed: ninja ps2mmitest
+     add_executable(ps2mmitest EXCLUDE_FROM_ALL tests/mmi_qfsrv.cpp)
+     target_link_libraries(ps2mmitest PRIVATE ps2runtime)
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -5,6 +5,7 @@
+ #include "tiles.hpp"
+ #include "ps2/first_present.hpp"
+ #include "ps2/hitch.hpp"
++#include "slow_uploads.hpp"
+ #include "ps2/os.hpp"
+ #include "ps2/system.hpp"
+ #include "ps2/video.hpp"
+@@ -3292,6 +3293,97 @@
+     else g_query_pending = false;
+ }
+ 
++// Upload buffers in ordinary memory (Linux, Vulkan). wgpuQueueWriteBuffer copies into a staging buffer that the library puts into the card's
++// own memory where the processor can reach it. The NVIDIA driver can take such a mapping back and restore it page by page; it then came
++// back without the kernel's memory type tracking, and the copy of a frame's data (5 MB) fell from 1.2 GB/s to 2.3 MB/s: 0.3 pictures a second until
++// the game was restarted. A buffer for reading back lies in cached memory of the computer, so the copies go through a few of those
++// instead. That needs MappablePrimaryBuffers, as such a buffer is otherwise only a copy target. The memory is coherent (the library asks for it),
++// so writing through the mapping is safe. The submit thread times its own uploads and changes over when uploads in a row
++// or within a second have lost too much time (slow_uploads.hpp), so nothing changes where the usual way works or only hiccups. PS2_GPU_HOST_UPLOADS=0 never changes over, 1 starts this way.
++WGPUBuffer make_buffer(std::uint64_t size, WGPUBufferUsage usage);
++namespace host_uploads {
++struct Piece {
++    WGPUBuffer buffer = nullptr;
++    std::uint64_t size = 0;
++    std::uint8_t *at = nullptr;                // where it is mapped
++    std::atomic<bool> pending{false};          // waits for the chip to finish reading, then for the mapping
++};
++constexpr std::size_t kPieces = 6;
++bool g_ready = false;                          // the device can do it (set when it is opened)
++std::atomic<bool> g_on{false};                 // uploads go this way
++std::atomic<std::uint64_t> g_jobs{0}, g_bytes{0}, g_direct{0};  // for stats(): uploads made here, their bytes, and those that took the old way
++SlowUploads g_slow;                            // of the submit thread
++Piece *g_pieces = nullptr;                     // never freed: the submit thread may run until the program ends
++
++void map(Piece &p) {
++    p.at = nullptr;
++    p.pending = true;
++    WGPUBufferMapCallbackInfo cb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
++    cb.mode = WGPUCallbackMode_AllowProcessEvents;
++    cb.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void *piece, void *) {
++        Piece &q = *static_cast<Piece *>(piece);
++        if (status == WGPUMapAsyncStatus_Success) q.at = static_cast<std::uint8_t *>(const_cast<void *>(wgpuBufferGetConstMappedRange(q.buffer, 0, q.size)));
++        q.pending = false;
++    };
++    cb.userdata1 = &p;
++    wgpuBufferMapAsync(p.buffer, WGPUMapMode_Read, 0, p.size, cb);
++}
++
++// A mapped piece with room for `size` bytes, or nullptr when there is none (the caller then writes as before).
++Piece *take(std::uint64_t size) {
++    if (!g_on) return nullptr;
++    if (!g_pieces) g_pieces = new Piece[kPieces];
++    for (int round = 0; round < 3; ++round) {
++        Piece *idle = nullptr;
++        for (std::size_t i = 0; i < kPieces; ++i) {
++            Piece &p = g_pieces[i];
++            if (p.pending) continue;
++            if (p.at && p.size >= size) return &p;
++            if (!idle || !p.buffer) idle = &p;
++        }
++        if (idle) {  // none is large enough: a new one, mapped by the poll below because the chip does not use it yet
++            if (idle->buffer) wgpuBufferRelease(idle->buffer);
++            idle->size = std::max<std::uint64_t>((size + size / 2 + 0xFFFFF) & ~0xFFFFFull, 8u << 20);
++            idle->buffer = make_buffer(idle->size, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopySrc);
++            if (!idle->buffer) { g_on = g_ready = false; return nullptr; }
++            map(*idle);
++        }
++        wgpuDevicePoll(g_device, idle ? false : true, nullptr);
++    }
++    return nullptr;
++}
++
++// Writes the parts into one piece and returns the commands that copy them to their buffers, or nullptr.
++struct Part { WGPUBuffer to; std::uint64_t offset; const void *from; std::uint64_t size; };
++WGPUCommandBuffer copy(const Part *parts, std::size_t count, Piece *&piece) {
++    std::uint64_t size = 0;
++    for (std::size_t i = 0; i < count; ++i) size += parts[i].size;
++    piece = size ? take(size) : nullptr;
++    if (!piece) {
++        if (size) ++g_direct;
++        return nullptr;
++    }
++    ++g_jobs;
++    g_bytes += size;
++    std::uint64_t at = 0;
++    for (std::size_t i = 0; i < count; ++i) {
++        if (parts[i].size) std::memcpy(piece->at + at, parts[i].from, parts[i].size);
++        at += parts[i].size;
++    }
++    piece->at = nullptr;
++    wgpuBufferUnmap(piece->buffer);
++    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
++    at = 0;
++    for (std::size_t i = 0; i < count; ++i) {
++        if (parts[i].size) wgpuCommandEncoderCopyBufferToBuffer(enc, piece->buffer, at, parts[i].to, parts[i].offset, parts[i].size);
++        at += parts[i].size;
++    }
++    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
++    wgpuCommandEncoderRelease(enc);
++    return cmd;
++}
++}  // namespace host_uploads
++
+ namespace post {
+ // The calls submit() makes after recording, in the same order (upload_data, the parameter records, finish, submit, the timestamps' map,
+ // the poll; then present()'s present and releases).
+@@ -3299,13 +3391,46 @@
+     const auto from = std::chrono::steady_clock::now();
+     if (j.blit) wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, j.blit_words, sizeof j.blit_words);
+     j.blit = false;
++    host_uploads::Piece *piece = nullptr;
++    WGPUCommandBuffer copies = nullptr;
+     if (j.writes) {
++        const host_uploads::Part parts[] = {{j.data, 0, j.arena.data(), j.arena.size() * 4},
++                                            {j.data, j.arena.size() * 4, j.shapes.data(), j.shape_words * 4},
++                                            {j.params, 0, j.records.data(), j.records.size() * kParamStride}};
++        copies = host_uploads::copy(parts, 3, piece);
++    }
++    if (j.writes && !copies) {
++        const auto start = std::chrono::steady_clock::now();
+         wgpuQueueWriteBuffer(g_queue, j.data, 0, j.arena.data(), j.arena.size() * 4);
+         if (j.shape_words) wgpuQueueWriteBuffer(g_queue, j.data, j.arena.size() * 4, j.shapes.data(), j.shape_words * 4);
+         wgpuQueueWriteBuffer(g_queue, j.params, 0, j.records.data(), j.records.size() * kParamStride);
++        const double bytes = static_cast<double>((j.arena.size() + j.shape_words) * 4 + j.records.size() * kParamStride);
++        // PS2_TEST_SLOW_UPLOADS=N[,K] slows the uploads from the N-th on (every K-th of them) to the 2.3 MB/s of the fault, to test the change without it.
++        static long test = 0, every = 1;
++        static const bool asked = std::getenv("PS2_TEST_SLOW_UPLOADS") && std::sscanf(std::getenv("PS2_TEST_SLOW_UPLOADS"), "%ld,%ld", &test, &every) >= 1 && every > 0;
++        static long count = 0;
++        if (asked && ++count >= test && count % every == 0) std::this_thread::sleep_for(std::chrono::duration<double>(bytes / 2.3e6));
++        const auto end = std::chrono::steady_clock::now();
++        static auto last = start;
++        const double took = std::chrono::duration<double>(end - start).count(), before = std::chrono::duration<double>(start - last).count();
++        last = end;
++        SlowUploads &slow = host_uploads::g_slow;
++        if (host_uploads::g_ready && !host_uploads::g_on && slow.add(bytes, took, before)) {
++            host_uploads::g_on = true;
++            const bool row = slow.uploads >= 2 && slow.lost >= 0.25;
++            std::fprintf(stderr, "[gpu] %ld uploads %s lost %.0f ms, the last one with %.2f MB in %.0f ms: from now on uploads go through ordinary memory\n",
++                         row ? slow.uploads : slow.slow, row ? "in a row" : "within a second", (row ? slow.lost : slow.spread) * 1e3, bytes / 1e6, took * 1e3);
++        }
+     }
+     WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(j.enc, nullptr);
+-    wgpuQueueSubmit(g_queue, 1, &cmd);
++    if (copies) {
++        const WGPUCommandBuffer both[] = {copies, cmd};
++        wgpuQueueSubmit(g_queue, 2, both);
++        wgpuCommandBufferRelease(copies);
++        host_uploads::map(*piece);  // done when the chip has read it
++    } else {
++        wgpuQueueSubmit(g_queue, 1, &cmd);
++    }
+     wgpuCommandBufferRelease(cmd);
+     wgpuCommandEncoderRelease(j.enc);
+     if (j.measure) {
+@@ -4872,10 +4997,22 @@
+     limits.maxBufferSize = supported.maxBufferSize;
+     WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT;
+     dd.requiredLimits = &limits;
+-    WGPUFeatureName features[2];
++    WGPUFeatureName features[3];
+     g_timestamps = wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery);
+     if (g_timestamps) features[dd.requiredFeatureCount++] = WGPUFeatureName_TimestampQuery;
+     if (hw::enabled() && wgpuAdapterHasFeature(adapter, WGPUFeatureName_DualSourceBlending)) features[dd.requiredFeatureCount++] = WGPUFeatureName_DualSourceBlending;  // stored alpha in one draw; asked for only when the card path is on and the adapter offers it
++#ifdef __linux__
++    {
++        const char *v = std::getenv("PS2_GPU_HOST_UPLOADS");
++        const auto mappable = static_cast<WGPUFeatureName>(WGPUNativeFeature_MappablePrimaryBuffers);
++        WGPUAdapterInfo chosen = WGPU_ADAPTER_INFO_INIT;
++        host_uploads::g_ready = !(v && v[0] == '0') && wgpuAdapterGetInfo(adapter, &chosen) == WGPUStatus_Success &&
++                             chosen.backendType == WGPUBackendType_Vulkan && wgpuAdapterHasFeature(adapter, mappable);
++        wgpuAdapterInfoFreeMembers(chosen);
++        host_uploads::g_on = host_uploads::g_ready && v && v[0] == '1';
++        if (host_uploads::g_ready) features[dd.requiredFeatureCount++] = mappable;
++    }
++#endif
+     dd.requiredFeatures = features;
+     dd.uncapturedErrorCallbackInfo.callback = on_error;
+     bool device_done = false;
+@@ -6176,6 +6313,11 @@
+     std::fprintf(stderr, "[gpu] %llu submits, dispatches:", static_cast<unsigned long long>(g_submits));
+     for (int i = 0; i < kPipelines; ++i) std::fprintf(stderr, " %s %llu", kEntryPoints[i], static_cast<unsigned long long>(g_dispatches[i]));
+     std::fprintf(stderr, "\n");
++    if (host_uploads::g_jobs)
++        std::fprintf(stderr, "[gpu] uploads: %llu through ordinary memory (%.1f MB each), %llu directly\n", static_cast<unsigned long long>(host_uploads::g_jobs),
++                     host_uploads::g_jobs ? static_cast<double>(host_uploads::g_bytes) / 1e6 / static_cast<double>(host_uploads::g_jobs) : 0.0, static_cast<unsigned long long>(host_uploads::g_direct));
++    else if (host_uploads::g_slow.most > 0)
++        std::fprintf(stderr, "[gpu] uploads: slow ones came to %.0f of the 250 ms that change the way\n", host_uploads::g_slow.most * 1e3);
+     std::fprintf(stderr, "[gpu] mipmaps: %llu setups (%llu shapes) read levels above 0, %llu setups (%llu shapes) only pick the filter per pixel\n",
+                  static_cast<unsigned long long>(g_mip_setups), static_cast<unsigned long long>(g_mip_shapes), static_cast<unsigned long long>(g_filter_setups),
+                  static_cast<unsigned long long>(g_filter_shapes));
+diff --git a/runtime/src/gs/gpu/slow_uploads.hpp b/runtime/src/gs/gpu/slow_uploads.hpp
+new file mode 100644
+--- /dev/null
++++ b/runtime/src/gs/gpu/slow_uploads.hpp
+@@ -0,0 +1,35 @@
++#pragma once
++#include <algorithm>
++// Decides when the usual way of uploading has become so slow that another way is needed (see host_uploads in gpu.cpp).
++// It counts the time each upload lost against 50 MB/s, whatever its size, and changes over when
++// - two or more uploads in a row lost a quarter of a second, or
++// - four or more within a second of other time lost half a second, without the longest of them: some uploads can be slow while others stay fast.
++// A single long pause of the computer in the middle of an upload looks the same as the fault, so one upload never decides alone. A loss under
++// a millisecond counts as normal. Such an upload also ends the row, unless it is so small that it would lose no more with the fault.
++struct SlowUploads {
++    double lost = 0;                            // in a row
++    long uploads = 0;
++    double spread = 0, longest = 0, other = 0;  // within a second: lost by all, by the longest, and the time that was not lost
++    long slow = 0;
++    double most = 0;                            // how near it came to a change (0.25), for the log
++
++    // Takes one upload and the time since the one before it; true when the way should change.
++    bool add(double bytes, double seconds, double before) {
++        const double loss = seconds - bytes / 50e6;
++        other += before;
++        if (other > 1) { lost = spread = longest = other = 0; uploads = slow = 0; }
++        if (loss < 0.001) {
++            other += seconds;
++            if (bytes >= 16384) { lost = 0; uploads = 0; }
++            return false;
++        }
++        lost += loss;
++        ++uploads;
++        spread += loss;
++        ++slow;
++        longest = std::max(longest, loss);
++        const double counts = std::max(uploads >= 2 ? lost : 0.0, slow >= 4 ? (spread - longest) / 2 : 0.0);
++        most = std::max(most, counts);
++        return counts >= 0.25;
++    }
++};
+diff --git a/tests/slow_uploads.cpp b/tests/slow_uploads.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/slow_uploads.cpp
+@@ -0,0 +1,50 @@
++// When does the runtime leave the usual way of uploading? Speeds as measured: 1.2 GB/s in normal play, 2.3 MB/s with the fault.
++#include "../runtime/src/gs/gpu/slow_uploads.hpp"
++#include <cstdio>
++
++namespace {
++int g_failures = 0;
++// The number of uploads until the change, or 0 when it never comes. 60 a second unless they take longer.
++template <class Bytes, class Time> long mixed(long count, Bytes bytes, Time seconds) {
++    SlowUploads s;
++    double took = 0;
++    for (long i = 1; i <= count; ++i) {
++        const double before = took < 1 / 60.0 ? 1 / 60.0 - took : 0;
++        took = seconds(i);
++        if (s.add(bytes(i), took, before)) return i;
++    }
++    return 0;
++}
++template <class Time> long until(double bytes, long count, Time seconds) { return mixed(count, [bytes](long) { return bytes; }, seconds); }
++void check(const char *what, long got, long want) {
++    if (got != want) { std::printf("FAIL %s: %ld instead of %ld\n", what, got, want); ++g_failures; }
++}
++}  // namespace
++
++int main() {
++    const auto fault = [](double bytes) { return [bytes](long) { return bytes / 2.3e6; }; };
++    check("7 MB with the fault", until(7e6, 100, fault(7e6)), 2);
++    check("0.5 MB with the fault", until(0.5e6, 100, fault(0.5e6)), 2);
++    check("50 KB with the fault", until(50e3, 100, fault(50e3)), 13);
++    check("7 MB in normal play", until(7e6, 100000, [](long) { return 7e6 / 1.2e9; }), 0);
++    check("1 KB with 30 us of overhead", until(1e3, 1000000, [](long) { return 30e-6; }), 0);
++    check("a hiccup of 100 ms at every second upload", until(7e6, 100000, [](long i) { return i % 2 ? 0.1 : 0.006; }), 0);
++    check("a pause of a minute during one upload", until(7e6, 1000, [](long i) { return i == 500 ? 60.0 : 0.006; }), 0);
++    check("a pause of 0.4 s once a second", until(1e5, 100000, [](long i) { return i % 60 ? 0.0001 : 0.4; }), 0);
++    check("a pause of 0.4 s once a second, 7 MB", until(7e6, 100000, [](long i) { return i % 60 ? 0.006 : 0.4; }), 0);
++    // the fault in only a part of the uploads
++    const auto part = [](double small, double large) { return [=](long i) { return i % 2 ? small : large; }; };
++    check("0.1 MB with the fault", until(1e5, 100, fault(1e5)), 7);
++    check("0.1 MB with the fault, tiny ones between", mixed(100, part(1e5, 1e3), [](long i) { return i % 2 ? 1e5 / 2.3e6 : 1e3 / 2.3e6; }), 13);
++    check("0.1 MB with the fault at every second upload", until(1e5, 100, [](long i) { return i % 2 ? 1e5 / 2.3e6 : 0.0001; }), 27);
++    check("0.1 MB with the fault between healthy 7 MB", mixed(100, part(1e5, 7e6), [](long i) { return i % 2 ? 1e5 / 2.3e6 : 0.006; }), 27);
++    // a busy computer takes the processor away for 4 to 30 ms, in one of eight uploads
++    unsigned seed = 1;
++    const auto busy = [&seed](double normal) { return [&seed, normal](long) { seed = seed * 1103515245u + 12345u; const unsigned n = seed >> 16 & 0x7FFF; return normal + (n % 8 ? 0.0 : 0.004 + n % 26 * 0.001); }; };
++    check("a busy computer, 0.1 MB", until(1e5, 1000000, busy(0.0002)), 0);
++    check("a busy computer, 7 MB at 100 MB/s", until(7e6, 1000000, busy(0.07)), 0);
++    check("a slow computer, 7 MB at 60 MB/s", until(7e6, 100000, [](long) { return 7e6 / 60e6; }), 0);
++    check("ten hiccups of 20 ms in a row", until(1e5, 10, [](long) { return 0.02; }), 0);
++    if (!g_failures) std::puts("slow uploads: all checks passed");
++    return g_failures != 0;
++}

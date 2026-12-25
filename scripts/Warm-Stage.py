@@ -66,6 +66,13 @@ def build_counts(work):
     return ready, objects
 
 
+def needed_kinds(runner):
+    """The caches a warm-up has to fill. A runner with the game's vector programs built in (Vector-Programs.py) compiles none of them later."""
+    game = runner.parents[2] / "games" / runner.parent.name.removeprefix("native-")
+    built_in = (game / ".vector-programs").is_file() and any((game / "vu1").glob("*.bin"))
+    return {"ee"} if built_in else {"ee", "vu"}
+
+
 def setup_phase(output):
     if b"[vu-live] final compiler batch finished in " in output:
         return "Closing the setup runner"
@@ -83,7 +90,7 @@ def run_bounded(command, work, env, log, progress=False):
     ) as process:
         start = time.monotonic()
         # Bound both stalls and total runtime. A slow but productive compiler
-        # can exceed eight minutes on the first run, especially while linking.
+        # can exceed twenty minutes on the first run. Everything is lost then.
         last_change = start
         previous = None
         while True:
@@ -98,7 +105,7 @@ def run_bounded(command, work, env, log, progress=False):
                     previous, last_change = state, now
                 report = log.read_bytes()
                 crashed = b"[crash] the program crashed:" in report
-                if not crashed and now - start < 1200 and now - last_change < 240:
+                if not crashed and now - start < 3600 and now - last_change < 240:
                     prefix = "progress 0.90 " if progress else ""
                     detail = f", {ready} cache files, {objects} object files"
                     print(f"{prefix}{setup_phase(report)} ({int(now - start)}s{detail})", flush=True)
@@ -127,7 +134,10 @@ def warm(args):
         return
 
     cache = args.cache
-    marker = cache / f".easy-setup-monte-carlo-v1-{args.version}"
+    needed = needed_kinds(args.runner)
+    # Raise the number, here and where the game is started, with every release whose runner drops the libraries of the one before. It does so
+    # when the translator or its headers changed. Without that an updated game would skip this and compile while playing.
+    marker = cache / f".easy-setup-monte-carlo-v2-{args.version}"
     if marker.is_file():
         try:
             files = marker.read_text(encoding="ascii").splitlines()
@@ -135,7 +145,7 @@ def warm(args):
             files = []
         types = {file.partition("/")[0] for file in files}
         suffix = ".dll" if os.name == "nt" else ".so"
-        if types == {"ee", "vu"} and all(
+        if needed <= types <= {"ee", "vu"} and all(
             any(f.startswith(kind + "/") and f.endswith(suffix) for f in files) for kind in types
         ) and all(
             re.fullmatch(r"(ee|vu)/[0-9a-f]{8}-[A-Za-z0-9_.-]+", file)
@@ -215,7 +225,7 @@ def warm(args):
                         and f"stopped after {limit} frames" in output
                         and ("setup did not finish compiling" in output
                              or isinstance(error, subprocess.TimeoutExpired))
-                        and all(any((work / kind).glob(f"????????-*{suffix}")) for kind in ("ee", "vu")))
+                        and all(any((work / kind).glob(f"????????-*{suffix}")) for kind in needed))
             if not (driver_fault or finished):
                 raise
             retry = work / "retry"
@@ -236,11 +246,11 @@ def warm(args):
             run_bounded(command, work, env, log, args.progress)
         libraries = {kind: sorted((work / kind).glob(f"????????-*{suffix}")) for kind in ("ee", "vu")}
         output = log.read_text(encoding="utf-8", errors="replace")
-        if (not all(libraries.values())
+        if (not all(libraries[kind] for kind in needed)
                 or any(not f.stat().st_size for batch in libraries.values() for f in batch)
                 or "[iop-tty] Init Level" not in output
                 or f"stopped after {limit} frames" not in output):
-            raise OSError("The setup run did not reach a stage and produce both code caches.")
+            raise OSError("The setup run did not reach a stage and fill the code caches.")
 
         written = []
         for kind, generated in libraries.items():

@@ -1,0 +1,61 @@
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -4990,8 +4990,11 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
+         const char *api = info.backendType == WGPUBackendType_Vulkan ? "Vulkan" : info.backendType == WGPUBackendType_D3D12 ? "Direct3D 12" : info.backendType == WGPUBackendType_Metal ? "Metal" : "other";
+         const bool software = info.adapterType == WGPUAdapterType_CPU;
+ #ifdef _WIN32
++        // Even at 1x, a burst on a discrete GPU can leave the SDL copy ring
++        // full. Track submissions from the first frame across scale changes.
+         g_limit_readback = (info.backendType == WGPUBackendType_Vulkan || info.backendType == WGPUBackendType_D3D12) &&
+-                           info.vendorID == 0x8086 && info.adapterType == WGPUAdapterType_IntegratedGPU &&
++                           (info.vendorID == 0x10de ||
++                            (info.vendorID == 0x8086 && info.adapterType == WGPUAdapterType_IntegratedGPU)) &&
+                            os::env("PS2_GPU_LIMIT_READBACK") != "0";
+ #endif
+         if (software && !software_ok)
+@@ -7310,15 +7313,6 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
+     post::drain();
+     g_last_src = src;
+     apply_pending_scale();
+-#ifdef _WIN32
+-    // Large D3D12 copies can fill all three slots. Keep submitting pictures
+-    // by waiting for the oldest copy only. A discrete scale change drains
+-    // outstanding work before replacing the scratch buffer.
+-    if (g_dx12_compiler && g_vendor_id == 0x10de) {
+-        static const bool bound = os::env("PS2_GPU_LIMIT_READBACK") != "0";
+-        g_limit_readback = bound && g_scale >= 3;
+-    }
+-#endif
+ #ifdef __EMSCRIPTEN__
+     wgpuInstanceProcessEvents(g_instance);
+ #else
+@@ -7345,13 +7339,26 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
+             }
+             if (c.busy && (!oldest || c.order < oldest->order)) oldest = &c;
+         }
+-        if (oldest) wgpuDevicePoll(g_device, true, &oldest->submitted);
++        if (oldest) {
++            if (static bool reported = false; !reported && !single && std::getenv("PS2_FRAME_LOG")) {
++                std::fprintf(stderr, "[gpu] SDL copy ring full; waiting for oldest submission\n");
++                reported = true;
++            }
++            wgpuDevicePoll(g_device, true, &oldest->submitted);
++        }
+     }
+ #endif
+ #endif
+     Copy *newest = nullptr;
++    // Intel DX12 at native scale alternates between zero and two mapped
++    // copies. Keep the second one for the next refresh instead of dropping
++    // it. The three-slot ring still bounds the latency under load.
++    bool ordered = false;
++#ifdef _WIN32
++    ordered = g_limit_readback && g_vendor_id == 0x8086 && g_dx12_compiler && g_scale == 1;
++#endif
+     for (Copy &c : g_copies)
+-        if (c.ready && (!newest || c.order > newest->order)) newest = &c;
++        if (c.ready && (!newest || (ordered ? c.order < newest->order : c.order > newest->order))) newest = &c;
+     // A ready buffer guarantees a slot for this picture. Let the GPU start it
+     // while the CPU reads the previous picture, without mapping any buffer twice.
+     // A single interlaced circuit samples floor(y / 2) in the display shader.

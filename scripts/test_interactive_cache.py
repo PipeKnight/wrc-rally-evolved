@@ -57,7 +57,7 @@ class InteractiveCacheTests(unittest.TestCase):
             cache = root / "cache" / launch["BACKEND_REVISION"] / slot
             cache.mkdir(parents=True)
             if marker:
-                (cache / f".easy-setup-monte-carlo-v1-{marker}").touch()
+                (cache / f".easy-setup-monte-carlo-v2-{marker}").touch()
             identity = dict(serial=serial, version="2.00", video="PAL")
             initial = {} if override is None else {"PS2_EE_INTERACTIVE": override}
             if backend:

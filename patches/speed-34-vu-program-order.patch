@@ -1,0 +1,25 @@
+Generate the same vector program files whatever order the folder lists its recordings in
+
+By PipeKnight. vurecomp read the folder as the system lists it. Between recordings of the same age that order decided which copy of a program
+is built from and which program brings a jump target. The same 454 files gave other generated files on Windows than on Linux. Reading them by
+name leaves the time and the name to decide. The programs compute the same either way. Scripts that write the files should also give them
+fixed times that rise with the names, as scripts/Vector-Programs.py does. Checked with a folder in /dev/shm, which lists the newest file
+first, and with the Windows build of the tool under Wine.
+
+diff --git a/recomp/vurecomp.cpp b/recomp/vurecomp.cpp
+--- a/recomp/vurecomp.cpp
++++ b/recomp/vurecomp.cpp
+@@ -52,7 +52,12 @@
+             std::fprintf(stderr, "VU%d recording directory is unavailable: %s\n", unit, ps2::os::utf8(dir).c_str());
+             return false;
+         }
+-        for (const auto &e : fs::directory_iterator(dir)) {
++        // By name: a system lists a folder in an order of its own, and the first program that jumps to a target brings the target's code and
++        // its place in the generated files.
++        std::vector<fs::directory_entry> entries;
++        for (const auto &e : fs::directory_iterator(dir)) entries.push_back(e);
++        std::sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) { return a.path().filename() < b.path().filename(); });
++        for (const auto &e : entries) {
+             if (e.path().extension() != ".bin" || !e.is_regular_file()) continue;
+             unsigned long long key = 0;
+             unsigned entry = 0;

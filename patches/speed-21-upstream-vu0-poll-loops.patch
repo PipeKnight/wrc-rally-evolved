@@ -1,0 +1,281 @@
+From ps2-native-recomp (MIT), https://github.com/exoteric33/ps2-native-recomp
+  commit ac433e6 by ripsnort: vu: compile 2-insn and 4-insn VU0 poll loops with yield/resume (#241)
+Taken from my port the-fast-and-the-furious and fitted to this patch stack.
+
+diff --git a/recomp/vurecomp_gen.cpp b/recomp/vurecomp_gen.cpp
+--- a/recomp/vurecomp_gen.cpp
++++ b/recomp/vurecomp_gen.cpp
+@@ -796,10 +796,19 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+     // A VU0 program's MAC and status are read by the EE after it: every way out counts as a reader in live_in below, so the last flag
+     // sites before an end stay live; the others only add their sticky bits, as in a VU1 program.
+     bool any_status = false, any_flags = false, any_q = false, any_status_low = false;
++    // VU0 poll loops (2-insn or 4-insn): map back-edge delay slot PC -> (loop_pc, vi_wait_mask).
++    // Compiled VU0 programs yield back to the EE at these loops and resume via switch(r.tpc) on CTC2.
++    std::map<std::uint32_t, std::pair<std::uint32_t, unsigned>> poll_back;
+     for (std::uint32_t pc : pcs) {
+         const std::uint32_t lo = word(p.code, pc), hi = word(p.code, pc + 4);
+-        // A synchronous compiled call cannot hand execution back to the EE mid-program.
+-        if (p.unit == 0 && ps2::vu::vu0_poll_mask(p.code.data(), pc)) return {};
++        if (p.unit == 0) {
++            if (const unsigned pmask = ps2::vu::vu0_poll_mask(p.code.data(), pc)) {
++                if (dyn) return {};
++                const bool self_poll = (lo & 0x7ffu) == 0x7ffu;
++                const std::uint32_t ds = (pc + (self_poll ? 8u : 24u)) & kMask;
++                poll_back[ds] = {pc, pmask};
++            }
++        }
+         Lower l;
+         if (!(hi & 0x80000000u)) l = lower(lo, pc, kMask, p.unit == 0, p.unit == 1);
+         if (ps2::vu::branch_in_delay_slot(p.code.data(), kMask, pc)) l.supported = false;
+@@ -1172,7 +1181,14 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+             if (plan.tracked[e.from >> 3]) o += std::format("    static constexpr std::uint8_t ke_{:04X}_{:04X}[] = {{{}}};\n", e.from, e.to, list(e.next));
+     }
+     for (int reg : shadowed) o += std::format("    v4u {} = vshadow({});\n", shadow(reg), raw(reg));
+-    o += std::format("    goto {};\n", label(p.entry & kMask));
++    if (!poll_back.empty()) {
++        o += "    std::uint32_t last_poll = ~0u;\n    switch (r.tpc) {\n";
++        for (const auto &[ds, info] : poll_back)
++            o += std::format("    case {}u: goto {};\n", info.first, label(info.first));
++        o += std::format("    default: goto {};\n    }}\n", label(p.entry & kMask));
++    } else {
++        o += std::format("    goto {};\n", label(p.entry & kMask));
++    }
+     std::set<std::uint32_t> split_slot;
+     for (std::uint32_t pc : pcs) {
+         if (!lowers[pc].branch) continue;
+@@ -1282,16 +1298,24 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+                 o += std::format("    if (ending) {{ {}r.tpc = {}; return; }}\n", leave(pc), tpc);
+             }
+             if (pl.branch) {
+-                std::string count;
+-                if (back(pc)) {
+-                    std::string to = "goto give_up;";
+-                    if (const std::string f = leave(pc); !f.empty()) {
+-                        to = std::format("site = {}u; goto give_up;", give_up_flush.size());
+-                        give_up_flush.push_back(f);
++                if (const auto pit = poll_back.find(pc); pit != poll_back.end()) {
++                    const std::uint32_t loop_pc = pit->second.first;
++                    const unsigned pmask = pit->second.second;
++                    // Yield after seeing the poll back-edge taken twice so any delayed VI write entering the loop settles first.
++                    o += std::format("    if (pend) {{ pend = false; if (last_poll == {}u) {{ {}r.tpc = {}u; vu::vu0_yield({}u); return; }} last_poll = {}u; {}{}goto {}; }}\n",
++                                     loop_pc, leave(pc), loop_pc, pmask, loop_pc, meet(pc, pl.target & kMask), edge(pl.target & kMask), label(pl.target));
++                } else {
++                    std::string count;
++                    if (back(pc)) {
++                        std::string to = "goto give_up;";
++                        if (const std::string f = leave(pc); !f.empty()) {
++                            to = std::format("site = {}u; goto give_up;", give_up_flush.size());
++                            give_up_flush.push_back(f);
++                        }
++                        count = std::format("if (!(++steps & 255u) && (steps >= 1000000u || vu::g_stop->load(std::memory_order_relaxed))) {{ {} }} ", to);
+                     }
+-                    count = std::format("if (!(++steps & 255u) && (steps >= 1000000u || vu::g_stop->load(std::memory_order_relaxed))) {{ {} }} ", to);
++                    o += std::format("    if (pend) {{ pend = false; {}{}{}goto {}; }}\n", count, meet(pc, pl.target & kMask), edge(pl.target & kMask), label(pl.target));
+                 }
+-                o += std::format("    if (pend) {{ pend = false; {}{}{}goto {}; }}\n", count, meet(pc, pl.target & kMask), edge(pl.target & kMask), label(pl.target));
+             }
+             if (pl.jump && dyn) {
+                 // a call or a return (vu0_calls above): the targets this function knows, else the whole program in the interpreter
+diff --git a/runtime/include/ps2/vu_ops.hpp b/runtime/include/ps2/vu_ops.hpp
+--- a/runtime/include/ps2/vu_ops.hpp
++++ b/runtime/include/ps2/vu_ops.hpp
+@@ -49,6 +49,8 @@ inline void give_up(int unit, std::uint32_t address, std::uint32_t rounds) {
+ // already back as they were at the start; the whole program runs in the interpreter).
+ std::uint64_t vu0_key(std::uint32_t entry);
+ void vu0_restart(std::uint32_t entry);
++// Pause a compiled VU0 program at a poll loop until the EE modifies a VI register in mask.
++void vu0_yield(std::uint32_t mask);
+ 
+ using ProgramFn = void (*)(Vu0Regs &r, std::uint8_t *mem);
+ 
+@@ -109,8 +111,10 @@ inline bool is_branch(std::uint32_t lo) {
+     const std::uint32_t op = lower_major(lo);
+     return op == 0x20 || op == 0x21 || op == 0x24 || op == 0x25 || (op >= 0x28 && op <= 0x2F && op != 0x2A && op != 0x2B);
+ }
+-// A VU0 IBEQ/IBNE that can only make progress when the EE changes a VI register.
+-// Both upper slots and the lower delay slot must be NOPs, including the control bits.
++// A VU0 IBEQ/IBNE poll loop that can only make progress when the EE changes a VI register.
++// Matches either the 2-instruction form (IBEQ/IBNE -1; NOP) or the 4-instruction form
++// (IBEQ/IBNE exit; NOP; B -3; NOP, used by Ratchet: Deadlocked).
++// All upper slots and lower delay slots must be plain NOPs, including the control bits.
+ inline unsigned vu0_poll_mask(const std::uint8_t *code, std::uint32_t pc) {
+     std::uint32_t lo, hi, delay_lo, delay_hi;
+     std::memcpy(&lo, code + pc, 4);
+@@ -118,9 +122,17 @@ inline unsigned vu0_poll_mask(const std::uint8_t *code, std::uint32_t pc) {
+     std::memcpy(&delay_lo, code + ((pc + 8u) & 4095u), 4);
+     std::memcpy(&delay_hi, code + ((pc + 12u) & 4095u), 4);
+     const unsigned op = lo >> 25, is = (lo >> 11) & 15u, it = (lo >> 16) & 15u;
+-    if ((op != 0x28 && op != 0x29) || is == it || (lo & 0x7ffu) != 0x7ffu ||
++    if ((op != 0x28 && op != 0x29) || is == it ||
+         hi != 0x2ffu || delay_hi != 0x2ffu || delay_lo != 0x8000033cu) return 0;
+-    return ((1u << is) | (1u << it)) & ~1u;
++    const unsigned mask = ((1u << is) | (1u << it)) & ~1u;
++    if ((lo & 0x7ffu) == 0x7ffu) return mask;
++    std::uint32_t b_lo, b_hi, b_delay_lo, b_delay_hi;
++    std::memcpy(&b_lo, code + ((pc + 16u) & 4095u), 4);
++    std::memcpy(&b_hi, code + ((pc + 20u) & 4095u), 4);
++    std::memcpy(&b_delay_lo, code + ((pc + 24u) & 4095u), 4);
++    std::memcpy(&b_delay_hi, code + ((pc + 28u) & 4095u), 4);
++    if (b_hi == 0x2ffu && b_lo == 0x400007fdu && b_delay_hi == 0x2ffu && b_delay_lo == 0x8000033cu) return mask;
++    return 0;
+ }
+ 
+ // A branch whose delay slot holds another branch: the compiled and the Wasm code leave it to the interpreter (upstream c243416).
+diff --git a/runtime/src/vu_micro.cpp b/runtime/src/vu_micro.cpp
+--- a/runtime/src/vu_micro.cpp
++++ b/runtime/src/vu_micro.cpp
+@@ -40,6 +40,8 @@ static void current_program(std::uint32_t &entry, std::uint64_t &key, bool &comp
+ namespace {
+ 
+ std::uint32_t vu0_wait_mask = 0;
++ProgramFn g_vu0_running_fn = nullptr;
++ProgramFn g_vu0_wait_fn = nullptr;
+ 
+ struct Unit {
+     Vu0Regs *regs;
+@@ -855,7 +857,14 @@ void set_tops(std::uint32_t top, std::uint32_t itop) {
+ }
+ 
+ bool vu0_polling() { return vu0_wait_mask != 0; }
+-void cancel_vu0_poll() { vu0_wait_mask = 0; }
++void cancel_vu0_poll() {
++    vu0_wait_mask = 0;
++    g_vu0_wait_fn = nullptr;
++}
++void vu0_yield(std::uint32_t mask) {
++    vu0_wait_mask = mask;
++    g_vu0_wait_fn = g_vu0_running_fn;
++}
+ 
+ void run_fast(int n, std::uint32_t address);
+ 
+@@ -985,18 +994,33 @@ bool run_compiled_vu0(std::uint32_t address) {
+     static const bool interpret_only = std::getenv("PS2_VU0_INTERPRET") != nullptr;
+     if (!fn || interpret_only) return false;
+     static const bool verify = std::getenv("PS2_VU0_VERIFY") != nullptr;
+-    if (!verify) { fn(g_cpu.vu0, g_vu0_mem); return true; }
++    if (!verify) {
++        g_cpu.vu0.tpc = address & 4095u;
++        g_vu0_running_fn = fn;
++        fn(g_cpu.vu0, g_vu0_mem);
++        if (!vu0_wait_mask) g_vu0_running_fn = nullptr;
++        return true;
++    }
+     // Both executions start from identical state. Retain the exact result on a
+     // mismatch and blacklist the program, so verification never installs bad state.
+     const Vu0Regs before = g_cpu.vu0;
+     std::uint8_t memory[4096], after_memory[4096];
+     std::memcpy(memory, g_vu0_mem, sizeof memory);
++    g_cpu.vu0.tpc = address & 4095u;
++    g_vu0_running_fn = fn;
+     fn(g_cpu.vu0, g_vu0_mem);
++    const std::uint32_t compiled_wait = vu0_wait_mask;
+     const Vu0Regs after = g_cpu.vu0;
+     std::memcpy(after_memory, g_vu0_mem, sizeof after_memory);
++    cancel_vu0_poll();
++    g_vu0_running_fn = nullptr;
+     g_cpu.vu0 = before;
+     std::memcpy(g_vu0_mem, memory, sizeof memory);
+     run_reference(0, address);
++    if (compiled_wait) {
++        vu0_wait_mask = compiled_wait;
++        g_vu0_wait_fn = fn;
++    }
+     auto &checked = g_vu0_checked;
+     auto &mismatches = g_vu0_mismatches;
+     ++checked;
+@@ -1583,6 +1607,13 @@ void run_fast(int n, std::uint32_t address) {
+ void vu0_vi_written(unsigned reg) {
+     if (!(vu0_wait_mask & (1u << reg))) return;
+     vu0_wait_mask = 0;
++    if (ProgramFn fn = g_vu0_wait_fn) {
++        g_vu0_wait_fn = nullptr;
++        g_vu0_running_fn = fn;
++        fn(g_cpu.vu0, g_vu0_mem);
++        if (!vu0_wait_mask) g_vu0_running_fn = nullptr;
++        return;
++    }
+     run_reference(0, g_cpu.vu0.tpc);
+ }
+ 
+@@ -1664,19 +1695,25 @@ void run_reference(int n, std::uint32_t address) {
+             std::uint32_t target = npc;
+             lower(u, lo, current, target, branch);
+             if (branch) npc = target;
+-            if (branch && n == 0 && target == current && pc == ((current + 8u) & u.code_mask) && !ending) {
+-                // See the branch taken twice, past any delayed VI write entering the loop.
+-                if (current == last_poll && steps - last_poll_step == 2) {
+-                    const unsigned mask = vu0_poll_mask(u.code, current);
+-                    if (mask) {
+-                        pipe.flush_q(r);
+-                        r.tpc = current;
+-                        vu0_wait_mask = mask;
+-                        return;
++            if (branch && n == 0 && pc == ((current + 8u) & u.code_mask) && !ending) {
++                const bool self_poll = target == current;
++                const bool back3_poll = target == ((current - 16u) & u.code_mask);
++                if (self_poll || back3_poll) {
++                    // See the back-edge taken twice, past any delayed VI write entering the loop.
++                    const std::uint32_t expected_stride = self_poll ? 2u : 4u;
++                    if (current == last_poll && steps - last_poll_step == expected_stride) {
++                        const std::uint32_t loop_pc = target;
++                        const unsigned mask = vu0_poll_mask(u.code, loop_pc);
++                        if (mask) {
++                            pipe.flush_q(r);
++                            r.tpc = loop_pc;
++                            vu0_wait_mask = mask;
++                            return;
++                        }
+                     }
++                    last_poll = current;
++                    last_poll_step = steps;
+                 }
+-                last_poll = current;
+-                last_poll_step = steps;
+             }
+             if (branch && n == 0 && (lo >> 25) == 0x25u) note_vu0_call(target);
+         }
+diff --git a/scripts/test_vu0_codegen.py b/scripts/test_vu0_codegen.py
+--- a/scripts/test_vu0_codegen.py
++++ b/scripts/test_vu0_codegen.py
+@@ -157,6 +157,11 @@ int main(int argc, char **argv) {
+     // Code wrap and 4 KiB data wrap, plus final flags with no microcode reader.
+     add({{tc::sq(15, 1, 0, 256), tc::add(3, 1, 2) | tc::kEnd}, {tc::lq(15, 4, 0, 256), tc::kUnop}}, 4088);
+     add({{tc::kLnop, tc::fmac(0x28, 0, 3, 1, 2) | tc::kEnd}, tc::kNop});
++    // A 4-instruction VU0 poll loop (IBEQ vi2, vi0, exit; NOP; B -3; NOP) compiles and yields/resumes via vu0_yield + vu0_vi_written.
++    add({{tc::iaddiu(2, 0, 1), tc::kUnop}, tc::kNop,
++         {tc::branch(0x28, 2, 0, 16, 48), tc::kUnop}, tc::kNop,
++         {tc::branch(0x20, 0, 0, 32, 16), tc::kUnop}, tc::kNop,
++         {tc::iaddiu(3, 0, 99), tc::kUnop | tc::kEnd}, tc::kNop});
+     // A cycle without an end bit must stop at the reference interpreter's budget.
+     add({{tc::iaddiu(1, 1, 1), tc::kUnop}, {tc::branch(0x20, 0, 0, 8, 0), tc::kUnop}, tc::kNop});
+     // A flag site nothing reads (the next ADD sets the flags again) whose lanes come from fp:: (operands with an exponent of 255):
+@@ -364,6 +369,28 @@ int main(int argc, char **argv) {
+         compare(tc::random_program(0), 0); // blacklisted, never called again
+         if (calls != 1) return 3;
+     }
++    // Compiled 4-instruction VU0 poll loop: yields back to the EE, resumes on CTC2 (vu0_vi_written), and matches the interpreter.
++    {
++        const std::vector<tc::Pair> poll_prog = {
++            {tc::iaddiu(2, 0, 1), tc::kUnop}, tc::kNop,
++            {tc::branch(0x28, 2, 0, 16, 48), tc::kUnop}, tc::kNop,
++            {tc::branch(0x20, 0, 0, 32, 16), tc::kUnop}, tc::kNop,
++            {tc::iaddiu(3, 0, 99), tc::kUnop | tc::kEnd}, tc::kNop,
++        };
++        std::memset(g_vu0_code, 0, sizeof g_vu0_code);
++        for (unsigned k = 0; k < poll_prog.size(); ++k) std::memcpy(g_vu0_code + k * 8u, poll_prog[k].data(), 8);
++        vu::code_changed(0);
++        g_cpu.vu0 = {}; g_cpu.vu0.vf[0].w[3] = 0x3F800000u;
++        const std::uint64_t before = vu::g_vu0_compiled;
++        vu::run(0, 0);
++        if (!vu::vu0_polling() || g_cpu.vu0.tpc != 16u || g_cpu.vu0.vi[2] != 1u || g_cpu.vu0.vi[3] != 0u) return 6;
++        g_cpu.vu0.vi[2] = 0;
++        vu::vu0_vi_written(2);
++        if (vu::vu0_polling() || g_cpu.vu0.vi[3] != 99u) return 7;
++        const bool force_i = argc > 1 && std::string(argv[1]) == "force-interpret";
++        if (!force_i && vu::g_vu0_compiled == before) return 8;
++        vu::cancel_vu0_poll();
++    }
+     std::puts("VU0 exact full-state, wrap, registry, invalidation and fallback checks passed");
+ }
+ '''

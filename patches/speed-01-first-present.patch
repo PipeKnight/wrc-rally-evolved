@@ -1,0 +1,97 @@
+diff --git a/host/main.cpp b/host/main.cpp
+--- a/host/main.cpp
++++ b/host/main.cpp
+@@ -2,6 +2,7 @@
+ #include "ps2/crash.hpp"
+ #include "ps2/disc.hpp"
+ #include "ps2/disc_bundle.hpp"
++#include "ps2/first_present.hpp"
+ #include "ps2/os.hpp"
+ #include "ps2/ppm.hpp"
+ #include "ps2/system.hpp"
+@@ -716,6 +717,7 @@ static int run_threads_headless(const std::function<int()> &emulate) {
+ }
+ 
+ int main(int argc, char **argv) {
++    ps2::startup::begin();
+     // first: what can go wrong from here on is reported (crash::install), and this thread keeps stack for the report
+ #ifdef _WIN32
+     ps2::host::reserve_crash_stack();
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -51,6 +51,7 @@
+ #include "quickmenu.hpp"
+ #include "ps2/mix_headroom.hpp"
+ #include "ps2/crash.hpp"
++#include "ps2/first_present.hpp"
+ #include "ps2/hitch.hpp"
+ #include "ps2/os.hpp"
+ #include "wheel.hpp"
+@@ -1518,6 +1519,7 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
+     draw_menu_sdl();
+     const auto flip = log ? ps2::hitch::now_ns() : 0;
+     SDL_RenderPresent(g_renderer);
++    ps2::startup::presented("SDL");
+     if (log) {
+         const auto end = ps2::hitch::now_ns();
+         if (double(end - upload) / 1e6 >= limit)
+diff --git a/runtime/include/ps2/first_present.hpp b/runtime/include/ps2/first_present.hpp
+new file mode 100644
+--- /dev/null
++++ b/runtime/include/ps2/first_present.hpp
+@@ -0,0 +1,25 @@
++#pragma once
++
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++
++namespace ps2::startup {
++using Clock = std::chrono::steady_clock;
++inline Clock::time_point start;
++inline std::atomic<bool> pending{false};
++
++inline void begin() {
++    start = Clock::now();
++    pending.store(std::getenv("PS2_FRAME_LOG") != nullptr);
++}
++
++// The first guest present call returned. This is not a scan-out timestamp.
++inline void presented(const char *api) {
++    if (!pending.load(std::memory_order_relaxed) || !pending.exchange(false)) return;
++    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
++    std::fprintf(stderr, "[startup] first %s guest present returned %.2f ms after main\n", api, ms);
++}
++
++}  // namespace ps2::startup
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -4,6 +4,7 @@
+ #include "overlay.hpp"
+ #include "setup.hpp"
+ #include "tiles.hpp"
++#include "ps2/first_present.hpp"
+ #include "ps2/hitch.hpp"
+ #include "ps2/os.hpp"
+ #include "ps2/system.hpp"
+@@ -3462,7 +3463,7 @@ void run(Job &j) {
+     }
+     wgpuDevicePoll(g_device, false, nullptr);
+     if (j.view) {
+-        wgpuSurfacePresent(g_surface);
++        if (wgpuSurfacePresent(g_surface) == WGPUStatus_Success) ps2::startup::presented("WebGPU");
+         wgpuTextureViewRelease(j.view);
+         wgpuTextureRelease(j.texture);
+     }
+@@ -7104,7 +7105,7 @@ bool present(const DisplaySource &src) {
+         ps2::hitch::enter_present_stage("presenting the picture (wgpuSurfacePresent)");
+         {
+             wt::Scope s(wt::kPresent);
+-            wgpuSurfacePresent(g_surface);
++            if (wgpuSurfacePresent(g_surface) == WGPUStatus_Success) ps2::startup::presented("WebGPU");
+         }
+ #endif
+         ps2::hitch::enter_present_stage(nullptr);

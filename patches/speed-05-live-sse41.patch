@@ -1,0 +1,12 @@
+diff --git a/runtime/src/live_build.cpp b/runtime/src/live_build.cpp
+--- a/runtime/src/live_build.cpp
++++ b/runtime/src/live_build.cpp
+@@ -372,6 +372,8 @@ std::vector<std::string> compile_flags(const std::string &optimisation) {
+     std::vector<std::string> f = {"-std=c++20", optimisation, "-DNDEBUG", "-ffp-contract=off", "-w"};
+ #if defined(__AVX2__)
+     f.push_back("-mavx2");
++#elif defined(__SSE4_1__)
++    f.push_back("-msse4.1");
+ #endif
+ #if defined(__FMA__)
+     f.push_back("-mfma");

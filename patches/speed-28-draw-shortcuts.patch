@@ -1,0 +1,49 @@
+Two shortcuts for every shape in draw(). The results stay the same.
+
+The list of memory ranges that a batch reads was searched for every textured shape, although the texture can only change together with the setup.
+It is now searched once for each setup. At 1x the first pixel of a triangle's box needs one rounding; the multiplication, division and second
+rounding are only for the higher scales. tests/draw_setup.cpp compares the vector arithmetic with the scalar one at every scale.
+
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -6223,7 +6223,8 @@ void draw(const State &st, const Vertex *v, int count) {
+     b.zwrite = b.zwrite || (zte && !(flags & 32u));
+     const std::size_t setups = b.setups.size() / kSetupWords;
+     std::uint32_t setup_index;
+-    if (setups && b.setup_serial == cache.serial) {
++    const bool same_setup = setups && b.setup_serial == cache.serial;
++    if (same_setup) {
+         // the setup words did not change since the shape that wrote the last entry (the cache is only rebuilt in the block at the top)
+         setup_index = static_cast<std::uint32_t>(setups - 1);
+     } else {
+@@ -6244,7 +6245,8 @@ void draw(const State &st, const Vertex *v, int count) {
+         b.setup_serial = cache.serial;
+     }
+     if (cache.mip[0]) ++(cache.mip_top ? g_mip_shapes : g_filter_shapes);
+-    if (flags & 2u) {
++    // The list and the serial are cleared together (emit_all), so the same setup means that this batch's list already covers the texture.
++    if ((flags & 2u) && !same_setup) {
+         if (g_batch_reads.empty() || g_batch_reads.back().lo != tex.lo || g_batch_reads.back().hi != tex.hi) {
+             bool known = false;
+             for (const Range &t : g_batch_reads) known = known || (t.lo <= tex.lo && tex.hi <= t.hi);
+diff --git a/runtime/src/gs/gpu/setup.hpp b/runtime/src/gs/gpu/setup.hpp
+--- a/runtime/src/gs/gpu/setup.hpp
++++ b/runtime/src/gs/gpu/setup.hpp
+@@ -195,8 +195,14 @@ inline void corner_attrs3(std::uint32_t *rec, const Vertex *v, bool fst, bool ii
+     const F4 lo2 = vec::min4(a, b), hi2 = vec::max4(a, b);  // {x0 ? x2, y0 ? y2, x1 ? x2, y1 ? y2}
+     const F4 lo = vec::min4(lo2, __builtin_shufflevector(lo2, lo2, 2, 3, 0, 1)), hi = vec::max4(hi2, __builtin_shufflevector(hi2, hi2, 2, 3, 0, 1));
+     const F4 ext = __builtin_shufflevector(lo, hi, 0, 1, 4, 5);
+-    const F4 scale = {samples, samples, 1.0f, 1.0f};
+-    const I4 whole = __builtin_convertvector(vec::floor4(vec::ceil4(ext * scale) / scale), I4) + I4{0, 0, -1, -1};
++    F4 edge;
++    if (samples == 1.0f) {
++        edge = vec::ceil4(ext);  // at 1x the product, the quotient and the second rounding change nothing
++    } else {
++        const F4 scale = {samples, samples, 1.0f, 1.0f};
++        edge = vec::floor4(vec::ceil4(ext * scale) / scale);
++    }
++    const I4 whole = __builtin_convertvector(edge, I4) + I4{0, 0, -1, -1};
+     const int scax0 = static_cast<int>(scissor_x & 0xFFFFu), scax1 = static_cast<int>(scissor_x >> 16);
+     const int scay0 = static_cast<int>(scissor_y & 0xFFFFu), scay1 = static_cast<int>(scissor_y >> 16);
+     const I4 low = {std::max(scax0, 0), std::max(scay0, 0), INT32_MIN, INT32_MIN}, high = {INT32_MAX, INT32_MAX, std::min(scax1, 2047), std::min(scay1, 2047)};

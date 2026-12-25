@@ -1,5 +1,21 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.27
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.27)
+
+Races need less work from the processor. On the efficiency cores of an Intel Core i5-13500 with an NVIDIA RTX 4000 SFF Ada, the first seconds of Spain SS1 went from 62 to 89 pictures per second with four cores and from 44 to 54 with two, at native resolution on Linux without the speed limit. At 2x they went from 40 to 54 and from 35 to 44. The drawing path hands triangle strips to the graphics card as blocks, copies and decodes less, and still works with the wide camera on. The first vector unit and the calls into the second one run as compiled code instead of being interpreted.
+
+Setup now takes the game's 699 vector programs from your disc and compiles them into the runner, so they need not be compiled during a race. For that it builds the runner a second time, which makes setup several minutes longer; it says so while it does it. On our test machine, busy with other work, a whole setup took between 10 and 24 minutes, against 9 for v0.2.26. It writes only to the setup folder: no program of the game is in this repository or in the packages. If the step fails, setup goes on and the programs are compiled while you play, as before.
+
+The road is drawn more correctly, above all with the headlamps on. The vector units now add products as the console's adder does, dropping all but one bit of what falls off the end of the smaller number. This brings back a layer of road that was missing in some places beside the car. The headlamps' light no longer breaks up into dots: two of its passes may lie one depth unit behind the road, as the car's shadow already could.
+
+The first setup after updating prepares the code caches again, because the older ones do not fit the new runner. Setup may now work for an hour on a slow PC before it gives up. The limit was 20 minutes.
+
+On Linux, uploads to the graphics card go through ordinary memory if the usual way turns out to be slow on the machine.
+
+The speed was measured on Linux with Vulkan. The Windows build ran under Wine only. A real Windows PC, Direct3D 12 and Apple Silicon are not tested with these changes.
+
 ## Changes in v0.2.26
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.26)
@@ -170,6 +186,8 @@ Auto Scale can switch from 2x to 1x during play. After Easy Setup prepares Monte
 Setup checks the cached libraries again after a failed repair, including empty files. A manual graphics backend choice also applies to the preparation run. Windows setup uses RemoteSigned and respects system policy. After a successful Vulkan retry for a Direct3D driver fault, Windows remembers Vulkan for that disc profile. An explicit `PS2_GPU_BACKEND` still takes priority. Motor output remains off by default. Virtual input and command tracing do not verify physical feedback.
 
 This project builds a native runner for the PlayStation 2 game WRC: Rally Evolved from the user's own DVD image. It uses a pinned [ps2-native-recomp snapshot](https://github.com/exoteric33/ps2-native-recomp/tree/157e1781de61c1b338986a8f6350024838c048f1) to translate the boot ELF into C++ and provide the PS2 runtime.
+
+The backend is by exoteric33, Samir Nuri and others, under the MIT licence up to 17 December 2026 ([text](patches/LICENSE)). The patches named `upstream` bring later MIT commits by ripsnort, exoteric33, Stilgear and AsuraSerph to the pinned version. Each names its commits. The `speed` patches are shared with my other PS2 ports.
 
 Both tested European revisions finished Monte Carlo SS1 on Windows 11. After a full restart, both profiles retained the distance and points awarded for the finish. See the [verification record](docs/windows-probe.md) for the stage times, high-score coverage and remaining audio work.
 

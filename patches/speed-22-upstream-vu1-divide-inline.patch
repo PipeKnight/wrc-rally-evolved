@@ -1,0 +1,147 @@
+From ps2-native-recomp (MIT), https://github.com/exoteric33/ps2-native-recomp
+  commit dbe0662 by exoteric33: Divide in line in compiled VU1 programs that round toward zero (DIV is a call less; exact)
+Taken from my port the-fast-and-the-furious and fitted to this patch stack.
+
+diff --git a/recomp/vurecomp_gen.cpp b/recomp/vurecomp_gen.cpp
+--- a/recomp/vurecomp_gen.cpp
++++ b/recomp/vurecomp_gen.cpp
+@@ -1217,6 +1217,8 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+         if (const auto kb = keep_bk.find(pc); kb != keep_bk.end()) body += std::format("next_bk = r.vi[{}]; ", kb->second);
+         body += u.pre;
+         std::string lcode = l.code;
++        // DIV where the body's MXCSR (rounding toward zero) holds for certain: the processor's divide in line (vdivz, ps2/vu_ops.hpp).
++        if (lazy && any_arith && daz_in.count(pc) && daz_in[pc]) replace_all(lcode, "vu::div(r, ", "vdivz(r, ");
+         if (const auto d = delay.find(pc); d != delay.end()) {
+             for (int reg = 1; reg < 16; ++reg) {
+                 if (d->second == 2) replace_all(lcode, std::format("r.vi[{}]", reg), std::format("(bi == {} ? bk : r.vi[{}])", reg, reg));
+@@ -1411,7 +1413,8 @@ namespace ps2::vurecomp {
+ // 21: VU0 flag sites nothing reads keep only their sticky status bits; live ones work the flags out from the vector.
+ // 22: VU1 programs count the rounds of their loops and give up after 1000000 like the interpreter (#177).
+ // 23: adds, subtracts and multiplies round toward zero as the console does (#128).
+-const char *const kGeneratorVersion = "vurecomp 23w";
++// 25: DIV inside a body that rounds toward zero is the processor's single-precision divide in line (vdivz), exact as vu::div.
++const char *const kGeneratorVersion = "vurecomp 25w";
+ 
+ // The key a program is built and found under, worked out from its code: VU0 keeps program_key (the address counts), VU1 has program_key_moved
+ // (the same code at any address is one program). A recording of the old kind (VU1, its name holds a key that counted the address) is a
+diff --git a/runtime/include/ps2/vu_ops.hpp b/runtime/include/ps2/vu_ops.hpp
+--- a/runtime/include/ps2/vu_ops.hpp
++++ b/runtime/include/ps2/vu_ops.hpp
+@@ -1470,6 +1470,27 @@ PS2_VU_INLINE v4u vsubd(v4u a, v4u b) { return vopaque(vclamp_result((v4f)a - (v
+ PS2_VU_INLINE v4u vmuld(v4u a, v4u b) { return vopaque(vclamp_result((v4f)a * (v4f)b)); }
+ PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vaddd(acc, vclamp_result((v4f)a * (v4f)b)); }
+ PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vsubd(acc, vclamp_result((v4f)a * (v4f)b)); }
++// DIV in a body, at a pair where MXCSR is the body's for certain (the generator's `daz_in`): the processor's own single-precision
++// divide, a few instructions in line instead of the call to vu::div (the biggest single piece of the vector-unit thread in the
++// God of War fights: about 12 %). With the rounding toward zero, the quotient of two normal numbers comes out cut to 24 bits, as
++// fp::div gives it: that divides in double precision and cuts the result, and no quotient of two 24-bit mantissas lies close enough
++// to a 24-bit value for the double rounding to land on it (the distance is at least 2^-48 of the quotient, a double's step at most
++// 2^-52), so both are the exact quotient cut. That holds while both operands have an exponent from 1 to 254 and the quotient's
++// exponent (es - et + 126 or es - et + 127) stays from 1 to 254: no zero, no denormal, nothing the console has above a PC float's
++// range, no overflow and no result below the smallest normal number. All of that goes to vu::div, as before. Such a division sets
++// neither I nor D: both are cleared, the sticky bits stay. The operands go through an empty asm, so that the compiler can never
++// divide two constants itself with its own rounding (to nearest). tests/test_vu_cleanup.cpp part 3 compares it with vu::div.
++PS2_VU_INLINE void vdivz(Vu0Regs &r, std::uint32_t s, std::uint32_t t) {
++    const std::uint32_t es = (s >> 23) & 0xFFu, et = (t >> 23) & 0xFFu;
++    if (es - 1u < 254u && et - 1u < 254u && es - et + 125u <= 252u) [[likely]] {
++        float a = std::bit_cast<float>(s), b = std::bit_cast<float>(t);
++        __asm__("" : "+x"(a), "+x"(b));
++        r.q = std::bit_cast<std::uint32_t>(a / b);
++        r.status &= ~0x30u;
++    } else {
++        vu::div(r, s, t);
++    }
++}
+ // MXCSR as the caller of a program has it. Reading it (STMXCSR) costs far more than the instruction: it has to wait until every float
+ // instruction before it has left the processor, and with the value coming out of it the program's own float instructions cannot start
+ // before that either (measured on a Zen 3: about 50 cycles per program call, more than the late clean-up saves in a short program).
+@@ -1543,6 +1564,7 @@ PS2_VU_INLINE v4u vsubd(v4u a, v4u b) { return vsubn(a, b); }
+ PS2_VU_INLINE v4u vmuld(v4u a, v4u b) { return vmuln(a, b); }
+ PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vmaddn(acc, a, b); }
+ PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vmsubn(acc, a, b); }
++PS2_VU_INLINE void vdivz(Vu0Regs &r, std::uint32_t s, std::uint32_t t) { vu::div(r, s, t); }  // no rounding control to rely on
+ // No DAZ here, but the same rounding as above: toward zero for the body, the caller's (round to nearest, which nothing in the runtime
+ // changes) for XGKICK and the elementary-function unit. Through <cfenv>, which also reaches the rounding mode of other processors.
+ #if defined(FE_TOWARDZERO) && defined(FE_TONEAREST)
+diff --git a/tests/test_vu_cleanup.cpp b/tests/test_vu_cleanup.cpp
+--- a/tests/test_vu_cleanup.cpp
++++ b/tests/test_vu_cleanup.cpp
+@@ -12,6 +12,9 @@
+ //      gives fed with the clean one. On every pair of a pool of edge values, on products and sums aimed at the edges (just below the
+ //      smallest normal number, where the product rounds up to it; exact denormals; overflow) and on random bit patterns.
+ //
++//   3. DIV in line (vdivz), run with the body's MXCSR, against vu::div run with the caller's: Q and the status, on every pair of
++//      exponents (0 to 255 each) with signs and mantissas at random and at the edges, and on random bit patterns.
++//
+ // Build and run: c++ -std=c++20 -O2 -msse4.1 -Iruntime/include tests/test_vu_cleanup.cpp -o t && ./t     (or: ninja ps2vucleanuptest)
+ // Without SSE4.1 the late helpers are the old ones and the test only shows that; it says which of the two it ran.
+ #include "ps2/vu_ops.hpp"
+@@ -181,6 +184,60 @@ int clamp_of_results() {
+     return clamp_of_results_body();
+ }
+ 
++// 3. vdivz with the body's MXCSR (the pairs where the generator uses it) against vu::div with the caller's.
++__attribute__((noinline)) void div_in_line_body(const std::vector<std::uint32_t> &s, const std::vector<std::uint32_t> &t, std::vector<std::uint32_t> &q,
++                                                std::vector<std::uint32_t> &status) {
++    Vu0Regs r{};
++    for (std::size_t i = 0; i < s.size(); ++i) {
++        r.status = static_cast<std::uint32_t>(i * 2654435761u) & 0xFFFu;
++        vdivz(r, s[i], t[i]);
++        q[i] = r.q;
++        status[i] = r.status;
++    }
++}
++
++int div_in_line() {
++    std::mt19937 g(1234);
++    std::vector<std::uint32_t> s, t;
++    const std::uint32_t edge[] = {0u, 0x7FFFFFu, 1u, 0x400000u, 0x7FFFFEu, 0x000001u};
++    for (std::uint32_t es = 0; es < 256; ++es)
++        for (std::uint32_t et = 0; et < 256; ++et)
++            for (int k = 0; k < 40; ++k) {
++                const std::uint32_t ma = k < 6 ? edge[k] : (g() & 0x7FFFFFu), mb = k < 6 ? edge[(k * 5 + 1) % 6] : (g() & 0x7FFFFFu);
++                s.push_back(((g() & 1u) << 31) | (es << 23) | ma);
++                t.push_back(((g() & 1u) << 31) | (et << 23) | mb);
++            }
++    for (int n = 0; n < 4000000; ++n) {
++        s.push_back(g());
++        t.push_back(g());
++    }
++    const std::size_t n = s.size();
++    std::vector<std::uint32_t> q0(n), st0(n), q1(n), st1(n);
++    Vu0Regs r{};
++    for (std::size_t i = 0; i < n; ++i) {
++        r.status = static_cast<std::uint32_t>(i * 2654435761u) & 0xFFFu;
++        vu::div(r, s[i], t[i]);
++        q0[i] = r.q;
++        st0[i] = r.status;
++    }
++    {
++        VuDaz daz;
++        div_in_line_body(s, t, q1, st1);
++    }
++    std::uint64_t wrong = 0, fast = 0;
++    for (std::size_t i = 0; i < n; ++i) {
++        const std::uint32_t es = (s[i] >> 23) & 0xFFu, et = (t[i] >> 23) & 0xFFu;
++        fast += es - 1u < 254u && et - 1u < 254u && es - et + 125u <= 252u;
++        if (q0[i] != q1[i] || st0[i] != st1[i]) {
++            if (wrong < 5) std::printf("  DIV %08X / %08X: %08X %03X in line, %08X %03X vu::div\n", s[i], t[i], q1[i], st1[i], q0[i], st0[i]);
++            ++wrong;
++        }
++    }
++    std::printf("%-28s %9llu pairs (%llu on the fast path), %llu differ\n", "DIV in line against vu::div", static_cast<unsigned long long>(n),
++                static_cast<unsigned long long>(fast), static_cast<unsigned long long>(wrong));
++    return wrong != 0;
++}
++
+ int main() {
+     int bad = 0;
+     std::printf("the late clean-up is %s in this build\n", PS2_VU_DAZ ? "on (SSE4.1, denormals are zero)" : "off (the old functions)");
+@@ -281,6 +338,7 @@ int main() {
+         }
+         bad += compare("random bit patterns", a, b, c);
+     }
++    bad += div_in_line();
+     std::puts(bad ? "FAILED" : "the late clean-up gives the bits and flags of the old one");
+     return bad ? 1 : 0;
+ }

@@ -1,0 +1,167 @@
+From ps2-native-recomp (MIT), https://github.com/exoteric33/ps2-native-recomp
+  commit 5ba139d by AsuraSerph: Do the float arithmetic of compiled VU0 programs on four lanes at once
+  commit 98c8abc by AsuraSerph: Leave out the flags of compiled VU0 programs where nothing reads them
+Taken from my port the-fast-and-the-furious and fitted to this patch stack.
+
+diff --git a/docs/vu0-native.md b/docs/vu0-native.md
+--- a/docs/vu0-native.md
++++ b/docs/vu0-native.md
+@@ -2,7 +2,7 @@
+ 
+ The shared vector code generator can compile recorded VU0 entries into the generated C++ of any game project. Selection uses reachable microcode bytes and entry addresses, with separate per-unit registries and code-generation caches. No game identity, executable address list or title-specific program key is used.
+ 
+-VU0 uses the reference interpreter's truncating arithmetic, 4 KiB code/data masks and final MAC/status flags visible to the EE. VU1 retains its existing vector arithmetic. VU0 checks host-stop requests every 256 instructions and has the same one-million-instruction budget as the reference interpreter. Unknown entries and entries with unsupported lower instructions, register jumps, XGKICK or unsupported pipeline plans execute entirely in the exact interpreter.
++VU0 uses the reference interpreter's truncating arithmetic, 4 KiB code/data masks and final MAC/status flags visible to the EE. ADD, SUB, MUL, MADD, MSUB, OPMULA and OPMSUB (with their broadcast, Q and I forms) run on all four lanes at once through the four-lane helpers of `vu.hpp` (`vu::v4`, the ones the EE translator uses for macro instructions), which give the bits of `fp::add`/`fp::mul`; an instruction with a lane they mark (an exponent of 255 as operand or result, the product on the edge of underflow) is done lane by lane with `fp::` on the same operands instead. A flag site whose MAC and low status bits nothing can read (another flag-setting instruction comes first, with no reader within the four-cycle pipeline, the same rule as for VU1) only adds its sticky status bits; the MAC and status the EE reads after the program, and every in-program reader, are unchanged. VU1 retains its existing vector arithmetic. VU0 checks host-stop requests every 256 instructions and has the same one-million-instruction budget as the reference interpreter. Unknown entries and entries with unsupported lower instructions, register jumps, XGKICK or unsupported pipeline plans execute entirely in the exact interpreter.
+ 
+ VU0 `XTOP` returns zero and `XITOP` reads the current VIF0 ITOP, matching the reference interpreter. VU1 continues to read its own latched TOP/ITOP; its no-argument helper functions and live-library ABI are retained.
+ 
+diff --git a/recomp/vurecomp_gen.cpp b/recomp/vurecomp_gen.cpp
+--- a/recomp/vurecomp_gen.cpp
++++ b/recomp/vurecomp_gen.cpp
+@@ -95,8 +95,8 @@ Upper upper(std::uint32_t hi, bool flags_live, bool exact = false, FlagMode mode
+         if (mode == kFlagsEnd) return std::format("fl.push_last<{}u, kSticky>({}); ", d, value);
+         return late_flags ? std::format("fl.push<{}u, kSticky>({}); ", d, value) : std::format("flags(r, {}, {}u); fl.set_mac(r.mac, r.status); ", value, d);
+     };
+-    // the flags of a site are written when it is live, and of a VU1 program also when it is dead (its sticky bits)
+-    const bool flags_out = flags_live || !exact;
++    // the flags of a site are written when it is live, and when it is dead its sticky bits (set_flags)
++    const bool flags_out = true;
+     const unsigned dest = (hi >> 21) & 15u, ft = (hi >> 16) & 31u, fs = (hi >> 11) & 31u, fd = (hi >> 6) & 31u, bc = hi & 3u;
+     const unsigned funct = hi & 63u;
+     enum Kind { Nop, Add, Sub, Madd, Msub, Max, Min, Mul, Abs, Ftoi, Itof, Clip, Opmula, Opmsub } kind = Nop;
+@@ -243,6 +243,70 @@ Upper upper(std::uint32_t hi, bool flags_live, bool exact = false, FlagMode mode
+         default: u.pre += constant_lanes ? std::format("const v4u uv = vsubd(nacc, (v4u)((v4f){} * (v4f){})); ", ns, nb) : std::format("const v4u uv = vmsubd(nacc, {}, {}); ", ns, nb); break;
+         }
+     }
++    // The exact form (VU0) of ADD, SUB, MUL, MADD, MSUB, OPMULA and OPMSUB: all four lanes at once with the four-lane helpers of
++    // vu.hpp (vu::v4), which give the bits of fp::add/fp::mul for every lane they do not mark. A lane they mark (an exponent of 255
++    // as operand or result, the one product on the edge of underflow) sends the instruction to the scalar code below, on the operands
++    // read here, so the result is fp:: lane for lane either way. The store and the flags are the scalar form's.
++    if (arithmetic && exact && d != 0) {
++        std::string ns = vreg(fs), nb;
++        switch (src) {
++        case Vec: nb = vreg(ft); break;
++        case Bc: nb = std::format("vsplat({})", vf(ft, static_cast<int>(bc))); break;
++        case Q: nb = "vsplat(r.q)"; break;
++        default: nb = "vsplat(r.i)"; break;
++        }
++        if (outer) {
++            ns = std::format("vswz<1, 2, 0, 3>({})", ns);
++            nb = std::format("vswz<2, 0, 1, 3>({})", nb);
++        }
++        const bool with_acc = kind == Madd || kind == Msub || kind == Opmsub;
++        u.pre += std::format("const v4u us = {}, ut = {}; ", ns, nb);
++        if (with_acc) u.pre += "const v4u ua = vload(r.acc); ";
++        u.pre += "v4u ub{}; ";
++        std::string op;
++        switch (kind) {
++        case Add: op = "vu::v4::add(us, ut, ub)"; break;
++        case Sub: op = "vu::v4::sub(us, ut, ub)"; break;
++        case Mul:
++        case Opmula: op = "vu::v4::mul(us, ut, ub)"; break;
++        case Madd: op = "vu::v4::madd(ua, us, ut, ub)"; break;
++        default: op = "vu::v4::msub(ua, us, ut, ub)"; break;
++        }
++        u.pre += std::format("v4u uv = {}; ", op);
++        std::string slow;
++        for (int i = 0; i < 4; ++i) {
++            if (!lane(d, i)) continue;
++            std::string e;
++            switch (kind) {
++            case Add: e = std::format("fp::add(us[{0}], ut[{0}])", i); break;
++            case Sub: e = std::format("fp::sub(us[{0}], ut[{0}])", i); break;
++            case Mul:
++            case Opmula: e = std::format("fp::mul(us[{0}], ut[{0}])", i); break;
++            case Madd: e = std::format("fp::add(ua[{0}], fp::mul(us[{0}], ut[{0}]))", i); break;
++            default: e = std::format("fp::sub(ua[{0}], fp::mul(us[{0}], ut[{0}]))", i); break;
++            }
++            slow += std::format("uv[{}] = {}; ", i, e);
++        }
++        u.pre += std::format("const bool uslow = __builtin_expect(vu::v4::tops(ub & {}) != 0u, 0); if (uslow) {{ {}}} ", lane_mask(d), slow);
++        // The flags of a dead site (nothing reads its MAC or low status bits) are only its sticky status bits. A result of the
++        // four-lane helpers has no exponent of 255, so of those it can only add the sticky zero and sign bits (0xC0): once the status
++        // holds both, as it does in nearly every call, there is nothing to add. A result from fp:: above can set the sticky overflow bit
++        // too, so after it the site always does its sticky work.
++        const auto lane_flags = [&]() {
++            if (flags_live || late_flags) return set_flags("uv", d);
++            return std::format("if (__builtin_expect(uslow || (r.status & 0xC0u) != 0xC0u, 0)) {}", set_flags("uv", d));
++        };
++        if (target == 0) {
++            u.post = "{ " + lane_flags() + "} ";
++            u.sets_flags = true;
++            return u;
++        }
++        if (d == 0xF) u.post += std::format("vstore({}, uv); ", dst);
++        else u.post += std::format("vstore({0}, vsel(vload({0}), uv, {1})); ", dst, lane_mask(d));
++        u.sets_flags = flags;
++        if (flags && flags_out) u.post += lane_flags();
++        return u;
++    }
+     if (vector) {
+         std::string vb;
+         switch (src) {
+@@ -710,7 +774,9 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+     if (!plan.ok) return {};
+     std::set<std::uint32_t> in(pcs.begin(), pcs.end());
+     std::map<std::uint32_t, Lower> lowers;
+-    bool any_status = p.unit == 0, any_flags = false, any_q = false, any_status_low = false;
++    // A VU0 program's MAC and status are read by the EE after it: every way out counts as a reader in live_in below, so the last flag
++    // sites before an end stay live; the others only add their sticky bits, as in a VU1 program.
++    bool any_status = false, any_flags = false, any_q = false, any_status_low = false;
+     for (std::uint32_t pc : pcs) {
+         const std::uint32_t lo = word(p.code, pc), hi = word(p.code, pc + 4);
+         // A synchronous compiled call cannot hand execution back to the EE mid-program.
+@@ -1213,7 +1279,9 @@ namespace ps2::vurecomp {
+ // are then left alone and built again (vu_live.cpp). 16: VU1 programs keyed by program_key_moved, with the shift `sh` in them.
+ // 17: a read of Q decided from the program's own pairs only (q_read_kind with the entry), so one key always means one result.
+ // 19: VU0 programs that poll the EE in a branch to themselves are built to park there and go on at the CTC2 (#152).
+-const char *const kGeneratorVersion = "vurecomp 19 kick-store";
++// 20: the float arithmetic of VU0 programs on four lanes at once (vu::v4), lane by lane with fp:: when a lane is marked.
++// 21: VU0 flag sites nothing reads keep only their sticky status bits; live ones work the flags out from the vector.
++const char *const kGeneratorVersion = "vurecomp 21w";
+ 
+ // The key a program is built and found under, worked out from its code: VU0 keeps program_key (the address counts), VU1 has program_key_moved
+ // (the same code at any address is one program). A recording of the old kind (VU1, its name holds a key that counted the address) is a
+diff --git a/scripts/test_vu0_codegen.py b/scripts/test_vu0_codegen.py
+--- a/scripts/test_vu0_codegen.py
++++ b/scripts/test_vu0_codegen.py
+@@ -159,6 +159,9 @@ int main(int argc, char **argv) {
+     add({{tc::kLnop, tc::fmac(0x28, 0, 3, 1, 2) | tc::kEnd}, tc::kNop});
+     // A cycle without an end bit must stop at the reference interpreter's budget.
+     add({{tc::iaddiu(1, 1, 1), tc::kUnop}, {tc::branch(0x20, 0, 0, 8, 0), tc::kUnop}, tc::kNop});
++    // A flag site nothing reads (the next ADD sets the flags again) whose lanes come from fp:: (operands with an exponent of 255):
++    // its sticky overflow bit must still reach the status, also when the status already holds the sticky zero and sign bits.
++    add({{tc::kLnop, tc::add(3, 1, 2)}, {tc::kLnop, tc::add(4, 5, 5)}, tc::kNop, tc::kNop, tc::kNop, {tc::kLnop, tc::kUnop | tc::kEnd}, tc::kNop});
+     // The rules VU1 got from the original project (c243416, b7371e8) hold for compiled VU0 too: FSSET takes effect after the upper
+     // instruction of its pair (the code must contain the late flag write), and a branch with a branch in its delay slot is left to the
+     // interpreter (the whole VU0 program is refused, at the entry and further in).
+@@ -243,7 +246,7 @@ static unsigned calls = 0, equivalent_calls = 0;
+ static void equivalent(Vu0Regs &, std::uint8_t *) { ++equivalent_calls; ps2::vu::interpret(0, 0); }
+ static void wrong(Vu0Regs &r, std::uint8_t *) { ++calls; r.vi[7] = 0xBAD; }
+ static void compare(const std::vector<tc::Pair> &pairs, unsigned seed, unsigned entry = 0,
+-                    int unit = 0, bool replace_code = true) {
++                    int unit = 0, bool replace_code = true, void (*init)(Vu0Regs &, std::uint8_t *) = nullptr) {
+     const unsigned size = unit ? 16384u : 4096u;
+     auto *code = unit ? g_vu1_code : g_vu0_code;
+     auto *data = unit ? g_vu1_mem : g_vu0_mem;
+@@ -254,7 +257,7 @@ static void compare(const std::vector<tc::Pair> &pairs, unsigned seed, unsigned
+     }
+     auto &r = vu::regs(unit);
+     std::memset(data, 0, size);
+-    tc::random_init(r, data, seed);
++    if (init) { std::memset(&r, 0, sizeof r); init(r, data); } else tc::random_init(r, data, seed);
+     const auto before = r;
+     const std::vector<std::uint8_t> memory(data, data + size);
+     vu::run(unit, entry);
+@@ -327,6 +330,11 @@ int main(int argc, char **argv) {
+     compare({{tc::kLnop, tc::fmac(0x28, 0, 3, 1, 2) | tc::kEnd}, tc::kNop}, 17);
+     compare({{(0x24u << 25) | (1u << 11), tc::kUnop | tc::kEnd}, tc::kNop}, 17);
+     compare({{tc::iaddiu(1, 1, 1), tc::kUnop}, {tc::branch(0x20, 0, 0, 8, 0), tc::kUnop}, tc::kNop}, 17);
++    compare({{tc::kLnop, tc::add(3, 1, 2)}, {tc::kLnop, tc::add(4, 5, 5)}, tc::kNop, tc::kNop, tc::kNop, {tc::kLnop, tc::kUnop | tc::kEnd}, tc::kNop}, 0, 0, 0, true, [](Vu0Regs &v, std::uint8_t *) {
++        v.vf[0].w[3] = 0x3F800000u;
++        for (int i = 0; i < 4; ++i) v.vf[1].w[i] = v.vf[2].w[i] = 0x7F900000u, v.vf[5].w[i] = 0x3F800000u;
++        v.status = 0x0C0u;
++    });
+     // A branch in the delay slot of a branch: the interpreter runs it (compiled or not, the result must be the interpreter's).
+     compare({{tc::branch(0x28, 1, 0, 0, 32), tc::kUnop}, {tc::branch(0x28, 1, 0, 8, 40), tc::kUnop}, {tc::kLnop, tc::kUnop | tc::kEnd},
+              tc::kNop, {tc::kLnop, tc::kUnop | tc::kEnd}, {tc::kLnop, tc::kUnop | tc::kEnd}}, 23);

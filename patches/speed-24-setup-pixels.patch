@@ -1,0 +1,50 @@
+Count the pixels of each set-up while drawing
+
+plan_decodes walked all shapes of a batch once more to add up their boxes. draw() now keeps the sum. The numbers are the same.
+
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -531,6 +531,7 @@ struct Batch {
+     bool only_triangles = true;  // updated as each primitive is appended
+     Shapes &prims = g_shapes;
+     std::vector<std::uint32_t> setups;
++    std::vector<std::uint64_t> pixels;  // per setup: pixels in the boxes of its shapes, summed as they are drawn (plan_decodes)
+     std::vector<std::uint32_t> mips;  // kMipWords per setup, the same index as `setups` (make_mip)
+     bool any_mip = false;             // a setup of the batch has mipmap words that are not zero: the table goes to the chip
+     std::uint32_t setup_serial = 0;  // the cache serial of the setup that is the last one of `setups`; 0: none (see draw)
+@@ -2732,7 +2733,9 @@ void plan_decodes(std::uint32_t prims) {
+     g_setup_taps.clear();
+     const std::uint32_t setups = static_cast<std::uint32_t>(b.setups.size() / kSetupWords);
+     const auto ensure_setup_taps = [&] {
+-        if (g_setup_taps.empty()) {
++        if (g_setup_taps.empty() && b.pixels.size() == setups) {
++            g_setup_taps.assign(b.pixels.begin(), b.pixels.end());
++        } else if (g_setup_taps.empty()) {  // a batch that draw() did not put together
+             g_setup_taps.assign(setups, 0.0);
+             for (std::uint32_t q = 0; q < prims; ++q) {
+                 const std::uint32_t *rec = b.prims.data() + q * kPrimWords;
+@@ -3060,6 +3063,7 @@ void reset_batch() {
+     b.prims.clear();
+     b.only_triangles = true;
+     b.setups.clear();
++    b.pixels.clear();
+     b.mips.clear();
+     b.any_mip = false;
+     b.setup_serial = 0;
+@@ -6087,6 +6091,7 @@ void draw(const State &st, const Vertex *v, int count) {
+         } else {
+             setup_index = static_cast<std::uint32_t>(setups);
+             b.setups.insert(b.setups.end(), setup, setup + kSetupWords);
++            b.pixels.push_back(0);
+             b.mips.insert(b.mips.end(), cache.mip, cache.mip + kMipWords);
+             if (cache.mip[0]) {
+                 b.any_mip = true;
+@@ -6131,6 +6136,7 @@ void draw(const State &st, const Vertex *v, int count) {
+             if (flat && upright) b.only_triangles = false;
+         }
+     }
++    b.pixels.back() += static_cast<std::uint64_t>(maxx - minx + 1) * static_cast<std::uint64_t>(maxy - miny + 1);
+     b.prims.append(rec, kPrimWords);
+     const std::uint32_t shapes = ++b.shape_count;
+     // Stream big painter batches in kStreamStep chunks so their lists are mostly built at flush. A card batch only needs lists if it falls back there.

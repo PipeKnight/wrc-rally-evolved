@@ -1,0 +1,27 @@
+--- a/scripts/cxx.sh
++++ b/scripts/cxx.sh
+@@ -76,9 +76,14 @@
+ # The result runs only on processors with AVX2, which is why it is chosen by asking the compiler on the building PC
+ # (the game is built on the PC that plays it). PS2_AVX2=0 switches it off, PS2_AVX2=1 forces it. A user's own
+ # -march=... or -mfma in $CXXFLAGS is kept, with -ffp-contract=off added behind it for the same reason.
++# A PC without AVX2 but with SSE4.1 gets -msse4.1; without either the build stays at the compiler default (SSE2).
++# PS2_SIMD=avx2, sse4.1 or sse2 forces one level, for tests and for packages meant for other PCs.
+ cxx_extra=
+ if [ "${cxx_tools:-0}" != 1 ]; then
+-  case "${PS2_AVX2:-auto}" in
++  case "${PS2_SIMD:-${PS2_AVX2:-auto}}" in
++    sse2) cxx_extra="-ffp-contract=off"; cxx_avx2_msg="avx2: off (PS2_SIMD=sse2)" ;;
++    sse4.1) cxx_extra="-msse4.1 -ffp-contract=off"; cxx_avx2_msg="avx2: off (PS2_SIMD=sse4.1): -msse4.1 -ffp-contract=off" ;;
++    avx2) cxx_extra="-mavx2 -ffp-contract=off"; cxx_avx2_msg="avx2: on (PS2_SIMD=avx2): -mavx2 -ffp-contract=off" ;;
+     0) cxx_avx2_msg="avx2: off (PS2_AVX2=0)" ;;
+     1) cxx_extra="-mavx2 -ffp-contract=off"; cxx_avx2_msg="avx2: on (PS2_AVX2=1): -mavx2 -ffp-contract=off" ;;
+     *)
+@@ -87,6 +92,8 @@
+       cxx_macros=$("$cxx_bin" -march=native -dM -E -x c++ - < /dev/null 2> /dev/null || true)
+       if [[ $'\n'"$cxx_macros" == *$'\n#define __AVX2__ 1'* ]]; then
+         cxx_extra="-mavx2 -ffp-contract=off"; cxx_avx2_msg="avx2: on (this PC has it): -mavx2 -ffp-contract=off, PS2_AVX2=0 turns it off"
++      elif [[ $'\n'"$cxx_macros" == *$'\n#define __SSE4_1__ 1'* ]]; then
++        cxx_extra="-msse4.1 -ffp-contract=off"; cxx_avx2_msg="avx2: off (this PC has none); using -msse4.1 -ffp-contract=off"
+       else
+         cxx_avx2_msg="avx2: off (this PC or compiler has none)"
+       fi ;;

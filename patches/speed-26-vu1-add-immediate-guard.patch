@@ -1,0 +1,138 @@
+Keep one guard bit when compiled VU1 code adds or subtracts the I register
+
+The console's adder drops all but one bit below the larger number. With upstream-vu1-round-to-zero a colour just below 0 otherwise
+became 255 through the usual trick of adding 2^23. tests/test_vu_round.cpp compares it with the exact model.
+
+diff --git a/recomp/vurecomp_gen.cpp b/recomp/vurecomp_gen.cpp
+--- a/recomp/vurecomp_gen.cpp
++++ b/recomp/vurecomp_gen.cpp
+@@ -235,6 +235,12 @@ Upper upper(std::uint32_t hi, bool flags_live, bool exact = false, FlagMode mode
+         const auto vf0_operand = [&](bool second) { return second ? ((src == Vec || src == Bc) && !ft) : !fs; };
+         // (vf00 as one of the two registers makes every lane constant, so the lanes written do not matter here.)
+         const bool constant_lanes = vf0_operand(false) || vf0_operand(true);
++        // a sum with I: the register operand loses the bits the console's adder does not keep (vguard, ps2/vu_ops.hpp)
++        if ((kind == Add || kind == Sub) && src != Vec && src != Bc && src != Q) {
++            u.pre += std::format("const v4u ub = {}; ", nb);
++            nb = "ub";
++            ns = std::format("vguard({}, ub)", ns);
++        }
+         switch (kind) {
+         case Add: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} + (v4f){}); ", ns, nb) : std::format("const v4u uv = vaddd({}, {}); ", ns, nb); break;
+         case Sub: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} - (v4f){}); ", ns, nb) : std::format("const v4u uv = vsubd({}, {}); ", ns, nb); break;
+@@ -1414,7 +1420,7 @@ namespace ps2::vurecomp {
+ // 22: VU1 programs count the rounds of their loops and give up after 1000000 like the interpreter (#177).
+ // 23: adds, subtracts and multiplies round toward zero as the console does (#128).
+ // 25: DIV inside a body that rounds toward zero is the processor's single-precision divide in line (vdivz), exact as vu::div.
+-const char *const kGeneratorVersion = "vurecomp 25w";
++const char *const kGeneratorVersion = "vurecomp 26w";
+ 
+ // The key a program is built and found under, worked out from its code: VU0 keeps program_key (the address counts), VU1 has program_key_moved
+ // (the same code at any address is one program). A recording of the old kind (VU1, its name holds a key that counted the address) is a
+diff --git a/runtime/include/ps2/vu_cut.hpp b/runtime/include/ps2/vu_cut.hpp
+--- a/runtime/include/ps2/vu_cut.hpp
++++ b/runtime/include/ps2/vu_cut.hpp
+@@ -28,6 +28,18 @@ inline float add_cut(float a, float b) {
+     return (err != 0.0f && (err < 0.0f) != (s < 0.0f)) ? step_in(s) : s;
+ }
+ 
++// The bits of x the console's adder drops before it adds the larger i (vguard in ps2/vu_ops.hpp, the same for one number).
++inline float guard(float x, float i) {
++    std::uint32_t a, b;
++    std::memcpy(&a, &x, 4);
++    std::memcpy(&b, &i, 4);
++    const int d = static_cast<int>((b >> 23) & 0xFFu) - static_cast<int>((a >> 23) & 0xFFu);
++    if (d >= 25) a &= 0x80000000u;
++    else if (d >= 2) a &= ~((1u << (d - 1)) - 1u);
++    std::memcpy(&x, &a, 4);
++    return x;
++}
++
+ inline float sub_cut(float a, float b) { return add_cut(a, -b); }
+ 
+ inline float mul_cut(float a, float b) {
+diff --git a/runtime/include/ps2/vu_ops.hpp b/runtime/include/ps2/vu_ops.hpp
+--- a/runtime/include/ps2/vu_ops.hpp
++++ b/runtime/include/ps2/vu_ops.hpp
+@@ -1413,6 +1413,19 @@ inline void efu(Vu0Regs &r, unsigned index, unsigned fs, unsigned fsf) {
+ #define PS2_VU_DAZ 0
+ #endif
+ 
++// The console's adder keeps one bit of the smaller operand below the last place of the larger one and drops the rest before it adds or
++// subtracts (fp::add, ps2/fpu.hpp). Cutting the exact result gives the same for two numbers of one sign, but not for a difference.
++// vguard(x, i) drops those bits of x where i is the larger one; then x + i and x - i are fp::add and fp::sub to the bit there.
++// Used for sums with the I register: programs add 2^23 to get a colour as an integer in the low bits, and without this a colour a
++// little below zero (-0.3) became 255 instead of 0. It needs the body's rounding toward zero: for x below c, half of i's power of
++// two, the last place of x + c is i's guard place, so adding and subtracting c cuts x there.
++PS2_VU_INLINE v4u vguard(v4u x, v4u i) {
++    const v4u c = (i & 0x7F800000u) - 0x00800000u;
++    const v4u m = x & 0x7FFFFFFFu;
++    const v4u t = (v4u)(((v4f)m + (v4f)c) - (v4f)c);
++    return vsel(x, t | (x & 0x80000000u), (v4u)((v4f)m < (v4f)c));
++}
++
+ inline constexpr std::uint32_t kNoHop = 0xFFFFFFFFu;
+ // The operands of a program that cleans every result at once (vurecomp_gen.cpp, `worth`), with or without SSE4.1.
+ PS2_VU_INLINE v4u vshadow_eager(const Reg128 &r) { return vfix(vload(r)); }
+diff --git a/runtime/src/vu_micro.cpp b/runtime/src/vu_micro.cpp
+--- a/runtime/src/vu_micro.cpp
++++ b/runtime/src/vu_micro.cpp
+@@ -429,8 +429,8 @@ void fast_upper(Vu0Regs &r, const Decoded &d, UpperOut &o) {
+     case kI: for (int i = 0; i < 4; ++i) b[i] = r.i; break;
+     }
+     switch (d.kind) {
+-    case kAdd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(add_cut(fin(s.w[i]), fin(b[i]))); break;
+-    case kSub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(sub_cut(fin(s.w[i]), fin(b[i]))); break;
++    case kAdd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(add_cut(d.source == kI ? vucut::guard(fin(s.w[i]), fin(b[i])) : fin(s.w[i]), fin(b[i]))); break;
++    case kSub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(sub_cut(d.source == kI ? vucut::guard(fin(s.w[i]), fin(b[i])) : fin(s.w[i]), fin(b[i]))); break;
+     case kMul: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(mul_cut(fin(s.w[i]), fin(b[i]))); break;
+     case kMadd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(add_cut(fin(r.acc.w[i]), norm(mul_cut(fin(s.w[i]), fin(b[i]))))); break;
+     case kMsub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(sub_cut(fin(r.acc.w[i]), norm(mul_cut(fin(s.w[i]), fin(b[i]))))); break;
+diff --git a/tests/test_vu_round.cpp b/tests/test_vu_round.cpp
+--- a/tests/test_vu_round.cpp
++++ b/tests/test_vu_round.cpp
+@@ -163,6 +163,37 @@ void check_model(std::mt19937 &rng) {
+                 loose, loose_differ);
+ }
+ 
++// A sum or difference with the I register: the model to the bit wherever I is not the smaller operand, compiled and interpreted.
++void check_guard(std::mt19937 &rng) {
++    struct { std::uint32_t x, want; } const colours[] = {{0x00000000u, 0x4B000000u}, {0xBE99999Au, 0x4B000000u} /* -0.3 */, {0xB8D1B717u, 0x4B000000u} /* -0.0001 */,
++                                                        {0x3F7FFFFFu, 0x4B000000u} /* 0.99999994 */, {0x437F0000u, 0x4B0000FFu} /* 255 */};
++    long changed = 0, cases = 0;
++    VuDaz daz;
++    const auto one = [&](bool subtract, std::uint32_t x, std::uint32_t i, std::uint32_t want) {
++        const std::uint32_t xv[4] = {opaque(x), 0x3F800000u, 0xC0400000u, 0u};
++        v4u vx;
++        std::memcpy(&vx, xv, 16);
++        const v4u vi = vsplat(opaque(i)), g = vguard(vx, vi), r = subtract ? vsub(g, vi) : vadd(g, vi);
++        std::uint32_t out[4];
++        std::memcpy(out, &r, 16);
++        const char *name = subtract ? "SUBi" : "ADDi";
++        if (out[0] != want) fail(name, x, i, out[0], want);
++        const float a = vucut::guard(fin(opaque(x)), fin(opaque(i))), b = fin(opaque(i));
++        const std::uint32_t s = opaque(fout(subtract ? vucut::sub_cut(a, b) : vucut::add_cut(a, b)));
++        if (s != want) fail(subtract ? "SUBi, interpreter" : "ADDi, interpreter", x, i, s, want);
++        changed += compiled(subtract ? kSub : kAdd, x, i) != want;
++        ++cases;
++    };
++    for (const auto &c : colours) one(false, c.x, 0x4B000000u, c.want);
++    for (int n = 0; n < 2000000; ++n) {
++        const std::uint32_t i = n % 4 ? pick(rng, 60, 190) : 0x4B000000u;
++        const unsigned e = (i >> 23) & 0xFFu;
++        const std::uint32_t x = pick(rng, e - 30, e);
++        one(n & 1, x, i, model(n & 1 ? kSub : kAdd, x, i));
++    }
++    std::printf("sums with I: %ld cases equal the model, %ld of them only because of vguard\n", cases, changed);
++}
++
+ // The thread's rounding mode, set for good: vcsr keeps the caller's MXCSR per thread (ps2/vu_ops.hpp), so it has to forget it.
+ void set_round(int mode) {
+     std::fesetround(mode);
+@@ -250,6 +281,7 @@ int main() {
+     std::mt19937 rng(128);
+     check_case();
+     check_model(rng);
++    check_guard(rng);
+     check_interp(rng, FE_TONEAREST, "rounding to nearest");
+     check_interp(rng, FE_TOWARDZERO, "rounding toward zero");
+     check_restore();

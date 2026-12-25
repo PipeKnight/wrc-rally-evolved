@@ -35,7 +35,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-40'
+$runnerRevision = 'gs-native32-41'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -228,7 +228,41 @@ try {
         'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzzzzzz-vif-linear.patch',
         'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzzzzzzz-bus-state.patch',
         'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzzzzzzzzz-reduce-aa.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-audio-pace.patch')
+        'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-audio-pace.patch',
+        'speed-01-first-present.patch',
+        'speed-02-vu-indirect.patch',
+        'speed-03-sdl-copy-ring.patch',
+        'speed-04-held-textures.patch',
+        'speed-05-live-sse41.patch',
+        'speed-06-vu-kick-store.patch',
+        'speed-07-vif-in-place.patch',
+        'speed-08-decode-index.patch',
+        'speed-09-upstream-tile-spans.patch',
+        'speed-10-upstream-shape-append.patch',
+        'speed-11-upstream-packed-triplets.patch',
+        'speed-12-upstream-defer-copies.patch',
+        'speed-13-road-filter-off.patch',
+        'speed-14-upstream-timer-wait.patch',
+        'speed-15-upstream-vu0-known-flushed.patch',
+        'speed-16-upstream-vu0-four-lanes.patch',
+        'speed-17-upstream-vu1-step-limit.patch',
+        'speed-18-upstream-vu1-round-to-zero.patch',
+        'speed-19-upstream-vu-divide-flags.patch',
+        'speed-20-upstream-vu1-jump-flags.patch',
+        'speed-21-upstream-vu0-poll-loops.patch',
+        'speed-22-upstream-vu1-divide-inline.patch',
+        'speed-23-upstream-vif-lost-stream.patch',
+        'speed-24-setup-pixels.patch',
+        'speed-25-road-joins-index.patch',
+        'speed-26-vu1-add-immediate-guard.patch',
+        'speed-27-build-simd.patch',
+        'speed-28-draw-shortcuts.patch',
+        'speed-29-host-uploads.patch',
+        'speed-30-strip-blocks.patch',
+        'speed-31-code-window-lookup.patch',
+        'speed-32-vu1-exact-madd.patch',
+        'speed-33-light-receiver-depth.patch',
+        'speed-34-vu-program-order.patch')
 
     # Later patches edit lines added by earlier ones. Check the stack in reverse
     # on private copies, leaving the installed sources intact even on failure.
@@ -434,6 +468,13 @@ try {
     if ($LASTEXITCODE) { throw 'Could not stage the Windows runner dependencies. Run setup again.' }
     $readyMessage = 'progress 1.0 Ready to play'
     if (!$Direct) {
+        # The vector programs lie in the game's packed program. Now that it runs, take them from there and build once more.
+        $helperPath = Join-Path $PSScriptRoot 'VectorPrograms.ps1'
+        if ($PSVersionTable.PSVersion.Major -le 5) { $helperPath = [Management.Automation.WildcardPattern]::Escape($helperPath) }
+        . $helperPath
+        Add-VectorPrograms -Python $python -Script (Join-Path $PSScriptRoot 'Vector-Programs.py') `
+            -Bash (Join-Path $toolchain 'mingit/usr/bin/bash.exe') -Stager (Join-Path $PSScriptRoot 'Run-PreparedWindows.py') `
+            -Backend $backend -Disc $discPath -Game $game -Runner $runner -Compiler $compiler -Progress:($Mode -eq 'Prepare')
         $warmOptions = @('--disc', $discPath, '--runner', $runner, '--compiler', $compiler,
             '--cache', $runtime, '--serial', $identity.serial, '--version', $identity.version)
         if ($Mode -eq 'Prepare') { $warmOptions += '--progress' }
@@ -467,7 +508,7 @@ try {
     $env:PS2_VU_CXX = $compiler
     $env:PS2_VU_DEFER_XGKICK = '1'
     $env:PS2_EE_LIVE_REPEATED_INTERPRET = '1'
-    $prepared = Join-Path $runtime ".easy-setup-monte-carlo-v1-$($identity.version)"
+    $prepared = Join-Path $runtime ".easy-setup-monte-carlo-v2-$($identity.version)"
     if ($identity.serial -eq 'SCES-53247' -and (Test-Path -LiteralPath $prepared -PathType Leaf)) {
         if (!$env:PS2_EE_INTERACTIVE) { $env:PS2_EE_INTERACTIVE = '1' }
         if ($Headless -and !$env:PS2_VU_LIVE_DRAIN) { $env:PS2_VU_LIVE_DRAIN = '1' }

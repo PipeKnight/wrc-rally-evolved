@@ -1,0 +1,47 @@
+diff --git a/runtime/src/gs/gif.cpp b/runtime/src/gs/gif.cpp
+--- a/runtime/src/gs/gif.cpp
++++ b/runtime/src/gs/gif.cpp
+@@ -291,7 +291,7 @@ struct Held {
+     std::size_t first = 0;
+     bool empty() const { return first == data.size(); }
+     // Drops what has gone out. A game can hand over a whole frame's textures and let them through one packet at a time: moving the rest to
+-    // the front after each packet copied megabytes per frame, so release() does it only once at least half of the buffer is done.
++    // the front after each packet copied megabytes per frame, so release() does it only when the buffer is empty or 8 MiB and half of it are done.
+     void compact() {
+         data.erase(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(first));
+         first = 0;
+@@ -376,7 +376,7 @@ void release(bool only_one) {
+         if (only_one && !h.mid_packet) break;
+     }
+     h.first += done * 16;
+-    if (h.first * 2 >= h.data.size()) h.compact();
++    if (h.empty() || (h.first >= (8u << 20) && h.first * 2 >= h.data.size())) h.compact();
+ }
+ 
+ }
+diff --git a/runtime/src/vif.cpp b/runtime/src/vif.cpp
+--- a/runtime/src/vif.cpp
++++ b/runtime/src/vif.cpp
+@@ -733,6 +733,22 @@ void transfer_words(int unit, const std::uint32_t *words, std::uint32_t count) {
+         return;
+     }
+     const std::size_t old = u.pending.size();
++    if (!u.stalled) {
++        // Not stalled, what waits is one command without all of its data. Only the words it misses are copied behind it; the rest of the
++        // block is read where it lies, as above.
++        const std::size_t whole = 1 + static_cast<std::size_t>(data_words(u.pending[0], u));
++        if (whole > old && whole - old < count) {
++            const std::uint32_t missing = static_cast<std::uint32_t>(whole - old);
++            const std::uint64_t at = g_hist[hist_index(unit)].received - count;  // the stream position of words[0]
++            u.pending.insert(u.pending.end(), words, words + missing);
++            run(unit, u.pending.data(), whole, at - old);
++            u.pending.clear();
++            const std::size_t left = count - missing;
++            const std::size_t pos = u.stalled ? 0 : run(unit, words + missing, left, at + missing);
++            if (pos < left) u.pending.assign(words + missing + pos, words + count);
++            return;
++        }
++    }
+     u.pending.resize(old + static_cast<std::size_t>(count));
+     std::memcpy(u.pending.data() + old, words, static_cast<std::size_t>(count) * 4);
+     process(unit);

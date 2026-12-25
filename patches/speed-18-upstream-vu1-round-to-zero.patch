@@ -1,0 +1,841 @@
+From ps2-native-recomp (MIT), https://github.com/exoteric33/ps2-native-recomp
+  commit a1a9e66 by exoteric33: Round VU1 adds, subtracts and multiplies toward zero as the console does
+  commit d61e7af by exoteric33: Test the VU rounding without a game and move the interpreter's cut helpers to a header
+  commit 2470d12 by exoteric33: Keep the I register opaque in the VU build without SSE4.1 too, so a LOI cannot be folded with round to nearest
+  commit 3f5fcda by exoteric33: Bump the vurecomp version for the VU rounding toward zero of #128
+  commit e5ac5be by exoteric33: Check compiled VU1 calls that leave their code against the interpreter too
+Taken from my port the-fast-and-the-furious and fitted to this patch stack.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -355,6 +355,13 @@ if(NOT EMSCRIPTEN)
+     if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+         target_compile_options(ps2vucliptest PRIVATE -msse4.1)
+     endif()
++    # the VU float rounding (cut toward zero, issue #128): the compiled VU1 helpers inside VuDaz against the model fp::add/fp::mul
++    # and against the fast interpreter's add_cut/mul_cut (ps2/vu_cut.hpp), no game needed: ninja ps2vuroundtest
++    add_executable(ps2vuroundtest EXCLUDE_FROM_ALL tests/test_vu_round.cpp)
++    target_include_directories(ps2vuroundtest PRIVATE runtime/include)
++    if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
++        target_compile_options(ps2vuroundtest PRIVATE -msse4.1)
++    endif()
+     # the decode cache's blocks (runtime/src/gs/gpu/gpu.cpp, for_cells) against the drawing program's address tables, no game needed: ninja ps2decodecachetest
+     add_executable(ps2decodecachetest EXCLUDE_FROM_ALL tests/decode_cache.cpp)
+     target_link_libraries(ps2decodecachetest PRIVATE ps2runtime)
+diff --git a/recomp/vurecomp_gen.cpp b/recomp/vurecomp_gen.cpp
+--- a/recomp/vurecomp_gen.cpp
++++ b/recomp/vurecomp_gen.cpp
+@@ -218,7 +218,8 @@ Upper upper(std::uint32_t hi, bool flags_live, bool exact = false, FlagMode mode
+             nb = ft ? std::format("vsplat(n{}[{}])", ft, bc) : std::format("vsplat({})", vf(0, static_cast<int>(bc)));
+             break;
+         case Q: nb = "vqd(r.q)"; break;
+-        default: nb = "vfix(vsplat(r.i))"; break;
++        // opaque: a LOI just before makes I known to the compiler, which would work out vf00 + I with its own rounding (to nearest)
++        default: nb = "vopaque(vfix(vsplat(r.i)))"; break;
+         }
+         std::string ns = operand(fs);
+         if (outer) {
+@@ -891,36 +892,22 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+         Lanes observed{}, kill{}, gen{};
+         bool stops = false;
+     };
+-    // Setting the bit and putting it back are two writes of MXCSR per call, which cost far more than an instruction: the processor
+-    // waits at each of them (measured on a Zen 3: a short program of 15 multiplies and adds took more than twice as long with them).
+-    // So a program gets the late clean-up only where its arithmetic makes up for that: an estimate of the adds, subtracts and
+-    // multiplies one call runs, each one in a loop counted as kLoopRounds. Every other program of unit 1 cleans each result at once,
+-    // as before (the same code as without SSE4.1; both ways give the same bits, so the choice only changes the speed).
+-    constexpr int kLoopRounds = 8, kDazWorth = 40;
+-    int worth = 0;
+-    if (p.unit != 0) {
++    // A unit 1 program with float arithmetic runs its body with MXCSR set to the console's rounding (toward zero) and "denormals are
++    // zero" (ps2/vu_ops.hpp, VuDaz). Setting the bits and putting them back are two writes of MXCSR per call, which cost far more than
++    // an instruction (measured on a Zen 3: a short program of 15 multiplies and adds took more than twice as long with them), but the
++    // rounding needs them in every program that adds, subtracts or multiplies, however short. Once they are paid, the late clean-up
++    // only saves, so every such program gets it. A program without float arithmetic leaves MXCSR alone. (Until 2026-12 only programs
++    // with an estimated 40 or more operations per call set MXCSR, for DAZ alone, and the rest rounded to nearest: issue #128.)
++    bool lazy = false;
++    if (p.unit != 0)
+         for (std::uint32_t pc : pcs) {
+             const std::uint32_t hi = word(p.code, pc + 4);
+-            const bool has_lower = !(hi & 0x80000000u);
+-            if (has_lower && !lowers[pc].supported) continue;
+-            if (!upper(hi, true, false).arith) continue;
+-            // in a loop when the pair can reach itself again
+-            std::set<std::uint32_t> seen;
+-            std::vector<std::uint32_t> todo{pc};
+-            bool loop = false;
+-            while (!todo.empty() && !loop) {
+-                const std::uint32_t q = todo.back();
+-                todo.pop_back();
+-                for (std::int64_t s : successors(q)) {
+-                    if (s < 0 || !in.count(static_cast<std::uint32_t>(s))) continue;
+-                    if (static_cast<std::uint32_t>(s) == pc) loop = true;
+-                    else if (seen.insert(static_cast<std::uint32_t>(s)).second) todo.push_back(static_cast<std::uint32_t>(s));
+-                }
++            if (!(hi & 0x80000000u) && !lowers[pc].supported) continue;
++            if (upper(hi, true, false).arith) {
++                lazy = true;
++                break;
+             }
+-            worth += loop ? kLoopRounds : 1;
+         }
+-    }
+-    const bool lazy = p.unit != 0 && worth >= kDazWorth;
+     bool any_arith = false;
+     std::map<std::uint32_t, Effect> effect;
+     std::map<std::uint32_t, Lanes> a_in, a_out, raw_live;
+@@ -1053,9 +1040,9 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+     // the function stay as they are: the code is the same, only where it stands differs. VU0 programs keep their addresses.
+     const bool moved = p.unit == 1;
+     const auto addr = [&](std::uint32_t a) { return moved ? std::format("(({}u + sh) & {}u)", a, kMask) : std::format("{}u", a); };
+-    // Unit 1: the program is a body that every float instruction lives in, and a small function around it that sets the "denormals
+-    // are zero" bit of the processor for the body (when the program has float arithmetic at all) and does a hop to the interpreter
+-    // after it.
++    // Unit 1: the program is a body that every float instruction lives in, and a small function around it that sets the rounding
++    // toward zero and the "denormals are zero" bit of the processor for the body (when the program has float arithmetic at all) and
++    // does a hop to the interpreter after it.
+     const std::string head = !lazy ? std::format("void {}(Vu0Regs &r, std::uint8_t *mem) {{\n", name)
+                              : any_arith ? std::format("PS2_VU_BODY void {}_b(Vu0Regs &r, std::uint8_t *mem, VuDaz &daz, std::uint32_t &hop) {{\n    (void)daz;\n", name)
+                                          : std::format("static inline __attribute__((always_inline)) void {}_b(Vu0Regs &r, std::uint8_t *mem, std::uint32_t &hop) {{\n", name);
+@@ -1280,7 +1267,7 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+     // Keep VI state in the register file for VU0 early-stop/budget exits.
+     if (p.unit == 0) return o;
+     if (!lazy) {
+-        // the clean-up at once (see `worth` above): every operand and every result goes through the whole vfix
++        // no float arithmetic (see `lazy` above): every operand and every result goes through the whole vfix
+         for (const auto &[from, to] : std::initializer_list<std::pair<const char *, const char *>>{
+                  {"vaddd(", "vaddn("}, {"vsubd(", "vsubn("}, {"vmuld(", "vmuln("}, {"vmaddd(", "vmaddn("}, {"vmsubd(", "vmsubn("}, {"vshadow(", "vshadow_eager("}, {"vqd(", "vqd_eager("}})
+             replace_all(o, from, to);
+@@ -1323,7 +1310,8 @@ namespace ps2::vurecomp {
+ // 20: the float arithmetic of VU0 programs on four lanes at once (vu::v4), lane by lane with fp:: when a lane is marked.
+ // 21: VU0 flag sites nothing reads keep only their sticky status bits; live ones work the flags out from the vector.
+ // 22: VU1 programs count the rounds of their loops and give up after 1000000 like the interpreter (#177).
+-const char *const kGeneratorVersion = "vurecomp 22w";
++// 23: adds, subtracts and multiplies round toward zero as the console does (#128).
++const char *const kGeneratorVersion = "vurecomp 23w";
+ 
+ // The key a program is built and found under, worked out from its code: VU0 keeps program_key (the address counts), VU1 has program_key_moved
+ // (the same code at any address is one program). A recording of the old kind (VU1, its name holds a key that counted the address) is a
+diff --git a/runtime/include/ps2/vu_cut.hpp b/runtime/include/ps2/vu_cut.hpp
+new file mode 100644
+--- /dev/null
++++ b/runtime/include/ps2/vu_cut.hpp
+@@ -0,0 +1,41 @@
++#pragma once
++// The fast VU interpreter's add, subtract and multiply, cut toward zero as the console cuts them, to the same bits as the compiled VU1
++// programs, whose body runs with the rounding control of MXCSR set that way (ps2/vu_ops.hpp, "The rounding"; issue #128).
++// Worked out from the PC's own result rounded to nearest, so the rounding mode of the thread does not matter. A sum: its exact error (the
++// two-sum of Knuth) tells whether it was rounded away from zero, and then it steps one unit back. A product of two floats is exact as a
++// double; cut to float the same way. An infinite sum (an overflow) is left to the caller's clean-up, which makes it the largest float, as
++// cutting would; an infinite product becomes the largest float here. Checked without a game by tests/test_vu_round.cpp.
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#include <limits>
++
++namespace ps2::vucut {
++
++inline float step_in(float r) {
++    std::uint32_t x;
++    std::memcpy(&x, &r, 4);
++    --x;
++    std::memcpy(&r, &x, 4);
++    return r;
++}
++
++inline float add_cut(float a, float b) {
++    const float s = a + b;
++    if (!std::isfinite(s) || s == 0.0f) return s;
++    const float bb = s - a;
++    const float err = (a - (s - bb)) + (b - bb);
++    return (err != 0.0f && (err < 0.0f) != (s < 0.0f)) ? step_in(s) : s;
++}
++
++inline float sub_cut(float a, float b) { return add_cut(a, -b); }
++
++inline float mul_cut(float a, float b) {
++    const double d = static_cast<double>(a) * static_cast<double>(b);
++    const float p = static_cast<float>(d);
++    if (!std::isfinite(p) || p == 0.0f)
++        return std::isfinite(p) ? p : (d > 0 ? std::numeric_limits<float>::max() : -std::numeric_limits<float>::max());
++    return std::fabs(static_cast<double>(p)) > std::fabs(d) ? step_in(p) : p;
++}
++
++}  // namespace ps2::vucut
+diff --git a/runtime/include/ps2/vu_ops.hpp b/runtime/include/ps2/vu_ops.hpp
+--- a/runtime/include/ps2/vu_ops.hpp
++++ b/runtime/include/ps2/vu_ops.hpp
+@@ -14,6 +14,7 @@
+ #include <array>
+ #include <atomic>
+ #include <cassert>
++#include <cfenv>
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdio>
+@@ -1374,9 +1375,16 @@ inline void efu(Vu0Regs &r, unsigned index, unsigned fs, unsigned fsf) {
+ // instructions instead of six); a denormal may stay in the value, because every add, subtract and multiply that reads it sees the zero
+ // it stands for. The flags see the same too (zero is "exponent 0", the sign bit is the same). Only where the bits themselves are read
+ // (a store to memory, MAX, MINI, ABS, ITOF, MOVE, MTIR, the end of the program ...) the generator puts the second half first (vflush),
+-// for exactly the lanes an add, subtract or multiply wrote since. Rounding is untouched: DAZ changes how operands are read, never how a
+-// result is rounded (the flush-to-zero bit, which does, stays off: it disagrees with vfix for products just below the smallest normal
+-// number).
++// for exactly the lanes an add, subtract or multiply wrote since. DAZ changes how operands are read, never how a result is rounded (the
++// flush-to-zero bit, which does, stays off: it disagrees with vfix for products just below the smallest normal number).
++//
++// The rounding: the vector units cut a sum, difference or product to 24 bits instead of rounding it to nearest (fp::add and fp::mul
++// in fpu.hpp, the model the interpreters and VU0 use). So the body also runs with the rounding control of MXCSR set to "toward zero".
++// For a product and for a sum of two numbers of the same sign that is the console's result to the bit; for a difference it is too,
++// except where the smaller operand has bits more than one place below the larger one's last place, which the console drops before it
++// subtracts (one unit in the last place, rare). Round to nearest was a unit off in about half of all inexact results: Call of Duty 3
++// builds a frame base with a float add of 2.5 and a page count, and the nearest rounding moved every texture whose 16 blocks start in
++// the first half of a GS page one page up (issue #128: no letters on the name entry keys).
+ //
+ // What keeps this exact against the compiler, which assumes the default MXCSR:
+ //  - every float instruction of a program is in its body function, which is never inlined into the function that sets and restores
+@@ -1384,7 +1392,8 @@ inline void efu(Vu0Regs &r, unsigned index, unsigned fs, unsigned fsf) {
+ //    time of the call; a hop to the interpreter is done after the body has returned;
+ //  - the compiler works out arithmetic on constants with the default rules, so no denormal constant may reach a float instruction:
+ //    every value that becomes an operand goes through vopaque (no instruction, but the compiler no longer knows the value), except the
+-//    constant vf00 and what comes from it alone (whole numbers) and the I register after a full vfix.
++//    constant vf00 and what comes from it alone (whole numbers). The same keeps the compiler from working out a sum or product of
++//    constants with its own rounding (to nearest) instead of the body's (toward zero).
+ // Without SSE4.1 (and on other processors) nothing changes: the helpers below are the old eager ones and vflush does nothing.
+ #if defined(__SSE4_1__) && !defined(PS2_VU_NO_DAZ)
+ #define PS2_VU_DAZ 1
+@@ -1401,6 +1410,8 @@ PS2_VU_INLINE void vhop(std::uint32_t &hop, std::uint32_t pc) { hop = pc; }
+ #if PS2_VU_DAZ
+ #define PS2_VU_BODY static __attribute__((noinline))
+ inline constexpr unsigned kMxcsrDaz = 0x0040u;
++inline constexpr unsigned kMxcsrRoundZero = 0x6000u;  // rounding control 11: toward zero
++inline constexpr unsigned kMxcsrVu = kMxcsrDaz | kMxcsrRoundZero;  // what a body runs with
+ PS2_VU_INLINE v4u vopaque(v4u x) {
+     __m128i t = (__m128i)x;
+     __asm__("" : "+x"(t));
+@@ -1465,7 +1476,7 @@ PS2_VU_INLINE unsigned vcsr() {
+ struct VuDaz {
+     unsigned csr;
+     bool on = true;  // false once the body has put MXCSR back itself (vkick_last)
+-    VuDaz() : csr(vcsr()) { _mm_setcsr(csr | kMxcsrDaz); }
++    VuDaz() : csr(vcsr()) { _mm_setcsr(csr | kMxcsrVu); }
+     ~VuDaz() {
+         if (on) _mm_setcsr(csr);
+     }
+@@ -1475,7 +1486,7 @@ struct VuDaz {
+ inline __attribute__((noinline)) void vkick(unsigned csr, int unit, std::uint32_t address) {
+     _mm_setcsr(csr);
+     vu::kick(unit, address);
+-    _mm_setcsr(csr | kMxcsrDaz);
++    _mm_setcsr(csr | kMxcsrVu);
+ }
+ // The last XGKICK of a run: no add, subtract or multiply follows it on any path (the generator says so), so MXCSR stays as the caller
+ // has it for the rest of the body.
+@@ -1487,11 +1498,26 @@ inline __attribute__((noinline)) void vkick_last(VuDaz &daz, int unit, std::uint
+ inline __attribute__((noinline)) void vefu(unsigned csr, Vu0Regs &r, unsigned index, unsigned fs, unsigned fsf) {
+     _mm_setcsr(csr);
+     efu(r, index, fs, fsf);
+-    _mm_setcsr(csr | kMxcsrDaz);
++    _mm_setcsr(csr | kMxcsrVu);
++}
++#else
++#define PS2_VU_BODY static __attribute__((noinline))  // not inlined into the function that sets the rounding, as above
++// Opaque as above, so that a LOI just before cannot make the compiler work out vf00.w + I with its own rounding (to nearest; found by
++// scripts/test_vu_codegen.py: 1 + -FLT_MAX gave FF7FFFFF instead of the cut FF7FFFFE). Where no register constraint is known (Wasm,
++// which has no rounding control either) it stays a plain copy.
++#if defined(__x86_64__) || defined(__i386__)
++PS2_VU_INLINE v4u vopaque(v4u x) {
++    __asm__("" : "+x"(x));
++    return x;
++}
++#elif defined(__aarch64__)
++PS2_VU_INLINE v4u vopaque(v4u x) {
++    __asm__("" : "+w"(x));
++    return x;
+ }
+ #else
+-#define PS2_VU_BODY static inline __attribute__((always_inline))
+ PS2_VU_INLINE v4u vopaque(v4u x) { return x; }
++#endif
+ PS2_VU_INLINE v4u vclamp(v4u x) { return vfix(x); }
+ PS2_VU_INLINE v4u vclamp_result(v4f x) { return vfix((v4u)x); }
+ PS2_VU_INLINE v4u vflush_value(v4u x, v4u) { return x; }
+@@ -1505,12 +1531,40 @@ PS2_VU_INLINE v4u vsubd(v4u a, v4u b) { return vsubn(a, b); }
+ PS2_VU_INLINE v4u vmuld(v4u a, v4u b) { return vmuln(a, b); }
+ PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vmaddn(acc, a, b); }
+ PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vmsubn(acc, a, b); }
++// No DAZ here, but the same rounding as above: toward zero for the body, the caller's (round to nearest, which nothing in the runtime
++// changes) for XGKICK and the elementary-function unit. Through <cfenv>, which also reaches the rounding mode of other processors.
++#if defined(FE_TOWARDZERO) && defined(FE_TONEAREST)
++inline void vround_body() { std::fesetround(FE_TOWARDZERO); }
++inline void vround_caller() { std::fesetround(FE_TONEAREST); }
++#else
++inline void vround_body() {}
++inline void vround_caller() {}
++#endif
+ struct VuDaz {
+     unsigned csr = 0;
++    bool on = true;  // false once the body has put the rounding back itself (vkick_last)
++    VuDaz() { vround_body(); }
++    ~VuDaz() {
++        if (on) vround_caller();
++    }
++    VuDaz(const VuDaz &) = delete;
++    VuDaz &operator=(const VuDaz &) = delete;
+ };
+-PS2_VU_INLINE void vkick(unsigned, int unit, std::uint32_t address) { vu::kick(unit, address); }
+-PS2_VU_INLINE void vkick_last(VuDaz &, int unit, std::uint32_t address) { vu::kick(unit, address); }
+-PS2_VU_INLINE void vefu(unsigned, Vu0Regs &r, unsigned index, unsigned fs, unsigned fsf) { efu(r, index, fs, fsf); }
++inline __attribute__((noinline)) void vkick(unsigned, int unit, std::uint32_t address) {
++    vround_caller();
++    vu::kick(unit, address);
++    vround_body();
++}
++inline __attribute__((noinline)) void vkick_last(VuDaz &daz, int unit, std::uint32_t address) {
++    vround_caller();
++    daz.on = false;
++    vu::kick(unit, address);
++}
++inline __attribute__((noinline)) void vefu(unsigned, Vu0Regs &r, unsigned index, unsigned fs, unsigned fsf) {
++    vround_caller();
++    efu(r, index, fs, fsf);
++    vround_body();
++}
+ #endif
+ 
+ }
+diff --git a/runtime/src/dmac.cpp b/runtime/src/dmac.cpp
+--- a/runtime/src/dmac.cpp
++++ b/runtime/src/dmac.cpp
+@@ -261,7 +261,11 @@ void spr_to_ram(Channel &c, std::uint32_t qwc) {
+     for (std::uint32_t i = 0; i < qwc; ++i) {
+         const std::uint32_t at = wrap ? ring(c.madr + i * 16) : c.madr + i * 16;
+         std::memcpy(target(at), g_spr + ((c.sadr + i * 16) & (kScratchpadSize - 1)), 16);
+-        watch_span(at, 16, "dma:spr_to_ram");
++        if (g_watch_on) [[unlikely]] {
++            char via[48];
++            std::snprintf(via, sizeof via, "dma:spr_to_ram from 0x%08X", kScratchpadBase + ((c.sadr + i * 16) & (kScratchpadSize - 1)));
++            watch_span(at, 16, via);
++        }
+     }
+     c.sadr = (c.sadr + qwc * 16) & (kScratchpadSize - 1);
+ }
+diff --git a/runtime/src/memory.cpp b/runtime/src/memory.cpp
+--- a/runtime/src/memory.cpp
++++ b/runtime/src/memory.cpp
+@@ -34,7 +34,8 @@ void init_watch() {
+     if (const char *spec = std::getenv("PS2_WATCH")) {
+         std::uint32_t base = 0, len = 0;
+         if (std::sscanf(spec, "%x,%x", &base, &len) == 2 && len) {
+-            g_watch_base = base & (kRamSize - 1);
++            // a scratchpad range (0x70000000..0x70003FFF) stays as it is: its stores carry that address
++            g_watch_base = (base >> 14) == (kScratchpadBase >> 14) ? base : base & (kRamSize - 1);
+             g_watch_end = g_watch_base + len;
+             g_watch_on = true;
+             g_store_ram_end = 0;  // every guest store takes st*_other, which checks the watch
+diff --git a/runtime/src/vif.cpp b/runtime/src/vif.cpp
+--- a/runtime/src/vif.cpp
++++ b/runtime/src/vif.cpp
+@@ -8,6 +8,7 @@
+ #include "vu_micro.hpp"
+ 
+ #include "ps2/state.hpp"
++#include "ps2/system.hpp"
+ 
+ #include <algorithm>
+ #include <atomic>
+@@ -533,6 +534,22 @@ void execute(int unit, std::uint32_t cmd, const std::uint32_t *data, const Ctx &
+     }
+     u.code = cmd;
+     if (!c.vu_thread) ++g_commands[unit][op];
++    // PS2_TRACE_VIF1=<frame>[,<count>]: every VIF1 command of <count> frames (default 1) from <frame> on, to stderr, with the unit's
++    // write cycle, add-row mode, mask and row as they stand before it, and the first data words of an UNPACK.
++    if (static const char *spec = std::getenv("PS2_TRACE_VIF1"); spec && unit == 1 && !c.dry) [[unlikely]] {
++        static const std::uint64_t from = std::strtoull(spec, nullptr, 10);
++        static const std::uint64_t count = std::strchr(spec, ',') ? std::strtoull(std::strchr(spec, ',') + 1, nullptr, 10) : 1;
++        if (const std::uint64_t f = frame_count(); f >= from && f < from + count) {
++            std::fprintf(stderr, "[vif1-cmd] f%llu %08X %s | CL %u WL %u mode %u mask %08X row %08X %08X %08X %08X tops %u", static_cast<unsigned long long>(f), cmd,
++                         command_name(cmd), u.cycle & 0xFFu, (u.cycle >> 8) & 0xFFu, u.mode, u.mask, u.row[0], u.row[1], u.row[2], u.row[3], u.tops);
++            if ((op & 0x60u) == 0x60u || op == 0x20 || op == 0x30 || op == 0x31) {
++                const std::uint32_t words = std::min<std::uint32_t>(data_words(cmd, u), 8u);
++                std::fprintf(stderr, " | data");
++                for (std::uint32_t i = 0; i < words; ++i) std::fprintf(stderr, " %08X", data[i]);
++            }
++            std::fprintf(stderr, "\n");
++        }
++    }
+     switch (op) {
+     case 0x00: break;
+     case 0x01:
+diff --git a/runtime/src/vu_micro.cpp b/runtime/src/vu_micro.cpp
+--- a/runtime/src/vu_micro.cpp
++++ b/runtime/src/vu_micro.cpp
+@@ -9,6 +9,7 @@
+ #include "ps2/os.hpp"
+ #include "ps2/system.hpp"
+ #include "ps2/vu.hpp"
++#include "ps2/vu_cut.hpp"
+ #include "ps2/vu_live.hpp"
+ #include "ps2/vu_ops.hpp"
+ 
+@@ -23,6 +24,7 @@
+ #include <cstring>
+ #include <filesystem>
+ #include <fstream>
++#include <limits>
+ #include <string>
+ #include <unordered_map>
+ #include <unordered_set>
+@@ -102,6 +104,8 @@ void read_q(const Unit &u, vuops::FlagPipe &pipe, Vu0Regs &r, std::uint32_t pc,
+ 
+ std::uint64_t g_reported = 0;
+ bool g_reference_dry = false;
++// PS2_VU_CHECK: the addresses the interpreter kicks while a sampled call is checked (null otherwise; the compiled side logs through kick()).
++std::vector<std::uint32_t> *g_check_kicks = nullptr;
+ 
+ Unit unit_of(int n) {
+     if (n == 0) return Unit{&g_cpu.vu0, g_vu0_code, g_vu0_mem, 4095u, 256u, g_cpu.vu0.tpc};
+@@ -375,6 +379,11 @@ std::uint32_t fout(float f) {
+ 
+ float norm(float f) { return fin(fout(f)); }
+ 
++// The add, subtract and multiply of fast_upper are cut toward zero as the console cuts them (ps2/vu_cut.hpp).
++using vucut::add_cut;
++using vucut::sub_cut;
++using vucut::mul_cut;
++
+ void fast_upper(Vu0Regs &r, const Decoded &d, UpperOut &o) {
+     o.target = -1;
+     o.has_clip = false;
+@@ -399,14 +408,14 @@ void fast_upper(Vu0Regs &r, const Decoded &d, UpperOut &o) {
+         for (int i = 0; i < 4; ++i) if (d.dest & (8u >> i)) o.value.w[i] = fp::from_fixed(s.sw[i], d.frac);
+         return;
+     case kOpmula:
+-        o.value.w[0] = fout(norm(fin(s.w[1]) * fin(t.w[2])));
+-        o.value.w[1] = fout(norm(fin(s.w[2]) * fin(t.w[0])));
+-        o.value.w[2] = fout(norm(fin(s.w[0]) * fin(t.w[1])));
++        o.value.w[0] = fout(norm(mul_cut(fin(s.w[1]), fin(t.w[2]))));
++        o.value.w[1] = fout(norm(mul_cut(fin(s.w[2]), fin(t.w[0]))));
++        o.value.w[2] = fout(norm(mul_cut(fin(s.w[0]), fin(t.w[1]))));
+         return;
+     case kOpmsub:
+-        o.value.w[0] = fout(fin(r.acc.w[0]) - norm(fin(s.w[1]) * fin(t.w[2])));
+-        o.value.w[1] = fout(fin(r.acc.w[1]) - norm(fin(s.w[2]) * fin(t.w[0])));
+-        o.value.w[2] = fout(fin(r.acc.w[2]) - norm(fin(s.w[0]) * fin(t.w[1])));
++        o.value.w[0] = fout(sub_cut(fin(r.acc.w[0]), norm(mul_cut(fin(s.w[1]), fin(t.w[2])))));
++        o.value.w[1] = fout(sub_cut(fin(r.acc.w[1]), norm(mul_cut(fin(s.w[2]), fin(t.w[0])))));
++        o.value.w[2] = fout(sub_cut(fin(r.acc.w[2]), norm(mul_cut(fin(s.w[0]), fin(t.w[1])))));
+         return;
+     default: break;
+     }
+@@ -418,11 +427,11 @@ void fast_upper(Vu0Regs &r, const Decoded &d, UpperOut &o) {
+     case kI: for (int i = 0; i < 4; ++i) b[i] = r.i; break;
+     }
+     switch (d.kind) {
+-    case kAdd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(fin(s.w[i]) + fin(b[i])); break;
+-    case kSub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(fin(s.w[i]) - fin(b[i])); break;
+-    case kMul: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(fin(s.w[i]) * fin(b[i])); break;
+-    case kMadd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(fin(r.acc.w[i]) + norm(fin(s.w[i]) * fin(b[i]))); break;
+-    case kMsub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(fin(r.acc.w[i]) - norm(fin(s.w[i]) * fin(b[i]))); break;
++    case kAdd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(add_cut(fin(s.w[i]), fin(b[i]))); break;
++    case kSub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(sub_cut(fin(s.w[i]), fin(b[i]))); break;
++    case kMul: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(mul_cut(fin(s.w[i]), fin(b[i]))); break;
++    case kMadd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(add_cut(fin(r.acc.w[i]), norm(mul_cut(fin(s.w[i]), fin(b[i]))))); break;
++    case kMsub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(sub_cut(fin(r.acc.w[i]), norm(mul_cut(fin(s.w[i]), fin(b[i]))))); break;
+     case kMax: for (int i = 0; i < 4; ++i) o.value.w[i] = fp::max(s.w[i], b[i]); break;
+     case kMin: for (int i = 0; i < 4; ++i) o.value.w[i] = fp::min(s.w[i], b[i]); break;
+     default: break;
+@@ -738,6 +747,7 @@ void lower(Unit &u, std::uint32_t w, std::uint32_t pc, std::uint32_t &npc, bool
+         case 0x68: store_vi(r, it, u.code == g_vu1_code ? g_top : 0u); break;
+         case 0x69: store_vi(r, it, u.code == g_vu1_code ? g_itop : vif::itop(0)); break;
+         case 0x6C:
++            if (g_check_kicks) g_check_kicks->push_back(r.vi[is]);
+             if (u.code == g_vu1_code && kick_waits(u.code, u.code_mask, pc)) {
+                 u.kick_address = r.vi[is];
+                 u.kick_pending = true;
+@@ -1306,16 +1316,35 @@ void run_entry(int unit, std::uint32_t pc) {
+             if (check_vs_interpreter && !checking && ++sampled % 64 == 0) {
+                 // The interpreter is the reference: run the compiled function
+                 // and, from the same state, the interpreter, and report the
+-                // first registers or memory they disagree on.
+-                static std::uint64_t checked = 0, mismatches = 0;
++                // first registers, memory or kick addresses they disagree on.
++                // A compiled function that leaves its code (a computed jump
++                // whose target it does not hold, an instruction it does not
++                // compile) is finished in the interpreter before the compare,
++                // as a plain run would finish it: such calls used to be left
++                // out, and a game whose programs jump around through JR/JALR
++                // was then hardly checked at all (issue #146).
++                static std::uint64_t checked = 0, mismatches = 0, finished = 0;
+                 static std::uint8_t before_mem[16384], run_mem[16384];
+                 const Vu0Regs before = g_vu1;
+                 std::memcpy(before_mem, g_vu1_mem, sizeof before_mem);
+                 std::int64_t escape = -1;
+                 const std::uint64_t key = program_key_moved(g_vu1_code, reachable(g_vu1_code, 16383u, pc & 16383u), pc & 16383u, 16383u);
++                std::vector<std::uint32_t> run_kicks, reference_kicks;
+                 g_capture = &escape;
++                g_kick_log = &run_kicks;
+                 fn(g_vu1, g_vu1_mem);
++                g_kick_log = nullptr;
+                 g_capture = nullptr;
++                if (escape >= 0) {
++                    // The rest of the call, for real (its kicks go to the GIF), in the interpreter loop itself: interpret()
++                    // would only queue the entry while a chain is running.
++                    ++finished;
++                    checking = true;
++                    g_check_kicks = &run_kicks;
++                    run_fast(1, static_cast<std::uint32_t>(escape));
++                    g_check_kicks = nullptr;
++                    checking = false;
++                }
+                 const Vu0Regs after = g_vu1;
+                 std::memcpy(run_mem, g_vu1_mem, sizeof run_mem);
+                 g_vu1 = before;
+@@ -1324,10 +1353,12 @@ void run_entry(int unit, std::uint32_t pc) {
+                 // would only queue the entry while a chain is running.
+                 checking = true;
+                 g_reference_dry = true;
++                g_check_kicks = &reference_kicks;
+                 run_fast(1, pc);
++                g_check_kicks = nullptr;
+                 g_reference_dry = false;
+                 checking = false;
+-                if (escape < 0 && (std::memcmp(&after, &g_vu1, sizeof after) != 0 || std::memcmp(run_mem, g_vu1_mem, sizeof run_mem) != 0)) {
++                if (std::memcmp(&after, &g_vu1, sizeof after) != 0 || std::memcmp(run_mem, g_vu1_mem, sizeof run_mem) != 0 || run_kicks != reference_kicks) {
+                     if (++mismatches <= 20) {
+                         int vf = -1;
+                         for (int i = 0; i < 32 && vf < 0; ++i)
+@@ -1337,18 +1368,22 @@ void run_entry(int unit, std::uint32_t pc) {
+                             if (after.vi[i] != g_vu1.vi[i]) vi = i;
+                         std::uint32_t word = ~0u;
+                         for (int i = 0; i < 16384 && word == ~0u; ++i) word = run_mem[i] ^ g_vu1_mem[i] ? i : ~0u;
+-                        std::fprintf(stderr, "[vu-check] key %016llX entry %04X call %llu: vf%d vi%d q/p/i/r %d flags %d mem %d\n", static_cast<unsigned long long>(key),
+-                                     pc & 16383u, static_cast<unsigned long long>(checked), vf, vi,
++                        std::size_t kick = 0;
++                        while (kick < run_kicks.size() && kick < reference_kicks.size() && run_kicks[kick] == reference_kicks[kick]) ++kick;
++                        std::fprintf(stderr, "[vu-check] key %016llX entry %04X call %llu: vf%d vi%d q/p/i/r %d flags %d mem %d kicks %zu/%zu (first differing kick %d)%s\n",
++                                     static_cast<unsigned long long>(key), pc & 16383u, static_cast<unsigned long long>(checked), vf, vi,
+                                      after.q != g_vu1.q || after.p != g_vu1.p || after.i != g_vu1.i || after.r != g_vu1.r,
+-                                     after.mac != g_vu1.mac || after.status != g_vu1.status || after.clip != g_vu1.clip, word == ~0u ? -1 : static_cast<int>(word));
++                                     after.mac != g_vu1.mac || after.status != g_vu1.status || after.clip != g_vu1.clip, word == ~0u ? -1 : static_cast<int>(word),
++                                     run_kicks.size(), reference_kicks.size(), run_kicks == reference_kicks ? -1 : static_cast<int>(kick),
++                                     escape >= 0 ? ", the compiled code left at an address it does not hold" : "");
+                     }
+                 }
+                 ++checked;
+                 if (checked == 1 || checked % 100 == 0)
+-                    std::fprintf(stderr, "[vu-check-summary] sampled %llu calls, %llu mismatches\n", static_cast<unsigned long long>(checked), static_cast<unsigned long long>(mismatches));
++                    std::fprintf(stderr, "[vu-check-summary] sampled %llu calls, %llu mismatches (%llu left the compiled code and were finished in the interpreter)\n",
++                                 static_cast<unsigned long long>(checked), static_cast<unsigned long long>(mismatches), static_cast<unsigned long long>(finished));
+                 g_vu1 = after;
+                 std::memcpy(g_vu1_mem, run_mem, sizeof g_vu1_mem);
+-                if (escape >= 0) interpret(1, static_cast<std::uint32_t>(escape));
+                 return;
+             }
+             static const bool timed = std::getenv("PS2_VU_TIME") != nullptr;
+@@ -1710,7 +1745,9 @@ void trace_dump(const char *path) {
+     for (int i = 0; i < 32; ++i) {
+         float v[4];
+         std::memcpy(v, &g_vu1.vf[i], 16);
+-        std::fprintf(f, "vf%02d %g %g %g %g\n", i, v[0], v[1], v[2], v[3]);
++        std::uint32_t w[4];
++        std::memcpy(w, &g_vu1.vf[i], 16);
++        std::fprintf(f, "vf%02d %g %g %g %g | %08X %08X %08X %08X\n", i, v[0], v[1], v[2], v[3], w[0], w[1], w[2], w[3]);
+     }
+     for (int qw = 0; qw < 1024; ++qw) {
+         float v[4];
+diff --git a/tests/test_vu_cleanup.cpp b/tests/test_vu_cleanup.cpp
+--- a/tests/test_vu_cleanup.cpp
++++ b/tests/test_vu_cleanup.cpp
+@@ -6,7 +6,7 @@
+ //      are zero" bit set, on every bit pattern that is not a NaN.
+ //   1c. The flush done as a multiply by one (vflush_mul_value), with that bit set, against the integer one on every bit pattern
+ //      whose exponent is not 255.
+-//   2. With the processor's "denormals are zero" bit set, as inside a compiled program: add, subtract, multiply, multiply-add and
++//   2. With the processor's "denormals are zero" bit set and rounding toward zero, as inside a compiled program: add, subtract, multiply, multiply-add and
+ //      multiply-subtract done the late way give, after the flush, the bits of the old functions that clean at once; the flags taken
+ //      from the unflushed result are the flags of the clean one; and a second operation fed with the unflushed result gives what it
+ //      gives fed with the clean one. On every pair of a pool of edge values, on products and sums aimed at the edges (just below the
+@@ -100,7 +100,13 @@ __attribute__((noinline)) void late(const std::uint32_t *a, const std::uint32_t
+ int compare(const char *what, const std::vector<std::uint32_t> &a, const std::vector<std::uint32_t> &b, const std::vector<std::uint32_t> &c) {
+     const std::size_t quads = a.size() / 4;
+     std::vector<Out> want(quads), got(quads);
+-    eager(a.data(), b.data(), c.data(), want.data(), quads);
++    {
++        // both inside VuDaz: the body of every compiled VU1 program with arithmetic cuts toward zero (issue #128), the old
++        // functions included (the build without SSE4.1); the operands of the old ones are clean, so "denormals are zero" changes nothing
++        VuDaz daz;
++        eager(a.data(), b.data(), c.data(), want.data(), quads);
++        (void)daz;
++    }
+     {
+         VuDaz daz;
+         late(a.data(), b.data(), c.data(), got.data(), quads);
+diff --git a/tests/test_vu_round.cpp b/tests/test_vu_round.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/test_vu_round.cpp
+@@ -0,0 +1,263 @@
++// Checks of the VU float rounding (issue #128). No game data.
++//
++// The console cuts the result of a VU add, subtract and multiply toward zero; the PC rounds to nearest unless told otherwise. The body of
++// a compiled VU1 program runs with MXCSR set to cut (ps2/vu_ops.hpp, VuDaz), and the fast interpreter cuts by hand (ps2/vu_cut.hpp).
++//
++//   1. The issue's case: Call of Duty 3 works out a frame base as 2.5 + 11545 x 2^-27, which the console cuts to 0x40200168; rounded
++//      to nearest it is 0x40200169, one page too high. The compiled add inside VuDaz, the interpreter's add_cut and the model fp::add
++//      must all give 0x40200168.
++//   2. Inside VuDaz, the compiled add, subtract and multiply against the model fp::add / fp::sub / fp::mul (ps2/fpu.hpp): every product
++//      and every sum of two values of the same sign to the bit; a difference to the bit when the smaller operand has no bits below the
++//      larger one's guard place (the model drops those before it subtracts), else at most one unit larger than the compiled result.
++//   3. The interpreter's add_cut / sub_cut / mul_cut (after fin/fout, as fast_upper does it) against the compiled add, subtract and
++//      multiply inside VuDaz, to the bit, once with the thread rounding to nearest and once rounding toward zero.
++//   4. After VuDaz the thread rounds to nearest again.
++//   5. What the generator writes for "LOI -FLT_MAX; ADDi vf1, vf00, I", with I and vf00 known to the compiler: only vopaque keeps it
++//      from working out 1 + -FLT_MAX with its own rounding (FF7FFFFF instead of the cut FF7FFFFE), in both builds.
++//
++// Build and run: c++ -std=c++20 -O2 -msse4.1 -Iruntime/include tests/test_vu_round.cpp -o t && ./t     (or: ninja ps2vuroundtest)
++// Without SSE4.1 VuDaz sets the rounding with fesetround; the test says which of the two it ran.
++#include "ps2/fpu.hpp"
++#include "ps2/vu_cut.hpp"
++#include "ps2/vu_ops.hpp"
++
++#include <cfenv>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <random>
++
++using namespace ps2;
++using namespace ps2::vuops;
++
++namespace {
++
++int g_fail = 0;
++
++void fail(const char *what, std::uint32_t a, std::uint32_t b, std::uint32_t got, std::uint32_t want) {
++    if (++g_fail <= 20) std::printf("FAIL %s: %08X, %08X -> %08X, want %08X\n", what, a, b, got, want);
++}
++
++float as_f(std::uint32_t x) {
++    float f;
++    std::memcpy(&f, &x, 4);
++    return f;
++}
++std::uint32_t as_u(float f) {
++    std::uint32_t x;
++    std::memcpy(&x, &f, 4);
++    return x;
++}
++
++// What fast_upper does around its arithmetic (runtime/src/vu_micro.cpp, fin and fout).
++float fin(std::uint32_t x) { return (x & 0x7F800000u) ? as_f(x) : as_f(x & 0x80000000u); }
++std::uint32_t fout(float f) {
++    const std::uint32_t x = as_u(f), e = x & 0x7F800000u;
++    if (!e) return x & 0x80000000u;
++    if (e == 0x7F800000u) return (x & 0x80000000u) | 0x7F7FFFFFu;
++    return x;
++}
++
++enum Op { kAdd, kSub, kMul };
++
++// The operands come in and the result goes out through volatile variables, so the compiler can neither fold the arithmetic with its own
++// rounding nor move it across the change of the rounding mode (MXCSR writes and fesetround order with volatile accesses).
++std::uint32_t opaque(std::uint32_t x) {
++    volatile std::uint32_t v = x;
++    return v;
++}
++
++// The compiled helper on lane 0 (the other lanes carry other values, so a lane mix-up shows).
++std::uint32_t compiled(Op op, std::uint32_t a, std::uint32_t b) {
++    a = opaque(a);
++    b = opaque(b);
++    const std::uint32_t av[4] = {a, 0x3F800000u, 0xC0400000u, b}, bv[4] = {b, 0x3F000000u, 0x40800000u, a};
++    v4u va, vb;
++    std::memcpy(&va, av, 16);
++    std::memcpy(&vb, bv, 16);
++    v4u r = op == kAdd ? vadd(va, vb) : op == kSub ? vsub(va, vb) : vmul(va, vb);
++    std::uint32_t out[4];
++    std::memcpy(out, &r, 16);
++    return opaque(out[0]);
++}
++
++std::uint32_t interp(Op op, std::uint32_t a, std::uint32_t b) {
++    const float x = fin(opaque(a)), y = fin(opaque(b));
++    return opaque(fout(op == kAdd ? vucut::add_cut(x, y) : op == kSub ? vucut::sub_cut(x, y) : vucut::mul_cut(x, y)));
++}
++
++std::uint32_t model(Op op, std::uint32_t a, std::uint32_t b) { return op == kAdd ? fp::add(a, b) : op == kSub ? fp::sub(a, b) : fp::mul(a, b); }
++
++// A normal float with an exponent in [lo, hi] and either sign.
++std::uint32_t pick(std::mt19937 &rng, unsigned lo, unsigned hi) {
++    const std::uint32_t r = rng();
++    const std::uint32_t e = lo + rng() % (hi - lo + 1);
++    std::uint32_t m = r & 0x7FFFFFu;
++    switch (rng() % 8) {  // some mantissas with few bits, where the cases on the edge live
++    case 0: m &= 0x7FF000u; break;
++    case 1: m = 0x7FFFFFu - (m & 0xFu); break;
++    case 2: m &= 0xFu; break;
++    default: break;
++    }
++    return (r & 0x80000000u) | (e << 23) | m;
++}
++
++// Whether the model must give the cut of the exact difference: the smaller operand has no bits below the larger one's guard place.
++bool difference_exact(std::uint32_t a, std::uint32_t b) {
++    std::uint32_t aa = a & 0x7FFFFFFFu, ba = b & 0x7FFFFFFFu;
++    if (ba > aa) std::swap(aa, ba);
++    const int diff = static_cast<int>(aa >> 23) - static_cast<int>(ba >> 23);
++    if (diff <= 1) return true;
++    if (diff > 25) return false;
++    const std::uint32_t mb = (ba & 0x7FFFFFu) | 0x800000u;
++    return (mb & ((1u << (diff - 1)) - 1u)) == 0;
++}
++
++void check_case() {
++    const std::uint32_t a = 0x40200000u;  // 2.5
++    const std::uint32_t b = as_u(11545.0f / 134217728.0f);  // (block + 16) x 2^-27 for the letter texture's block 11529
++    const std::uint32_t want = 0x40200168u;
++    {
++        VuDaz daz;
++        const std::uint32_t c = compiled(kAdd, a, b);
++        if (c != want) fail("issue 128, compiled add", a, b, c, want);
++    }
++    const std::uint32_t i = interp(kAdd, a, b);
++    if (i != want) fail("issue 128, add_cut", a, b, i, want);
++    const std::uint32_t m = model(kAdd, a, b);
++    if (m != want) fail("issue 128, fp::add", a, b, m, want);
++    const std::uint32_t near = as_u(as_f(a) + as_f(b));
++    std::printf("issue 128 case: compiled, add_cut and fp::add give %08X (round to nearest would give %08X)\n", want, near);
++}
++
++void check_model(std::mt19937 &rng) {
++    long exact = 0, loose = 0, loose_differ = 0;
++    VuDaz daz;
++    for (int n = 0; n < 2000000; ++n) {
++        const Op op = static_cast<Op>(n % 3);
++        std::uint32_t a, b;
++        if (op == kMul) {
++            a = pick(rng, 80, 174);
++            b = pick(rng, 80, 174);
++        } else {
++            a = pick(rng, 60, 190);
++            const unsigned ea = (a >> 23) & 0xFF;
++            b = rng() % 4 ? pick(rng, ea > 30 ? ea - 30 : 1, ea + 2 > 190 ? 190 : ea + 2) : pick(rng, 60, 190);
++        }
++        const std::uint32_t c = compiled(op, a, b), m = model(op, a, b);
++        const bool same_sign = op == kMul || (((a ^ b) >> 31) == 0) == (op == kAdd);
++        if (same_sign || difference_exact(a, b)) {
++            ++exact;
++            if (c != m) fail(op == kAdd ? "model, add" : op == kSub ? "model, sub" : "model, mul", a, b, c, m);
++        } else {
++            ++loose;
++            if (c != m) {
++                ++loose_differ;
++                // the model's magnitude can only be one unit larger, with the same sign
++                if (((c ^ m) & 0x80000000u) || (m & 0x7FFFFFFFu) != (c & 0x7FFFFFFFu) + 1)
++                    fail(op == kAdd ? "model, add (loose)" : "model, sub (loose)", a, b, c, m);
++            }
++        }
++    }
++    std::printf("against fp::add/sub/mul: %ld exact cases, %ld differences with bits below the guard place (%ld one unit apart)\n", exact,
++                loose, loose_differ);
++}
++
++// The thread's rounding mode, set for good: vcsr keeps the caller's MXCSR per thread (ps2/vu_ops.hpp), so it has to forget it.
++void set_round(int mode) {
++    std::fesetround(mode);
++#if defined(__SSE4_1__) && !defined(PS2_VU_NO_DAZ)
++    t_vu_csr = 0;
++#endif
++}
++
++void check_interp(std::mt19937 &rng, int mode, const char *name) {
++    set_round(mode);
++    long n_cases = 0;
++    for (int n = 0; n < 1500000; ++n) {
++        const Op op = static_cast<Op>(n % 3);
++        std::uint32_t a, b;
++        if (n % 50 == 0) {  // anything, including overflow, underflow, denormals and zero
++            a = rng();
++            b = rng();
++            if ((a & 0x7F800000u) == 0x7F800000u) a &= 0xFF7FFFFFu;  // the VU has no infinities or NaNs in its registers
++            if ((b & 0x7F800000u) == 0x7F800000u) b &= 0xFF7FFFFFu;
++        } else if (op == kMul) {
++            a = pick(rng, 1, 254);
++            b = pick(rng, 1, 254);
++        } else {
++            a = pick(rng, 1, 254);
++            const unsigned ea = (a >> 23) & 0xFF;
++            b = pick(rng, ea > 30 ? ea - 30 : 1, ea + 2 > 254 ? 254 : ea + 2);
++        }
++        const std::uint32_t i = interp(op, a, b);
++        std::uint32_t c;
++        {
++            VuDaz daz;
++            c = compiled(op, a, b);
++        }
++        set_round(mode);  // VuDaz puts the caller's rounding back (MXCSR), or rounding to nearest (the fallback)
++        ++n_cases;
++        if (i != c) fail(op == kAdd ? "add_cut" : op == kSub ? "sub_cut" : "mul_cut", a, b, i, c);
++    }
++    set_round(FE_TONEAREST);
++    std::printf("add_cut/sub_cut/mul_cut against the compiled helpers, thread %s: %ld cases\n", name, n_cases);
++}
++
++// 1 + (half a unit and a bit): cut to 1, rounded to nearest to 1 + one unit.
++std::uint32_t one_plus() { return opaque(as_u(as_f(opaque(0x3F800000u)) + as_f(opaque(0x33800001u)))); }
++
++void check_restore() {
++    {
++        VuDaz daz;
++        const std::uint32_t in = one_plus();
++        if (in != 0x3F800000u) fail("rounding inside VuDaz", 0x3F800000u, 0x33800001u, in, 0x3F800000u);
++    }
++    if (std::fegetround() != FE_TONEAREST) fail("rounding after VuDaz", 0, 0, static_cast<std::uint32_t>(std::fegetround()), FE_TONEAREST);
++    const std::uint32_t out = one_plus();
++    if (out != 0x3F800001u) fail("rounding after VuDaz", 0x3F800000u, 0x33800001u, out, 0x3F800001u);
++}
++
++// The generated code's own shape: a body function (never inlined into the scope that sets the rounding), the I register written just
++// before and read back through vopaque (recomp/vurecomp_gen.cpp), vf00 a constant.
++PS2_VU_BODY void loi_addi_body(Reg128 &out) {
++    std::uint32_t i = 0;
++    i = 0xFF7FFFFFu;  // LOI
++    const v4u vf00 = v4u{0u, 0u, 0u, 0x3F800000u};
++    vstore(out, vaddd(vf00, vopaque(vfix(vsplat(i)))));
++}
++
++void check_loi() {
++    Reg128 out{};
++    {
++        VuDaz daz;
++        loi_addi_body(out);
++    }
++    const std::uint32_t want[4] = {0xFF7FFFFFu, 0xFF7FFFFFu, 0xFF7FFFFFu, 0xFF7FFFFEu};
++    for (int k = 0; k < 4; ++k)
++        if (out.w[k] != want[k]) fail("LOI then ADDi with vf00", 0x3F800000u, 0xFF7FFFFFu, out.w[k], want[k]);
++    std::printf("LOI -FLT_MAX, ADDi vf00: w = %08X\n", out.w[3]);
++}
++
++}  // namespace
++
++int main() {
++#if defined(__SSE4_1__) && !defined(PS2_VU_NO_DAZ)
++    std::printf("VuDaz sets MXCSR (SSE4.1)\n");
++#else
++    std::printf("VuDaz sets the rounding with fesetround (no SSE4.1)\n");
++#endif
++    std::mt19937 rng(128);
++    check_case();
++    check_model(rng);
++    check_interp(rng, FE_TONEAREST, "rounding to nearest");
++    check_interp(rng, FE_TOWARDZERO, "rounding toward zero");
++    check_restore();
++    check_loi();
++    if (g_fail) {
++        std::printf("%d FAILED\n", g_fail);
++        return 1;
++    }
++    std::printf("all passed\n");
++    return 0;
++}

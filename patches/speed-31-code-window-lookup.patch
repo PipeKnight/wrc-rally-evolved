@@ -1,0 +1,42 @@
+Look for translated code without comparing whole code windows again. The answers stay the same.
+
+By PipeKnight, from the Android version of WRC: Rally Evolved (android/wrc/prepare.py, known_modules_first). When a game calls a function
+that has no translation, the runtime looks through all translated code windows, and compared every word of each window that could hold the
+address: 838,250 words in the largest one of WRC: Rally Evolved, nine times per picture. A window that is in use has just been checked and
+is only skipped here, so its words need no second look. A window that is not in place is first compared at the word that differed last time.
+
+diff --git a/runtime/src/dispatch.cpp b/runtime/src/dispatch.cpp
+--- a/runtime/src/dispatch.cpp
++++ b/runtime/src/dispatch.cpp
+@@ -72,6 +72,20 @@
+     return true;
+ }
+ 
++// The answer of !loaded_at() for a module with a fixed base, but the word that differed last time comes first: a module that is
++// not in place usually still differs there, so its other words (hundreds of thousands in a large window) need no look.
++std::vector<std::uint32_t> g_differed;
++bool differs(std::size_t index) {
++    const ModuleInfo &m = g_modules[index];
++    if (g_differed.size() < g_modules.size()) g_differed.resize(g_modules.size());
++    std::uint32_t &last = g_differed[index];
++    const auto other = [&](std::uint32_t k) { return ld32(m.fixed_base + m.checks[2 * k]) != m.checks[2 * k + 1]; };
++    if (last < m.check_count && other(last)) return true;
++    for (std::uint32_t k = 0; k < m.check_count; ++k)
++        if (other(k)) return last = k, true;
++    return false;
++}
++
+ // The word a call checks turns with each call, so every translated code word
+ // is proven again within check_count calls: one word per call keeps calls
+ // cheap while even a one word change of the image is caught in time.
+@@ -139,8 +153,9 @@
+         for (std::size_t k = 0; k < g_modules.size(); ++k) {
+             const ModuleInfo &m = g_modules[k];
+             if (g_ranks[k] != rank) continue;
+-            if (m.fixed_base && pc - m.fixed_base < m.size && loaded_at(m, m.fixed_base)) {
++            if (m.fixed_base && pc - m.fixed_base < m.size) {
+                 if (std::any_of(g_instances.begin(), g_instances.end(), [&](const Instance &i) { return i.module == &m; })) continue;
++                if (differs(k)) continue;
+                 const Instance *added = add_instance(m.fixed_base, &m, rank, &g_soft[k]);
+                 if (!needs_entry || module_entry(*added, pc, unit)) return added;
+                 serving = true;

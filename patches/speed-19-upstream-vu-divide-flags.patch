@@ -1,0 +1,160 @@
+From ps2-native-recomp (MIT), https://github.com/exoteric33/ps2-native-recomp
+  commit 520d344 by ripsnort: vu: set Q-unit STATUS I/D and sticky IS/DS flags on VDIV, VSQRT, VRSQRT
+Taken from my port the-fast-and-the-furious and fitted to this patch stack.
+
+diff --git a/runtime/include/ps2/vu.hpp b/runtime/include/ps2/vu.hpp
+--- a/runtime/include/ps2/vu.hpp
++++ b/runtime/include/ps2/vu.hpp
+@@ -174,16 +174,35 @@ inline void clip(Vu0Regs &v, unsigned fs, unsigned ft) {
+     v.clip = ((v.clip << 6) | flags) & 0xFFFFFFu;
+ }
+ 
++// VU status register Q-unit bits: bit 4 = I (invalid: 0/0, sqrt/rsqrt of negative),
++// bit 5 = D (divide by zero: non-zero / 0), and bits 10/11 = sticky IS/DS (flag << 6).
++// Every DIV/SQRT/RSQRT clears I and D, sets any new exception bit, and ORs it into IS/DS.
++inline void div_status(Vu0Regs &v, std::uint32_t flag) {
++    v.status = (v.status & ~0x30u) | flag | (flag << 6);
++}
+ inline void div(Vu0Regs &v, std::uint32_t s, std::uint32_t t) {
+-    const fp::Result r = fp::div(s, t);
++    const std::uint32_t a = fp::flush(s), b = fp::flush(t);
++    const fp::Result r = fp::div(a, b);
+     v.q = r.value;
+-    v.status = (v.status & ~0x30u) | (r.invalid ? 0x20u : 0u);
++    const std::uint32_t flag = !(b & fp::kAbs) ? ((a & fp::kAbs) ? 0x20u : 0x10u) : 0u;
++    div_status(v, flag);
++}
++inline void sqrt(Vu0Regs &v, std::uint32_t t) {
++    const std::uint32_t b = fp::flush(t);
++    v.q = fp::sqrt(b);
++    // Negative non-zero operand sets I/IS (e.g., Ratchet: Deadlocked tests STATUS.I
++    // via CFC2 vi16 after VSQRT to detect degenerate light-aligned capsule shadows).
++    const std::uint32_t flag = ((b & fp::kSign) && (b & fp::kAbs)) ? 0x10u : 0u;
++    div_status(v, flag);
+ }
+-inline void sqrt(Vu0Regs &v, std::uint32_t t) { v.q = fp::sqrt(t); }
+ inline void rsqrt(Vu0Regs &v, std::uint32_t s, std::uint32_t t) {
+-    const fp::Result r = fp::rsqrt(s, t);
++    const std::uint32_t a = fp::flush(s), b = fp::flush(t);
++    const fp::Result r = fp::rsqrt(a, b);
+     v.q = r.value;
+-    v.status = (v.status & ~0x30u) | (r.invalid ? 0x20u : 0u);
++    std::uint32_t flag = 0u;
++    if (!(b & fp::kAbs)) flag = (a & fp::kAbs) ? 0x20u : 0x10u;
++    else if (b & fp::kSign) flag = 0x10u;
++    div_status(v, flag);
+ }
+ 
+ inline void mfir(Vu0Regs &v, unsigned dest, unsigned ft, unsigned is) {
+diff --git a/runtime/src/vu_jit.cpp b/runtime/src/vu_jit.cpp
+--- a/runtime/src/vu_jit.cpp
++++ b/runtime/src/vu_jit.cpp
+@@ -915,22 +915,64 @@ private:
+         c_.store8(kOffQPending);
+     }
+ 
+-    void divide_status(std::uint32_t divisor) {
++    // Updates STATUS.I/D (bits 4/5) and sticky IS/DS (bits 10/11) for Q-unit ops,
++    // matching vu::div / vu::sqrt / vu::rsqrt in vu.hpp.
++    void write_q_status(auto emit_flag) {
+         c_.get(kR);
+         c_.get(kR);
+         c_.load(kOffStatus);
+         c_.i32c(~0x30u);
+         c_.op(kOpAnd);
+-        c_.i32c(0);
+-        c_.i32c(0x20u);
+-        c_.get(divisor);
+-        c_.i32c(0x7F800000u);
+-        c_.op(kOpAnd);
+-        c_.op(kOpSelect);
++        emit_flag();
+         c_.op(kOpOr);
+         c_.store(kOffStatus);
+     }
+ 
++    void divide_status(std::uint32_t numerator, std::uint32_t divisor, bool check_neg) {
++        write_q_status([&] {
++            // When divisor is non-zero (exp != 0): check_neg ? (sign ? I|IS : 0) : 0.
++            if (check_neg) {
++                c_.i32c(0x410u);
++                c_.i32c(0);
++                c_.get(divisor);
++                c_.i32c(0x80000000u);
++                c_.op(kOpAnd);
++                c_.op(kOpSelect);
++            } else {
++                c_.i32c(0);
++            }
++            // When divisor is zero (exp == 0): (numerator exp != 0) ? D|DS : I|IS.
++            c_.i32c(0x820u);
++            c_.i32c(0x410u);
++            c_.get(numerator);
++            c_.i32c(0x7F800000u);
++            c_.op(kOpAnd);
++            c_.op(kOpSelect);
++            // Pick based on divisor exponent != 0.
++            c_.get(divisor);
++            c_.i32c(0x7F800000u);
++            c_.op(kOpAnd);
++            c_.op(kOpSelect);
++        });
++    }
++
++    void sqrt_status(std::uint32_t operand) {
++        write_q_status([&] {
++            // Negative non-zero operand (sign bit set and exponent != 0) sets I|IS.
++            c_.i32c(0x410u);
++            c_.i32c(0);
++            c_.get(operand);
++            c_.i32c(0x80000000u);
++            c_.op(kOpAnd);
++            c_.op(kOpSelect);
++            c_.i32c(0);
++            c_.get(operand);
++            c_.i32c(0x7F800000u);
++            c_.op(kOpAnd);
++            c_.op(kOpSelect);
++        });
++    }
++
+     void clip_value(const Up &u);
+     void itof(const Up &u);
+     void ftoi(const Up &u);
+@@ -1331,10 +1373,11 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
+                     c_.op(kOpSelect);
+                 },
+                 7);
+-            divide_status(kTmp2);
++            divide_status(kTmp, kTmp2, false);
+             break;
+         case 0x39:
+             mem_lane(ft, ftf);
++            c_.tee(kTmp);
+             c_.i32c(0x7FFFFFFFu);
+             c_.op(kOpAnd);
+             c_.set(kTmp2);
+@@ -1345,11 +1388,15 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
+                     from_double();
+                 },
+                 7);
++            sqrt_status(kTmp);
+             break;
+         case 0x3A:
+             mem_lane(fs, fsf);
+             c_.set(kTmp);
+             mem_lane(ft, ftf);
++            c_.set(kTmp2);
++            divide_status(kTmp, kTmp2, true);
++            c_.get(kTmp2);
+             c_.i32c(0x7FFFFFFFu);
+             c_.op(kOpAnd);
+             c_.set(kTmp2);
+@@ -1371,7 +1418,6 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
+                     c_.op(kOpSelect);
+                 },
+                 13);
+-            divide_status(kTmp2);
+             break;
+         case 0x3B: flush_q(); break;
+         case 0x3C: set_vi(it, [&] { mem_lane(fs, fsf); }); break;

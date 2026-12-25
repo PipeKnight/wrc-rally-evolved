@@ -1,0 +1,270 @@
+From ps2-native-recomp (MIT), https://github.com/exoteric33/ps2-native-recomp
+  commit f440586 by AsuraSerph: Give compiled VU1 programs the interpreter's step limit (#177)
+Taken from my port the-fast-and-the-furious and fitted to this patch stack.
+
+diff --git a/recomp/vurecomp_gen.cpp b/recomp/vurecomp_gen.cpp
+--- a/recomp/vurecomp_gen.cpp
++++ b/recomp/vurecomp_gen.cpp
+@@ -629,6 +629,7 @@ std::string local_vi(std::string o) {
+     if (!sync.empty()) {
+         replace_all(o, "vu::interpret(", sync + "vu::interpret(");
+         replace_all(o, "r.tpc = ", sync + "r.tpc = ");
++        replace_all(o, "vu::give_up(", sync + "vu::give_up(");
+     }
+     return o;
+ }
+@@ -1073,7 +1074,25 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+     // games every call starts so).
+     std::string o = head + std::string(late_flags ? "    FlagPipeV fl;\n" : "    FlagPipe fl;\n") + std::string("    fl.start(r);\n    bool pend = false, pendj = false, ending = false, pkw = false;\n    std::uint32_t pk = 0;\n    (void)pk;\n    (void)pkw;\n    std::uint32_t jpc = 0;\n    (void)pend;\n    (void)pendj;\n    (void)ending;\n    (void)jpc;\n") +
+                     (moved ? std::format("    const std::uint32_t sh = (vu::entry() - {}u) & {}u;\n    (void)sh;\n", p.entry & kMask, kMask) : std::string());
+-    if (p.unit == 0) o += "    std::uint32_t steps = 0;\n";
++    // A VU1 program that never reaches its E bit (bad data, a wrong loop count) gives up after a limit as the interpreter does
++    // (vu_micro.cpp), instead of running on the vector-unit thread for ever (#177). The pairs stand in the function in address order
++    // and every other way from one to the next goes forward, so a loop needs a taken branch to its own pair or an earlier one: only
++    // those count (`back`), and a program without one pays nothing. Each round is at least two pairs (the branch and its delay
++    // slot), so 1000000 rounds are more instructions than the interpreter's 1000000 steps: a program that ends in the interpreter
++    // ends here as before. The count is looked at every 256 rounds, where the runner's stop switch also lets a closed window end
++    // the run. It is read as the flag itself (vu::g_stop, the one vu::stopped() reads): a call there, after which the loop goes on,
++    // would make the compiler keep every vector register the loop holds safe across it. Both go to one way out per program
++    // (give_up), which writes the registers back like every other way out and flushes the lanes of the site that came (`site`).
++    const auto back = [&](std::uint32_t pc) {
++        const std::uint32_t prev = (pc - 8u) & kMask;
++        return p.unit == 1 && in.count(prev) && !(word(p.code, prev + 4) & 0x80000000u) && lowers[prev].branch && (lowers[prev].target & kMask) <= pc;
++    };
++    bool any_back = false;
++    for (std::uint32_t pc : pcs) any_back = any_back || back(pc);
++    if (p.unit == 0 || any_back) o += "    std::uint32_t steps = 0;\n";
++    // the lanes each site flushes on its way out, done at the way out itself (`site`), so the loops hold only the count
++    std::vector<std::string> give_up_flush;
++    if (any_back && lazy) o += "    unsigned site = 0;\n    (void)site;\n";
+     if (dyn) o += "    const Vu0Regs saved = r;\n    std::uint8_t saved_mem[4096];\n    std::memcpy(saved_mem, mem, sizeof saved_mem);\n";
+     if (!delay.empty()) o += "    std::uint16_t bk = 0, next_bk = 0;\n    unsigned bi = 0;\n    (void)bk;\n    (void)next_bk;\n    (void)bi;\n";
+     // An instruction whose stall depends on the path that led to it reads the pipeline state index `st` the edges set.
+@@ -1199,7 +1218,18 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+                 const std::string tpc = pl.branch ? std::format("pend ? {} : {}", addr(pl.target & kMask), after) : pl.jump ? "pendj ? jpc : " + after : after;
+                 o += std::format("    if (ending) {{ {}r.tpc = {}; return; }}\n", leave(pc), tpc);
+             }
+-            if (pl.branch) o += std::format("    if (pend) {{ pend = false; {}{}goto {}; }}\n", meet(pc, pl.target & kMask), edge(pl.target & kMask), label(pl.target));
++            if (pl.branch) {
++                std::string count;
++                if (back(pc)) {
++                    std::string to = "goto give_up;";
++                    if (const std::string f = leave(pc); !f.empty()) {
++                        to = std::format("site = {}u; goto give_up;", give_up_flush.size());
++                        give_up_flush.push_back(f);
++                    }
++                    count = std::format("if (!(++steps & 255u) && (steps >= 1000000u || vu::g_stop->load(std::memory_order_relaxed))) {{ {} }} ", to);
++                }
++                o += std::format("    if (pend) {{ pend = false; {}{}{}goto {}; }}\n", count, meet(pc, pl.target & kMask), edge(pl.target & kMask), label(pl.target));
++            }
+             if (pl.jump && dyn) {
+                 // a call or a return (vu0_calls above): the targets this function knows, else the whole program in the interpreter
+                 o += "    if (pendj) {\n        pendj = false;\n        switch (jpc) {\n";
+@@ -1217,6 +1247,15 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+         else if (const std::string e = meet(pc, next) + edge(next); !e.empty()) o += "    " + e + "\n";
+     }
+     if (dyn) o += std::format("bail:\n    r = saved;\n    std::memcpy(mem, saved_mem, sizeof saved_mem);\n    vu::vu0_restart({}u);\n    return;\n", p.entry & kMask);
++    if (any_back) {
++        o += "give_up:\n";
++        if (!give_up_flush.empty()) {
++            o += "    switch (site) {\n";
++            for (std::size_t i = 0; i < give_up_flush.size(); ++i) o += std::format("    case {}u: {}break;\n", i, give_up_flush[i]);
++            o += "    default: break;\n    }\n";
++        }
++        o += std::format("    vu::give_up(1, {}, steps);\n    return;\n", addr(p.entry & kMask));
++    }
+     o += "dispatch:\n    vu::interpret(1, jpc);\n    return;\n}\n\n";
+     // A FlagPipeV program with a flag site: its body becomes a template on kSticky (see above), the copy with kSticky true is called
+     // through a cold function of its own (_c), so the copy that runs stays as small as the body was without the sticky work.
+@@ -1226,10 +1265,12 @@ std::string generate(const Program &p0, std::string &name, const std::vector<Pro
+         // outside the program) leaves the MAC and status in the registers
+         replace_all(o, "vu::interpret(", "fl.finish(r); vu::interpret(");
+         replace_all(o, "r.tpc = ", "fl.finish(r); r.tpc = ");
++        replace_all(o, "vu::give_up(", "fl.finish(r); vu::give_up(");
+     }
+     if (any_q) {
+         replace_all(o, "vu::interpret(", "fl.flush_q(r); vu::interpret(");
+         replace_all(o, "r.tpc = ", "fl.flush_q(r); r.tpc = ");
++        replace_all(o, "vu::give_up(", "fl.flush_q(r); vu::give_up(");
+     }
+     if (p.unit == 0) {
+         replace_all(o, "qword(mem,", "qword<255u>(mem,");
+@@ -1281,7 +1322,8 @@ namespace ps2::vurecomp {
+ // 19: VU0 programs that poll the EE in a branch to themselves are built to park there and go on at the CTC2 (#152).
+ // 20: the float arithmetic of VU0 programs on four lanes at once (vu::v4), lane by lane with fp:: when a lane is marked.
+ // 21: VU0 flag sites nothing reads keep only their sticky status bits; live ones work the flags out from the vector.
+-const char *const kGeneratorVersion = "vurecomp 21w";
++// 22: VU1 programs count the rounds of their loops and give up after 1000000 like the interpreter (#177).
++const char *const kGeneratorVersion = "vurecomp 22w";
+ 
+ // The key a program is built and found under, worked out from its code: VU0 keeps program_key (the address counts), VU1 has program_key_moved
+ // (the same code at any address is one program). A recording of the old kind (VU1, its name holds a key that counted the address) is a
+@@ -1424,6 +1466,7 @@ ps2::vu::LiveHost g_host;
+ }}
+ 
+ namespace ps2::vu {{
++const std::atomic<bool> *g_stop = nullptr;  // host->stop, set below
+ void interpret(int unit, std::uint32_t pc) {{ g_host.interpret(unit, pc); }}
+ void kick(int unit, std::uint32_t address) {{ g_host.kick(unit, address); }}
+ std::uint32_t top() {{ return g_host.top(); }}
+@@ -1435,6 +1478,7 @@ PS2_LIVE_EXPORT std::uint64_t ps2_vu_live_stamp() {{ return 0x{:016X}ull; }}
+ 
+ PS2_LIVE_EXPORT const ps2::vu::Program *ps2_vu_live_init(const ps2::vu::LiveHost *host, std::uint32_t *count) {{
+     g_host = *host;
++    ps2::vu::g_stop = host->stop;
+     *count = {}u;
+     return gen::kVuPrograms;
+ }}
+diff --git a/runtime/include/ps2/vu_ops.hpp b/runtime/include/ps2/vu_ops.hpp
+--- a/runtime/include/ps2/vu_ops.hpp
++++ b/runtime/include/ps2/vu_ops.hpp
+@@ -12,9 +12,11 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <atomic>
+ #include <cassert>
+ #include <cmath>
+ #include <cstdint>
++#include <cstdio>
+ #include <cstring>
+ #include <vector>
+ 
+@@ -33,6 +35,14 @@ std::uint32_t entry();
+ void interpret(int unit, std::uint32_t pc);
+ // AOT VU0 checks for a host stop at the same interval as the reference loop.
+ bool stopped();
++// The flag stopped() reads (ps2::halted(), set when the window is closed). Compiled VU1 programs read it every 256 rounds of their
++// loops as a plain load (vurecomp_gen.cpp, #177).
++extern const std::atomic<bool> *g_stop;
++// The way out of a compiled VU1 program after 1000000 rounds of its loops, or when the runner stops; the first says so with the
++// interpreter's line (vu_micro.cpp).
++inline void give_up(int unit, std::uint32_t address, std::uint32_t rounds) {
++    if (rounds >= 1000000u) std::fprintf(stderr, "[vu%d] program at 0x%04X did not end\n", unit, address);
++}
+ // A compiled VU0 program that calls subroutines (vurecomp_gen.cpp, vu0_calls): the key of the program that starts at `entry` in the VU0
+ // code memory as it is now, and the way out when a call goes somewhere the program does not know (the registers and data memory are
+ // already back as they were at the start; the whole program runs in the interpreter).
+@@ -50,13 +60,14 @@ struct Program {
+ void register_programs(const Program *programs, std::uint32_t count);
+ 
+ // The functions of the runner that generated code calls. A library made while the game runs (runtime/src/vu_live.cpp) is not
+-// linked to the runner: it gets these five in a table when it is loaded.
++// linked to the runner: it gets these five in a table when it is loaded, and the stop switch (g_stop).
+ struct LiveHost {
+     void (*interpret)(int unit, std::uint32_t pc);
+     void (*kick)(int unit, std::uint32_t address);
+     std::uint32_t (*top)();
+     std::uint32_t (*itop)();
+     std::uint32_t (*entry)();
++    const std::atomic<bool> *stop;
+ };
+ 
+ inline std::uint32_t lower_major(std::uint32_t lo) { return lo >> 25; }
+diff --git a/runtime/src/system.cpp b/runtime/src/system.cpp
+--- a/runtime/src/system.cpp
++++ b/runtime/src/system.cpp
+@@ -559,6 +559,9 @@ void halt(const std::string &reason) {
+ }
+ 
+ bool halted() { return g_halted; }
++namespace vu {
++const std::atomic<bool> *g_stop = &g_halted;  // compiled VU1 loops read the flag itself (vu_ops.hpp)
++}
+ const std::string &halt_reason() { return g_halt_reason; }
+ 
+ bool request_state_operation(bool loading, const char *path, void (*complete)(bool, bool)) {
+diff --git a/runtime/src/vu_live.cpp b/runtime/src/vu_live.cpp
+--- a/runtime/src/vu_live.cpp
++++ b/runtime/src/vu_live.cpp
+@@ -120,7 +120,7 @@ bool load_library(const fs::path &path, std::size_t &count) {
+     const auto init = reinterpret_cast<InitFn>(lb::find_symbol(library, "ps2_vu_live_init"));
+     if (!stamp || !init || stamp() != g->stamp) return false;  // stays loaded: it cannot be unloaded safely, and it is rare
+     crash::note_live_library(crash::Thread::LiveVu, reinterpret_cast<const void *>(init));  // a crash in it is named as live VU code
+-    static const LiveHost host = {&ps2::vu::interpret, &ps2::vu::kick, &ps2::vu::top, &ps2::vu::itop, &ps2::vu::entry};
++    static const LiveHost host = {&ps2::vu::interpret, &ps2::vu::kick, &ps2::vu::top, &ps2::vu::itop, &ps2::vu::entry, ps2::vu::g_stop};
+     std::uint32_t n = 0;
+     const Program *table = init(&host, &n);
+     std::lock_guard lock(g->mutex);
+diff --git a/scripts/test_vu_codegen.py b/scripts/test_vu_codegen.py
+--- a/scripts/test_vu_codegen.py
++++ b/scripts/test_vu_codegen.py
+@@ -481,7 +481,7 @@ int main(int argc, char **argv) {
+     const fs::path out = argv[1];
+     std::ofstream native(out / "native.cpp");
+     native << "#include <stdexcept>\n#include <chrono>\n#include <cstdio>\n#include <cstdlib>\n#include \"cases.h\"\n"
+-              "namespace ps2::vu { std::uint32_t entry() { return 0; } void interpret(int, std::uint32_t) { throw std::runtime_error(\"unexpected fallback\"); } }\n"
++              "namespace ps2::vu { std::uint32_t entry() { return 0; } void interpret(int, std::uint32_t) { throw std::runtime_error(\"unexpected fallback\"); } std::atomic<bool> g_stop_flag{false}; const std::atomic<bool> *g_stop = &g_stop_flag; }\n"
+               "using namespace ps2; using namespace ps2::vuops;\n";
+     constexpr std::uint32_t nop = 0x8000033C, unop = 0x000002FF, end = 0x40000000;
+     const auto addi = [](unsigned it, unsigned is, unsigned imm) { return (8u << 25) | (it << 16) | (is << 11) | imm; };
+@@ -520,12 +520,38 @@ int main(int argc, char **argv) {
+             put(8, (0x16u << 25) | (2u << 16));
+         }
+         std::string name;
+-        native << generate(p, name);
++        const std::string text = generate(p, name);
++        if (text.find("steps") != std::string::npos) { std::fprintf(stderr, "regression %d has no loop but counts steps\n", test); return 1; }
++        native << text;
+         std::vector<std::uint8_t> wasm;
+         if (!ps2::vu::jit::translate(p.code.data(), 0, {0x1000}, wasm)) return 1;
+         std::ofstream(out / std::format("{}.wasm", test), std::ios::binary).write(reinterpret_cast<const char *>(wasm.data()), wasm.size());
+     }
+ 
++    // #177: VU1 programs that never reach an E bit (IADDIU vi1, vi1, 1 and B back to it), one cleaning its float results at once and
++    // one with enough float arithmetic in the loop for the late clean-up (a body function, `_b`). Compiled, they must give up with the
++    // interpreter's line, with vi1 in the register file (1000192 rounds: the count is looked at every 256), and come back without
++    // it, after 256 rounds, when the runner stops (the window was closed).
++    const auto addf = [](unsigned fd, unsigned fs, unsigned ft) { return (15u << 21) | (ft << 16) | (fs << 11) | (fd << 6) | 0x28u; };
++    for (const bool body : {false, true}) {
++        Program p{950u + body, 0, std::vector<std::uint8_t>(16384)};
++        const auto put = [&](unsigned pc, std::uint32_t lo, std::uint32_t hi = unop) {
++            std::memcpy(p.code.data() + pc, &lo, 4);
++            std::memcpy(p.code.data() + pc + 4, &hi, 4);
++        };
++        const unsigned n = body ? 5 : 0;
++        put(0, addi(1, 1, 1), body ? addf(6, 6, 1) : unop);
++        for (unsigned k = 1; k < n; ++k) put(k * 8, nop, addf(6, 6, 1));
++        const unsigned at = std::max(n, 1u) * 8;
++        put(at, branch(0x20, 0, 0, at, 0));
++        put(at + 8, nop);
++        std::string name;
++        const std::string text = generate(p, name);
++        if (text.find("vu::g_stop->load(") == std::string::npos || text.find("vu::give_up(1, ") == std::string::npos) { std::fprintf(stderr, "the loop of program %u does not count its rounds\n", 950u + body); return 1; }
++        if (body != (text.find(name + "_b(") != std::string::npos)) { std::fprintf(stderr, "program %u: the late clean-up is %s\n", 950u + body, body ? "missing" : "there"); return 1; }
++        native << text;
++    }
++
+     // A branch with a branch in its delay slot is left to the interpreter (upstream c243416): at the entry the program is not
+     // compiled at all, further in the compiled code hands that instruction to the interpreter.
+     for (const bool at_entry : {true, false}) {
+@@ -740,6 +766,13 @@ static void bench() {
+         native << (test >= 6 ? "if (r.tpc != 8) return 1;\n" : test == 4 ? "if (r.mac != 0xF0 || r.status != 0x82) return 1;\n" : "if (r.vi[2] != 2) return 1;\n");
+         native << "}\n";
+     }
++    for (unsigned key : {950u, 951u}) {
++        native << std::format("{{ Vu0Regs r{{}}; std::uint8_t mem[16384]{{}}; r.tpc = 0x1230; vu::g_stop_flag = false; vu1_{:016X}(r, mem);\n", key);
++        native << std::format("if (r.vi[1] != 0x4300 || r.tpc != 0x1230) {{ std::printf(\"program {} did not give up after 1000192 rounds: vi1 %04X tpc %04X\\n\", r.vi[1], r.tpc); return 1; }}\n", key);
++        native << std::format("r = Vu0Regs{{}}; vu::g_stop_flag = true; vu1_{:016X}(r, mem); vu::g_stop_flag = false;\n", key);
++        native << std::format("if (r.vi[1] != 256) {{ std::printf(\"program {} did not stop with the runner after 256 rounds: vi1 %04X\\n\", r.vi[1]); return 1; }} }}\n", key);
++    }
++    native << "std::puts(\"2 native VU runaway programs gave up\");\n";
+     native << "std::puts(\"8 native VU regressions passed\"); }\n";
+     std::ofstream offsets(out / "offsets.json");
+     offsets << std::format("{{\"vi\":{},\"vf\":{},\"clip\":{},\"mac\":{},\"status\":{},\"tpc\":{},\"fl_t\":{},\"fl_ch\":{},\"fl_clip_ts\":{},\"fl_clip_v\":{}}}", offsetof(ps2::Vu0Regs, vi), offsetof(ps2::Vu0Regs, vf), offsetof(ps2::Vu0Regs, clip), offsetof(ps2::Vu0Regs, mac), offsetof(ps2::Vu0Regs, status), offsetof(ps2::Vu0Regs, tpc),
+@@ -996,7 +1029,14 @@ with (contextlib.nullcontext(os.environ['VU_KEEP']) if os.environ.get('VU_KEEP')
+             except subprocess.CalledProcessError as e:
+                 sys.exit(e.stderr or str(e))
+     for name in variants:
+-        run(str(tmp / name))
++        done = subprocess.run([str(tmp / name)], cwd=ROOT, capture_output=True, text=True)
++        sys.stdout.write(done.stdout)
++        sys.stderr.write(done.stderr)
++        if done.returncode:
++            sys.exit(f'{name} failed')
++        said = done.stderr.splitlines().count('[vu1] program at 0x0000 did not end')
++        if said != 2:
++            sys.exit(f'{name}: the runaway VU1 programs said "did not end" {said} times, want 2')
+     for _ in range(5 if os.environ.get('VU_BENCH') else 0):
+         for name in variants:
+             print(f'{name:20}', end=' ', flush=True)

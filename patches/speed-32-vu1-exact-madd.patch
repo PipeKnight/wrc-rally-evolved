@@ -1,0 +1,202 @@
+Add in MADD and MSUB of compiled VU1 programs exactly as the console's adder does
+
+By PipeKnight, from the Android version of WRC: Rally Evolved (android/wrc/vector-results.patch, vsumd). The console's adder drops all but
+one bit of the smaller number before it adds. upstream-vu1-round-to-zero cuts the exact sum instead: for a difference that is often one
+step too small. Two programs that work out the same point in different ways then disagree in depth: a triangle of road lost its upper layer
+and part of the headlamps' light on the road became dotted (light-receiver-depth.patch deals with the rest). The fast interpreter gives the same sums. Needs vu1-add-immediate-guard.patch.
+Without SSE4.1 and on arm64 the same vector form is used where the rounding mode can be set (29 instead of 248 instructions on arm64).
+tests/test_vu_sum.cpp compares 18 million sums with fp::add; the old way missed a third of them (ninja ps2vusumtest).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -362,6 +362,12 @@
+     if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+         target_compile_options(ps2vuroundtest PRIVATE -msse4.1)
+     endif()
++    # the sum of the compiled MADD and MSUB against the console's adder, no game needed: ninja ps2vusumtest
++    add_executable(ps2vusumtest EXCLUDE_FROM_ALL tests/test_vu_sum.cpp)
++    target_include_directories(ps2vusumtest PRIVATE runtime/include)
++    if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
++        target_compile_options(ps2vusumtest PRIVATE -msse4.1)
++    endif()
+     # the decode cache's blocks (runtime/src/gs/gpu/gpu.cpp, for_cells) against the drawing program's address tables, no game needed: ninja ps2decodecachetest
+     add_executable(ps2decodecachetest EXCLUDE_FROM_ALL tests/decode_cache.cpp)
+     target_link_libraries(ps2decodecachetest PRIVATE ps2runtime)
+diff --git a/recomp/vurecomp_gen.cpp b/recomp/vurecomp_gen.cpp
+--- a/recomp/vurecomp_gen.cpp
++++ b/recomp/vurecomp_gen.cpp
+@@ -246,8 +246,8 @@
+         case Sub: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} - (v4f){}); ", ns, nb) : std::format("const v4u uv = vsubd({}, {}); ", ns, nb); break;
+         case Mul:
+         case Opmula: u.pre += constant_lanes ? std::format("const v4u uv = (v4u)((v4f){} * (v4f){}); ", ns, nb) : std::format("const v4u uv = vmuld({}, {}); ", ns, nb); break;
+-        case Madd: u.pre += constant_lanes ? std::format("const v4u uv = vaddd(nacc, (v4u)((v4f){} * (v4f){})); ", ns, nb) : std::format("const v4u uv = vmaddd(nacc, {}, {}); ", ns, nb); break;
+-        default: u.pre += constant_lanes ? std::format("const v4u uv = vsubd(nacc, (v4u)((v4f){} * (v4f){})); ", ns, nb) : std::format("const v4u uv = vmsubd(nacc, {}, {}); ", ns, nb); break;
++        case Madd: u.pre += constant_lanes ? std::format("const v4u uv = vsumd(nacc, vopaque((v4u)((v4f){} * (v4f){}))); ", ns, nb) : std::format("const v4u uv = vmaddd(nacc, {}, {}); ", ns, nb); break;
++        default: u.pre += constant_lanes ? std::format("const v4u uv = vdiffd(nacc, vopaque((v4u)((v4f){} * (v4f){}))); ", ns, nb) : std::format("const v4u uv = vmsubd(nacc, {}, {}); ", ns, nb); break;
+         }
+     }
+     // The exact form (VU0) of ADD, SUB, MUL, MADD, MSUB, OPMULA and OPMSUB: all four lanes at once with the four-lane helpers of
+@@ -1420,7 +1420,7 @@
+ // 22: VU1 programs count the rounds of their loops and give up after 1000000 like the interpreter (#177).
+ // 23: adds, subtracts and multiplies round toward zero as the console does (#128).
+ // 25: DIV inside a body that rounds toward zero is the processor's single-precision divide in line (vdivz), exact as vu::div.
+-const char *const kGeneratorVersion = "vurecomp 26w";
++const char *const kGeneratorVersion = "vurecomp 26w madd";
+ 
+ // The key a program is built and found under, worked out from its code: VU0 keeps program_key (the address counts), VU1 has program_key_moved
+ // (the same code at any address is one program). A recording of the old kind (VU1, its name holds a key that counted the address) is a
+diff --git a/runtime/include/ps2/vu_cut.hpp b/runtime/include/ps2/vu_cut.hpp
+--- a/runtime/include/ps2/vu_cut.hpp
++++ b/runtime/include/ps2/vu_cut.hpp
+@@ -5,6 +5,9 @@
+ // two-sum of Knuth) tells whether it was rounded away from zero, and then it steps one unit back. A product of two floats is exact as a
+ // double; cut to float the same way. An infinite sum (an overflow) is left to the caller's clean-up, which makes it the largest float, as
+ // cutting would; an infinite product becomes the largest float here. Checked without a game by tests/test_vu_round.cpp.
++#include "ps2/fpu.hpp"
++
++#include <bit>
+ #include <cmath>
+ #include <cstdint>
+ #include <cstring>
+@@ -42,6 +45,10 @@
+ 
+ inline float sub_cut(float a, float b) { return add_cut(a, -b); }
+ 
++// The sum of a MADD or MSUB: the console's adder itself (vsumd in ps2/vu_ops.hpp, the same for four numbers).
++inline float add_exact(float a, float b) { return std::bit_cast<float>(fp::add(std::bit_cast<std::uint32_t>(a), std::bit_cast<std::uint32_t>(b))); }
++inline float sub_exact(float a, float b) { return add_exact(a, -b); }
++
+ inline float mul_cut(float a, float b) {
+     const double d = static_cast<double>(a) * static_cast<double>(b);
+     const float p = static_cast<float>(d);
+diff --git a/runtime/include/ps2/vu_ops.hpp b/runtime/include/ps2/vu_ops.hpp
+--- a/runtime/include/ps2/vu_ops.hpp
++++ b/runtime/include/ps2/vu_ops.hpp
+@@ -1481,8 +1481,23 @@
+ PS2_VU_INLINE v4u vaddd(v4u a, v4u b) { return vopaque(vclamp_result((v4f)a + (v4f)b)); }
+ PS2_VU_INLINE v4u vsubd(v4u a, v4u b) { return vopaque(vclamp_result((v4f)a - (v4f)b)); }
+ PS2_VU_INLINE v4u vmuld(v4u a, v4u b) { return vopaque(vclamp_result((v4f)a * (v4f)b)); }
+-PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vaddd(acc, vclamp_result((v4f)a * (v4f)b)); }
+-PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vsubd(acc, vclamp_result((v4f)a * (v4f)b)); }
++// The sum of a MADD or MSUB as the console's adder gives it (fp::add), bit for bit. For two numbers of one sign the cut of the exact sum is
++// the same. For a difference it is not: every second one would come out one step too small, and WRC: Rally Evolved lost a triangle of road
++// that way.
++// The console's adder keeps one bit behind the last place of the larger number and drops the rest of the smaller one. vkeep gives what
++// it keeps of x beside y. c is half of y's power of two. While |x| is below c, the last place of |x| + c is that extra bit, so adding
++// and subtracting c drops what is behind it. From c on x has nothing behind it, and that includes every x that is the larger number.
++// The saturating subtraction makes c zero for a zero y. Both numbers go through it, which saves the wait for a comparison of the two.
++// Needs the body's rounding.
++PS2_VU_INLINE v4u vkeep(v4u x, v4u y) {
++    const v4u c = vopaque(__builtin_elementwise_sub_sat(y & 0x7F800000u, vsplat(0x00800000u)));
++    const v4u k = vsel(c, x, vsplat(0x80000000u));
++    return vsel(x, (v4u)(((v4f)x + (v4f)k) - (v4f)k), (v4u)(__builtin_elementwise_abs((v4f)x) < __builtin_elementwise_abs((v4f)k)));
++}
++PS2_VU_INLINE v4u vsumd(v4u x, v4u y) { return vopaque(vclamp_result((v4f)vkeep(x, y) + (v4f)vkeep(y, x))); }
++PS2_VU_INLINE v4u vdiffd(v4u x, v4u y) { return vsumd(x, y ^ 0x80000000u); }
++PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vsumd(acc, vclamp_result((v4f)a * (v4f)b)); }
++PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vdiffd(acc, vclamp_result((v4f)a * (v4f)b)); }
+ // DIV in a body, at a pair where MXCSR is the body's for certain (the generator's `daz_in`): the processor's own single-precision
+ // divide, a few instructions in line instead of the call to vu::div (the biggest single piece of the vector-unit thread in the
+ // God of War fights: about 12 %). With the rounding toward zero, the quotient of two normal numbers comes out cut to 24 bits, as
+@@ -1575,8 +1590,20 @@
+ PS2_VU_INLINE v4u vaddd(v4u a, v4u b) { return vaddn(a, b); }
+ PS2_VU_INLINE v4u vsubd(v4u a, v4u b) { return vsubn(a, b); }
+ PS2_VU_INLINE v4u vmuld(v4u a, v4u b) { return vmuln(a, b); }
+-PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vmaddn(acc, a, b); }
+-PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vmsubn(acc, a, b); }
++#if defined(FE_TOWARDZERO) && defined(FE_TONEAREST) && (defined(__SSE2__) || defined(__aarch64__))
++// As above, with the operands already cleaned of denormals and the sum cleaned here. Needs the body's rounding too.
++PS2_VU_INLINE v4u vkeep(v4u x, v4u y) {
++    const v4u c = vopaque(__builtin_elementwise_sub_sat(y & 0x7F800000u, vsplat(0x00800000u)));
++    const v4u k = vsel(c, x, vsplat(0x80000000u));
++    return vsel(x, (v4u)(((v4f)x + (v4f)k) - (v4f)k), (v4u)(__builtin_elementwise_abs((v4f)x) < __builtin_elementwise_abs((v4f)k)));
++}
++PS2_VU_INLINE v4u vsumd(v4u x, v4u y) { return vfix(vopaque((v4u)((v4f)vkeep(x, y) + (v4f)vkeep(y, x)))); }
++#else
++PS2_VU_INLINE v4u vsumd(v4u x, v4u y) { return vfix(v4u{fp::add(x[0], y[0]), fp::add(x[1], y[1]), fp::add(x[2], y[2]), fp::add(x[3], y[3])}); }
++#endif
++PS2_VU_INLINE v4u vdiffd(v4u x, v4u y) { return vsumd(x, y ^ 0x80000000u); }
++PS2_VU_INLINE v4u vmaddd(v4u acc, v4u a, v4u b) { return vsumd(acc, vmuln(a, b)); }
++PS2_VU_INLINE v4u vmsubd(v4u acc, v4u a, v4u b) { return vdiffd(acc, vmuln(a, b)); }
+ PS2_VU_INLINE void vdivz(Vu0Regs &r, std::uint32_t s, std::uint32_t t) { vu::div(r, s, t); }  // no rounding control to rely on
+ // No DAZ here, but the same rounding as above: toward zero for the body, the caller's (round to nearest, which nothing in the runtime
+ // changes) for XGKICK and the elementary-function unit. Through <cfenv>, which also reaches the rounding mode of other processors.
+diff --git a/runtime/src/vu_micro.cpp b/runtime/src/vu_micro.cpp
+--- a/runtime/src/vu_micro.cpp
++++ b/runtime/src/vu_micro.cpp
+@@ -415,9 +415,9 @@
+         o.value.w[2] = fout(norm(mul_cut(fin(s.w[0]), fin(t.w[1]))));
+         return;
+     case kOpmsub:
+-        o.value.w[0] = fout(sub_cut(fin(r.acc.w[0]), norm(mul_cut(fin(s.w[1]), fin(t.w[2])))));
+-        o.value.w[1] = fout(sub_cut(fin(r.acc.w[1]), norm(mul_cut(fin(s.w[2]), fin(t.w[0])))));
+-        o.value.w[2] = fout(sub_cut(fin(r.acc.w[2]), norm(mul_cut(fin(s.w[0]), fin(t.w[1])))));
++        o.value.w[0] = fout(vucut::sub_exact(fin(r.acc.w[0]), norm(mul_cut(fin(s.w[1]), fin(t.w[2])))));
++        o.value.w[1] = fout(vucut::sub_exact(fin(r.acc.w[1]), norm(mul_cut(fin(s.w[2]), fin(t.w[0])))));
++        o.value.w[2] = fout(vucut::sub_exact(fin(r.acc.w[2]), norm(mul_cut(fin(s.w[0]), fin(t.w[1])))));
+         return;
+     default: break;
+     }
+@@ -432,8 +432,8 @@
+     case kAdd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(add_cut(d.source == kI ? vucut::guard(fin(s.w[i]), fin(b[i])) : fin(s.w[i]), fin(b[i]))); break;
+     case kSub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(sub_cut(d.source == kI ? vucut::guard(fin(s.w[i]), fin(b[i])) : fin(s.w[i]), fin(b[i]))); break;
+     case kMul: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(mul_cut(fin(s.w[i]), fin(b[i]))); break;
+-    case kMadd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(add_cut(fin(r.acc.w[i]), norm(mul_cut(fin(s.w[i]), fin(b[i]))))); break;
+-    case kMsub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(sub_cut(fin(r.acc.w[i]), norm(mul_cut(fin(s.w[i]), fin(b[i]))))); break;
++    case kMadd: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(vucut::add_exact(fin(r.acc.w[i]), norm(mul_cut(fin(s.w[i]), fin(b[i]))))); break;
++    case kMsub: for (int i = 0; i < 4; ++i) o.value.w[i] = fout(vucut::sub_exact(fin(r.acc.w[i]), norm(mul_cut(fin(s.w[i]), fin(b[i]))))); break;
+     case kMax: for (int i = 0; i < 4; ++i) o.value.w[i] = fp::max(s.w[i], b[i]); break;
+     case kMin: for (int i = 0; i < 4; ++i) o.value.w[i] = fp::min(s.w[i], b[i]); break;
+     default: break;
+diff --git a/tests/test_vu_sum.cpp b/tests/test_vu_sum.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/test_vu_sum.cpp
+@@ -0,0 +1,46 @@
++// The sum of the compiled MADD and MSUB (vsumd, vdiffd) against the console's adder in whole numbers (fp::add), lane by lane.
++#include "ps2/vu_ops.hpp"
++
++#include <cstdio>
++#include <random>
++
++using namespace ps2;
++using namespace ps2::vuops;
++
++static std::mt19937 rng(20261225);
++static std::uint32_t number(int kind) {
++    const std::uint32_t r = rng();
++    static constexpr std::uint32_t exponents[] = {0, 1, 2, 3, 24, 25, 26, 126, 127, 128, 150, 151, 152, 252, 253, 254};
++    const std::uint32_t mantissa = (r >> 8 & 3) == 0 ? 0u : (r >> 8 & 3) == 1 ? 0x7FFFFFu : r >> 9;
++    if (kind == 0) return (r & 0x80000000u) | exponents[r & 15] << 23 | mantissa;
++    if (kind == 1) return (r & 0x80000000u) | (100u + (r & 31)) << 23 | (rng() & 0x7FFFFFu);   // near each other: every distance up to 31
++    return vfix(vsplat(r))[0];
++}
++
++__attribute__((noinline)) static v4u sum(v4u a, v4u b) { return vsumd(a, b); }
++__attribute__((noinline)) static v4u difference(v4u a, v4u b) { return vdiffd(a, b); }
++
++int main() {
++    long wrong = 0, cut = 0, cases = 0;
++    for (int kind = 0; kind < 3; ++kind)
++        for (int n = 0; n < 1500000; ++n) {
++            v4u a{}, b{};
++            for (int i = 0; i < 4; ++i) a[i] = number(kind), b[i] = number(kind);
++            a = vfix(a), b = vfix(b);
++            v4u s, d, plain;
++            {
++                VuDaz daz;
++                s = sum(a, b), d = difference(a, b), plain = vaddd(a, b);
++            }
++            for (int i = 0; i < 4; ++i) {
++                const std::uint32_t want = vfix(vsplat(fp::add(a[i], b[i])))[0], less = vfix(vsplat(fp::sub(a[i], b[i])))[0];
++                ++cases;
++                cut += plain[i] != want;
++                if (s[i] != want || d[i] != less) {
++                    if (wrong++ < 10) std::printf("%08X %08X: sum %08X, console %08X; difference %08X, console %08X\n", a[i], b[i], s[i], want, d[i], less);
++                }
++            }
++        }
++    std::printf("%ld sums and differences, %ld wrong; the plain cut sum misses %ld\n", cases, wrong, cut);
++    return wrong != 0 || cut == 0;
++}

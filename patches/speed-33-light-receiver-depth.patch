@@ -1,0 +1,25 @@
+Keep the headlamps' light on the road free of dots
+
+By PipeKnight, as shadow-receiver-depth.patch does for the car's shadow. The game draws a triangle of road up to five times: base, detail,
+light, clearing the alpha, the light's texture. With the VU's results cut toward zero one corner of the light pass can come out one depth
+unit higher. The passes after it then failed the depth test wherever that rounds up. The exact VU arithmetic of the reference interpreter
+gives the same corner. Measured in two pictures of Spain SS1: the light pass is equal or one unit higher, never anything else, and the
+passes after it fail by exactly one unit on 511 to 4,243 pixels each and never by two to four. Depth values are written as before.
+
+diff --git a/runtime/src/gs/gpu/gs.wgsl b/runtime/src/gs/gpu/gs.wgsl
+--- a/runtime/src/gs/gpu/gs.wgsl
++++ b/runtime/src/gs/gpu/gs.wgsl
+@@ -1214,7 +1214,12 @@
+                     s.fpsm == 0u && s.zpsm == 0x30u && s.fbmsk == 0x7F000000u &&
+                     has(s, F_TME) && has(s, F_ABE) && mode(s, 12u, 8u) == 0x46u &&
+                     s.tpsm == 0u && s.tbp != s.fbp && s.tw == s.th && (s.tw == 7u || s.tw == 8u);
+-                if (!shadow_tie) {
++                // The headlamps' light on the road: one corner of a triangle can come out one unit higher than in the other passes over the same
++                // triangle. The two passes after it, which clear the alpha and add the light's texture, get the same tolerance.
++                let light_tie = ztst == 2u && old - z == 1u && s.fpsm == 0u && s.zpsm == 0x30u &&
++                    ((s.fbmsk == 0x80FFFFFFu && !has(s, F_TME) && !has(s, F_ABE)) ||
++                     (s.fbmsk == 0x7F000000u && has(s, F_TME) && has(s, F_ABE) && mode(s, 12u, 8u) == 0x68u));
++                if (!shadow_tie && !light_tie) {
+                     return false;
+                 }
+             }
