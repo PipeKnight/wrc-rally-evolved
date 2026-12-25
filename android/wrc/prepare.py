@@ -166,8 +166,9 @@ bool attach_surface(const SurfaceTarget &target) {""")
 
 
 def pictures(runtime):
-    """This game's picture fix, for a runtime that has the shared renderer."""
+    """This game's picture fixes, for a runtime that has the shared renderer."""
     # shadow-receiver-depth.patch: the car's shadow can land one depth unit behind the road.
+    # light-receiver-depth.patch: so can the two passes after the headlamps' light, which clear the alpha and add the light's texture.
     replace(runtime / "src/gs/gpu/gs.wgsl", """            if ((ztst == 2u && z < old) || (ztst == 3u && z <= old)) {
                 return false;
             }
@@ -176,13 +177,16 @@ def pictures(runtime):
                     s.fpsm == 0u && s.zpsm == 0x30u && s.fbmsk == 0x7F000000u &&
                     has(s, F_TME) && has(s, F_ABE) && mode(s, 12u, 8u) == 0x46u &&
                     s.tpsm == 0u && s.tbp != s.fbp && s.tw == s.th && (s.tw == 7u || s.tw == 8u);
-                if (!shadow_tie) { return false; }
+                let light_tie = SCALE == 1u && ztst == 2u && old - z == 1u && s.fpsm == 0u && s.zpsm == 0x30u &&
+                    ((s.fbmsk == 0x80FFFFFFu && !has(s, F_TME) && !has(s, F_ABE)) ||
+                     (s.fbmsk == 0x7F000000u && has(s, F_TME) && has(s, F_ABE) && mode(s, 12u, 8u) == 0x68u));
+                if (!shadow_tie && !light_tie) { return false; }
             }
 """)
 
 
 def early_shadow(code):
-    """The same tolerance in the renderer's fast depth test, which reads the packed setup record."""
+    """The same tolerances in the renderer's fast depth test, which reads the packed setup record."""
     before = """    let ztst = (data[setup_at + 7u] >> 8u) & 3u;
     if (ztst == 1u) { return true; }
     let z = min(zin, pix_zl.mask);
@@ -195,10 +199,14 @@ def early_shadow(code):
             raise ValueError("Review the fast depth test")
         code = code.replace(text, text.replace("    return z > old || (ztst == 2u && z == old);\n", """\
     if (z > old || (ztst == 2u && z == old)) { return true; }
-    if (ztst != 2u || old - z != 1u || data[setup_at + 4u] != 0x7F000000u) { return false; }
+    if (ztst != 2u || old - z != 1u || data[setup_at + 3u] != 0u || data[setup_at + 6u] != 0x30u) { return false; }
+    let kind = data[setup_at] & (F_TME | F_ABE);
+    if (data[setup_at + 4u] == 0x80FFFFFFu) { return kind == 0u; }
+    if (data[setup_at + 4u] != 0x7F000000u || kind != (F_TME | F_ABE)) { return false; }
+    let blend = (data[setup_at + 7u] >> 12u) & 255u;
+    if (blend == 0x68u) { return true; }
     let size = data[setup_at + 15u];
-    return data[setup_at + 3u] == 0u && data[setup_at + 6u] == 0x30u && (data[setup_at] & (F_TME | F_ABE)) == (F_TME | F_ABE) &&
-           ((data[setup_at + 7u] >> 12u) & 255u) == 0x46u && data[setup_at + 14u] == 0u &&
+    return blend == 0x46u && data[setup_at + 14u] == 0u &&
            data[setup_at + 12u] != data[setup_at + 1u] && (size == 0x707u || size == 0x808u);
 """))
     return code

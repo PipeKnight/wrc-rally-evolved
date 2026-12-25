@@ -151,6 +151,19 @@ The desktop session offered its 31 speed patches. None is taken now:
 - `upstream-vu0-known-flushed` needs the whole game translated again. Not tried. It belongs to the next new translation.
 - `decode-index` and the strip patch only relieve the drawing thread and need porting. They wait until a phone run shows that this thread holds the game back.
 
+### Dots in the headlamps' light
+
+The light on the road in front of the car was dotted. The desktop session found the cause: in the light pass one corner of a road triangle can come out one depth unit higher, and the two passes after it, which clear the alpha and add the light's texture, then fail the depth test by exactly one unit. They now get the same tolerance as the car's shadow, in both shaders of the app (`pictures` and `early_shadow` in [`wrc/prepare.py`](wrc/prepare.py)). Depth values are written as before.
+
+Checked on Linux with the first seconds of six rallies, old against new:
+
+- Entry 14 of the list (Spain SS1): 35 of 36 pictures from field 14025 to 14900 change, by up to 7,428 pixels. The dots are gone in the three pictures looked at.
+- Entry 1: 14 of 14 compared pictures from field 13550 to 14200 change, by up to 2,970 pixels.
+- In both, every changed pixel is brighter and none darker. Entries 4, 7, 10 and 12 are the same as before.
+- RAM and guest cycles are the same. The fast and the general shader draw the same pictures of Spain.
+
+The interpreter with exact arithmetic draws the same dots, as the desktop session reports. Whether a console shows them is not known. The cost on the phone's chip has not been measured.
+
 ## Known gaps
 
 - **Interpreted vector programs.** The stage made 2,587,980 interpreted VU1 calls with the recording from December 21. With 32 more programs it makes none, from the start to the result screen. Android has no live compiler, so an unknown program stays in the interpreter, and other rallies need their own. See [the other rallies](#the-first-stage-of-every-rally). The other stages, the other cars, rally cross and the test track are unknown.
