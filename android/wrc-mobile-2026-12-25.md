@@ -47,23 +47,33 @@ The present form treats both numbers alike and does not wait for a comparison. I
 
 An earlier version of this record said that about the first minute of every rally had been driven. That was wrong. The autopilot followed something other than the car in entries 1, 3, 5 and 11, and in 5 and 11 the car stood almost all the time. In 12 and 15 it had the wrong line. That recording gave 14 programs, 263 in all.
 
-The autopilot now takes the car's place from the matrices that agree and the longest line under it, and asks the game to put the car back when it is stuck. With it, 14 of the 15 first stages were driven to their end on Linux, with the default car, a fixed clock and no pictures. In entries 1 and 15, repeated with pictures, the finish, the way back to the menu and the prize screen or the question about saving are visible. In the other twelve only the car's position says so: it reaches the last part of the line, is then put near the start of the line and stands.
+The autopilot now takes the car's place from the matrices that agree and the longest line under it, and asks the game to put the car back when it is stuck. With it, all 15 first stages were driven to their end on Linux, with the default car, a fixed clock and no pictures. In entries 1 and 15, repeated with pictures, the finish, the way back to the menu and the prize screen or the question about saving are visible. In the other thirteen only the car's position says so: it reaches the last part of the line, is then put near the start of the line and stands.
 
 | | |
 |---|---|
-| New programs from these stages | 6 (269 in all): four in entries 1, 6, 12 and 14, two in trial drives before them |
-| Interpreted VU1 calls with 263 programs | 1: 1,490 · 4: 203 · 6: 165 · 12: 291 · 14: 2,757 · none in the nine others |
-| The same five with 269 | none; RAM and guest cycles identical in 1, 6, 12 and 14. Entry 4 ran longer, because the first run ended before the finish, and has no comparison |
+| New programs from these stages | 7 (270 in all): five in entries 1, 6, 10, 12 and 14, two in trial drives before them |
+| Interpreted VU1 calls before | with 263 programs 1: 1,490 · 4: 203 · 6: 165 · 12: 291 · 14: 2,757 · none in nine others; with 269 programs 10: 901 |
+| The same six afterwards | none. RAM and guest cycles are identical in 1, 6, 10, 12 and 14. Entry 4 ran longer than before, because the first run ended before the finish, and has no comparison |
 
-**Entry 10 (Germany) is open.** Two runs reached their time limit on the loaded server before the finish. The second one brought one more program (`3834C7228F9DC90A_0340`), which is not in the builds yet, so 269 is not the complete set.
+## Saving on Linux
+
+A cold start without a card file, format with YES, one whole stage (Monte Carlo SS1) and a second cold start with the card it left:
+
+- The finish shows the result table with 04:46.08, then the prize screen.
+- The game saves by itself after the prize screen. The picture stands still in dark stripes meanwhile. That is the game's own picture: the reference renderer (mode 0) gives the same bytes in all seven pictures compared.
+- After the restart the game asks for no name and goes to the main menu. Rewards, unlocks shows the profile with 3 miles and 20 points. The time is not in the stage's high scores, because it is slower than the last one there.
+
+The rewards room needs one more vector program (`0DF2C6686C0762A7_1300`, 271 in all): 222,084 interpreted calls became none, RAM and the three pictures compared are identical. The apps built so far have 270.
 
 ## Known gaps
+
 
 - **Interpreted vector programs.** The stage made 2,587,980 interpreted VU1 calls with the recording from December 21. With 32 more programs it makes none, from the start to the result screen. Android has no live compiler, so an unknown program stays in the interpreter, and other rallies need their own. See [the other rallies](#the-first-stage-of-every-rally). The other stages, the other cars, rally cross and the test track are unknown.
 - Three EE functions (`002F52D0`, `002FE1B0`, `002D5B10`) have no translation and run in the interpreter.
 - The emulator has no usable Vulkan for this renderer. wgpu leaves its adapter out. With `PS2_GPU_ANY=1`, lavapipe reports buffer limits of zero, and the attempt with SwiftShader ended with WSL out of memory. App checks there have to use the software renderer.
-- A new card is unformatted and the game's own prompt starts on NO. On Linux, YES formats the card and the main menu follows. Saving a result and loading it after a restart is still open.
-- On the emulator the app installs, and its file picker opens in Download and shows the folder with the CHD. Still to do there: boot from the CHD, menu, a whole stage with its result, save and restart.
+- A new card is unformatted and the game's own prompt starts on NO. A player who confirms without looking has no saves.
+- The name screen toggles the letter case with L2. The touch layout for menus has no L2.
+- Seen on the emulator with the software renderer: choosing the CHD in the file picker, boot, name, format, main menu, leaving, and the second start with **Play**, after which the card is still formatted. Still to do in the app itself: a whole stage with its result, and the saved profile after a restart.
 
 ## To measure on a phone
 
