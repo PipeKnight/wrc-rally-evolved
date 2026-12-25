@@ -100,6 +100,8 @@ def pauses(code, target):
 def programs(memory):
     """File name (unit/key_start) and code memory of every program; nothing for an unknown version."""
     address, size, digest = TABLE
+    if len(memory) < address + size:
+        raise ValueError("the memory of the game is incomplete")  # no sign of another version: the next setup tries again
     if hashlib.sha256(memory[address:address + size]).hexdigest() != digest:
         return {}
     files, base = {}, upload(memory, BASE)[1]
@@ -130,7 +132,8 @@ def write(game, files):
         os.utime(path, (when, when))
 
 
-def main():
+def take():
+    """3 when programs were written, 0 when there is nothing to do. A failure leaves no stamp, so the next setup tries again."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--disc", required=True, type=Path)
     parser.add_argument("--backend", required=True, type=Path)
@@ -162,11 +165,15 @@ def main():
     return 3
 
 
-if __name__ == "__main__":
+def main():
     try:
-        sys.exit(main())
-    except (OSError, ValueError, struct.error, subprocess.SubprocessError) as error:
-        # Players send the output of the setup along. The command would show their folders.
-        reason = type(error).__name__ if isinstance(error, (OSError, subprocess.SubprocessError)) else error
-        print(f"Vector programs could not be taken from the disc. They are compiled while playing. {reason}", file=sys.stderr)
-        sys.exit(1)
+        return take()
+    except Exception as error:  # whatever it is: the setup goes on without these programs
+        # Players send the output of the setup along. Other texts than our own would show their folders.
+        reason = error if type(error) is ValueError else type(error).__name__
+        print(f"Vector programs: they could not be taken from the disc and are compiled while playing ({reason}).", file=sys.stderr, flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

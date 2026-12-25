@@ -126,3 +126,4 @@ try {
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
+exit 0  # The broken build above left its exit code, and GitHub would take it for ours.

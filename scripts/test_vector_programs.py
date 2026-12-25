@@ -2,9 +2,12 @@
 
 import hashlib
 import importlib.util
+import io
 import struct
+import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -67,6 +70,55 @@ class VectorPrograms(unittest.TestCase):
         self.assertEqual(seen[0], seen[1])
         self.assertEqual([name for name, _, _ in seen[0]], sorted(files))
         self.assertEqual(len({when for _, _, when in seen[0]}), len(files))
+
+    def run_step(self, start, programs=None):
+        """main() with start() in place of the game: exit code, output, and whether the stamp was written."""
+        with tempfile.TemporaryDirectory() as folder:
+            game = Path(folder) / "games/made-up"
+            game.mkdir(parents=True)
+            said, failed = io.StringIO(), io.StringIO()
+            arguments = ["Vector-Programs.py", "--disc", str(Path(folder) / "disc.iso"), "--backend", folder, "--game", "made-up"]
+            with patch.object(vectors.sys, "argv", arguments), patch.object(vectors.subprocess, "run", start), \
+                    patch.object(vectors, "programs", programs or vectors.programs), redirect_stdout(said), redirect_stderr(failed):
+                code = vectors.main()
+            self.assertEqual(list(game.glob("tmp*")), [])
+            self.assertNotIn(folder, said.getvalue() + failed.getvalue())
+            return code, said.getvalue(), failed.getvalue(), (game / ".vector-programs").is_file()
+
+    def test_failures_end_with_one_sentence(self):
+        def fails(error):
+            def start(*_, **__):
+                raise error
+            return start
+
+        def memory(size):
+            return lambda *_, env, **__: Path(env["PS2_DUMP"]).write_bytes(b"\0" * size)
+
+        for name, start, programs in (
+                ("exit code", fails(subprocess.CalledProcessError(5, ["C:/Users/someone/ps2run.exe"])), None),
+                ("time limit", fails(subprocess.TimeoutExpired(["C:/Users/someone/ps2run.exe"], 300)), None),
+                ("no start", fails(PermissionError(13, "denied", "C:/Users/someone/ps2run.exe")), None),
+                ("no memory file", lambda *_, **__: None, None),
+                ("empty memory file", memory(0), None),
+                ("short memory file", memory(0x1000), None),
+                ("unexpected data", memory(0x1000), fails(IndexError("C:/Users/someone")))):
+            with self.subTest(name):
+                code, said, failed, stamped = self.run_step(start, programs)
+                self.assertEqual((code, said, stamped), (1, "", False))
+                self.assertRegex(failed, r"\AVector programs: [^\n]*compiled while playing \([^\n]*\)\.\n\Z")
+                self.assertNotIn("someone", failed)
+
+    def test_success_and_unknown_version(self):
+        def start(*_, env, **__):
+            Path(env["PS2_DUMP"]).write_bytes(b"\0")
+
+        code, said, failed, stamped = self.run_step(start, lambda _: {"vu1/A_0000.bin": b"a"})
+        self.assertEqual((code, failed, stamped), (3, "", True))
+        self.assertIn("1 taken from the disc", said)
+        code, said, failed, stamped = self.run_step(start, lambda _: {})
+        self.assertEqual((code, failed, stamped), (0, "", True))
+        self.assertIn("not known", said)
+
 
 if __name__ == "__main__":
     unittest.main()
