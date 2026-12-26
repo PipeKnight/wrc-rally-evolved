@@ -140,7 +140,7 @@ That is time the vector thread does not have on a warm phone; whether it explain
 All vector code of both games lies in the boot program, 15 modules each. Listing every place where a program can start (the head of a module, the target of a branch, the place after
 an end or an unconditional jump) gives 761 in TOCA 3 and 637 in TOCA 2, whatever the car, the track or the weather. Of the 77 programs recorded so far all but four are among them; three
 of those are translated already, and `3AEB87CCF81C9054` at `2888` cannot be. The new libraries keep the checked translations and add the missing ones. Before any race the translated
-programs are compared with the interpreter on the phone (`check 1`).
+programs are compared with the interpreter on the phone (`check 1`). The list comes from [`vector_starts.py`](interactive/vector_starts.py).
 
 ### The TOCA 3 candidate by touch, 18:04 to 18:09
 
