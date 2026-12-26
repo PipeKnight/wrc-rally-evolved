@@ -11,7 +11,7 @@ diff --git a/runtime/src/iop/sio2.cpp b/runtime/src/iop/sio2.cpp
  #include <mutex>
  #include <string>
  #include <system_error>
-@@ -73,10 +76,16 @@
+@@ -73,10 +76,20 @@
      std::size_t address = 0;
      std::uint8_t term = 0x55;
      // The emulation thread changes the card; the window thread (window closed) or a console handler (Ctrl+C) may write the file
@@ -24,12 +24,16 @@ diff --git a/runtime/src/iop/sio2.cpp b/runtime/src/iop/sio2.cpp
 +    // Only the card lock owner touches the future. The worker uses its own immutable image
 +    // and exclusively owns the backup state until get() returns. Destroy it before the card.
 +    std::atomic<bool> pending{false};
++    // While pending, only the worker may read staging. The owner waits for
++    // get() before reusing its capacity. Idle frames release it after a burst.
++    std::vector<std::uint8_t> staging;
++    unsigned idle = 0;  // emulation thread only
 +    std::future<bool> writer;
 +#endif
      std::uint64_t reads = 0, writes = 0, erases = 0, reported = 0;  // pages read, pages written, blocks erased (one line at the end of the run)
  };
  
-@@ -423,7 +432,7 @@
+@@ -423,7 +436,7 @@
  }
  
  // Copies the card file as it is now into its backups folder (see above). `must`: whatever the time since the last copy (the card
@@ -38,7 +42,7 @@ diff --git a/runtime/src/iop/sio2.cpp b/runtime/src/iop/sio2.cpp
  // file is replaced; a copy that cannot be made is said once and does not stop the card write.
  void back_up(Card &c, bool must) {
  #ifdef __EMSCRIPTEN__
-@@ -736,13 +745,24 @@
+@@ -736,13 +749,24 @@
  // run ends while the game is in the middle of a save, or something went wrong) is still written, since it is what the game has,
  // but only after the file it replaces was copied, whatever the time since the last copy: so a whole card is never replaced by a
  // broken one without a copy, and the next run finds the file damaged and goes back to that copy.
@@ -66,7 +70,7 @@ diff --git a/runtime/src/iop/sio2.cpp b/runtime/src/iop/sio2.cpp
  }
  
  // PS2_TEST_CARD_DIRTY=<frame>[,stop][,hold][,crash] is a switch for scripts/test_memcard.py, not for players. At that frame a marker text is
-@@ -776,12 +796,24 @@
+@@ -776,12 +800,47 @@
      }
  }
  
@@ -87,6 +91,29 @@ diff --git a/runtime/src/iop/sio2.cpp b/runtime/src/iop/sio2.cpp
 +    if (g_options.on_memcard_saved) g_options.on_memcard_saved();
 +}
 +
++#ifndef __EMSCRIPTEN__
++// Every guest edit restarts quiet at zero under the card lock. Start a fresh
++// image at frame 19 and copy 264 KiB per frame through the existing deadline.
++// An unfinished image is never used by shutdown, retry or crash recovery.
++constexpr std::uint32_t kFirstSlice = 19;
++void stage_card(Card &c) {
++    const auto frame = c.quiet.load();
++    if (frame < kFirstSlice || frame > 50) return;
++    const auto n = frame - kFirstSlice;
++    const auto slices = 51 - kFirstSlice;
++    const auto start = c.data.size() * n / slices;
++    const auto end = c.data.size() * (n + 1) / slices;
++    if (n == 0) c.staging.clear();
++    if (c.staging.size() != start) return;
++    try {
++        if (n == 0) c.staging.reserve(c.data.size());
++        c.staging.insert(c.staging.end(), c.data.begin() + start, c.data.begin() + end);
++    } catch (...) {
++        c.staging.clear();  // use the ordinary full snapshot on the due frame
++    }
++}
++#endif
++
 +// One outstanding snapshot per card. A save made during disk I/O starts its own quiet
 +// period and never gets cleared by the completion of an older snapshot.
 +void write_card(bool hurry, bool periodic = false) {
@@ -96,12 +123,13 @@ diff --git a/runtime/src/iop/sio2.cpp b/runtime/src/iop/sio2.cpp
      std::unique_lock<std::mutex> hold(c.lock, std::defer_lock);
      if (!hurry) hold.lock();
      else
-@@ -790,27 +822,52 @@
+@@ -790,27 +849,65 @@
          std::fprintf(stderr, "[mc] the card is busy, so %s is not written now; it keeps the card written last\n", c.file.c_str());
          return;
      }
 -    if (!c.dirty.exchange(false)) return;  // another thread wrote it in the meantime
 +#ifndef __EMSCRIPTEN__
++    if (periodic && c.dirty && !c.pending) stage_card(c);
 +    if (c.writer.valid()) {
 +        if (periodic && c.writer.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
 +        bool ok = false;
@@ -110,6 +138,7 @@ diff --git a/runtime/src/iop/sio2.cpp b/runtime/src/iop/sio2.cpp
 +        } catch (...) {
 +            std::fprintf(stderr, "[mc] background write failed\n");
 +        }
++        c.staging.clear();
 +        card_result(c, ok);
 +        c.pending = false;
 +        if (periodic && !ok) return;
@@ -134,8 +163,11 @@ diff --git a/runtime/src/iop/sio2.cpp b/runtime/src/iop/sio2.cpp
 +#ifndef __EMSCRIPTEN__
 +    if (periodic) {
 +        try {
-+            c.writer = std::async(std::launch::async, [card = &c, image = c.data]() {
-+                return write_card_file(*card, image, false);
++            // The previous writer can still be active during the quiet period.
++            // In that case no second full image was staged. Copy the live card now.
++            if (c.staging.size() != c.data.size()) c.staging = c.data;
++            c.writer = std::async(std::launch::async, [card = &c]() {
++                return write_card_file(*card, card->staging, false);
 +            });
 +            c.pending = true;
 +            c.dirty = false;
@@ -144,6 +176,7 @@ diff --git a/runtime/src/iop/sio2.cpp b/runtime/src/iop/sio2.cpp
 +            std::fprintf(stderr, "[mc] cannot start card writer, saving synchronously\n");
 +        }
 +    }
++    std::vector<std::uint8_t>().swap(c.staging);
 +#endif
 +    const bool ok = write_card_file(c, c.data, hurry);
 +    if (ok) c.dirty = false;
@@ -158,15 +191,22 @@ diff --git a/runtime/src/iop/sio2.cpp b/runtime/src/iop/sio2.cpp
      test_hook(c);
 -    if (!c.dirty || c.quiet.fetch_add(1) + 1 < 50) return;
 -    write_card(false);
-+    bool due = c.dirty && c.quiet.fetch_add(1) + 1 >= 50;
++    const auto quiet = c.dirty ? c.quiet.fetch_add(1) + 1 : 0u;
 +#ifndef __EMSCRIPTEN__
-+    due = due || c.pending;
++    if (quiet >= kFirstSlice || c.pending) {
++        write_card(false, true);
++        c.idle = 150;
++    } else if (!quiet && c.idle && --c.idle == 0) {
++        std::lock_guard<std::mutex> hold(c.lock);
++        if (!c.pending && !c.dirty) std::vector<std::uint8_t>().swap(c.staging);
++    }
++#else
++    if (quiet >= 50) write_card(false, true);
 +#endif
-+    if (due) write_card(false, true);
  }
  
  // the end of the run (the window was closed, the frame limit was reached, the game stopped, Ctrl+C): the card file is written now
-@@ -835,7 +892,12 @@
+@@ -835,7 +932,12 @@
  // the copy could not be written.
  int save_card_after_crash(const char **where) {
      Card &c = g_card;
