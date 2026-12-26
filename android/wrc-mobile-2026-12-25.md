@@ -193,6 +193,8 @@ The third change is a recorded profile for the compiler (`-fprofile-instr-use`),
 | Without a profile | 14.7 | 6.4 | 7.9 |
 | Profile for the translated units | 13.9 | 6.4 | 7.9 |
 
+That road is in the profile: it was recorded on Monte Carlo SS1 and on rally 7 (the run on rally 14 was cut off and gave nothing). On rally 4, which is not in it, three pairs over fields 14500–15300 gave 15.9 → 15.1 ms for the game thread (5 %), with the same RAM and guest cycles in all six runs. So the gain does not depend on the recorded road.
+
 In another set of three pairs the whole program had the profile (`PROFILE=file.profdata`): game thread 16.6 → 14.3 ms, but vector thread 6.3 → 9.4 and drawing thread 8.9 → 14.1 ms. The training ran with `mute 1`, so the compiler took the drawing for rarely used code; the file loading at its start also weighed too much. That build is not used. The server had other work during both sets. The profile comes from the game's own code: keep it local.
 
 ### The lighter build on the phone
