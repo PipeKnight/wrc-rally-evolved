@@ -26,7 +26,7 @@ pause, lost focus and when a controller takes over; a small button wins over the
 buttons.
 
 The player chooses between two looks on the start screen, **Buttons: outlines / icons**, and the app keeps the choice. *Outlines* is
-upstream's look and the default. *Icons* (`TouchView.icons`) has translucent panes with a light edge, pedals that fill with their pressure, and icons
+upstream's look. *Icons* (`TouchView.icons`), the default since the owner chose it on 26 December 2026, has translucent panes with a light edge, pedals that fill with their pressure, and icons
 for gas, brake, handbrake, camera, look back and pause. Everything in it is drawn by our own code in `TouchView.java`: it follows the idea of the
 touch buttons in DRIG, whose GPL code and icon files were not used. Places and sizes are the same in both looks, so the native code does not know of the choice.
 

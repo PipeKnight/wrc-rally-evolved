@@ -5,13 +5,14 @@ is open for both games, and neither is published before both pass.
 
 ## Candidates
 
-**Built on 26 December, 15:10, and not final.** The owner has not yet chosen the look of the touch buttons or the signing key, and no acceptance race has been driven.
+**Packaged again on 26 December, 16:51, and not final.** The owner chose the icons as the default look of the touch buttons; the signing key is still open, and no acceptance race has been driven.
+Against the packages of 15:10 (`da0ae1ce…`, `7a79efca…`) only `classes.dex` differs. The new packages have not run on a phone yet.
 
 | | TOCA Race Driver 2 | TOCA Race Driver 3 |
 |---|---|---|
 | Package, version | `org.pipeknight.toca2`, 0.1.0 | `org.pipeknight.toca3`, 0.1.0 |
-| Source | `fe557e0` | `31586d2` |
-| APK | `da0ae1cea09325a961d6bb6d8b93554206871c486fdec576976533c74c011133` | `7a79efca180f324150790edac2ed8b23c1ca009e5c8659f8f7d87372cdfa194b` |
+| Source | library `fe557e0`, app `76238be` | library `31586d2`, app `09f080a` |
+| APK | `bdb5723e04a444a9ee02ff4e1c246ca88ecd3178e2c63677004c7063b2f8a97d` | `62fee178be94fc76a1804a46082be115ce9f8d5a31f084af980daf8fedac1e41` |
 | `libdriver.so` | `68b5520147917073f170044403c5a287976ca298d411928677db244e80019113` | `fd7d4030c9444ce113cbdce9529a31b4df2fd0f85747d67822f527fbb77745fa` |
 | Icon | the official cover from `store-art` | the official cover from `store-art` |
 
@@ -125,6 +126,7 @@ buttons at the same time, 20 of 20 steps.
 **The owner's three apps carry the correction since 26 December, 16:29.** With the owner's yes `org.pipeknight.toca2.personal`, `toca3.personal` and `wrc.personal` were updated in place:
 `4e8e336a…`, `967e80a3…` and `a56b7ef8…`. The installed files have these hashes, and first install time, user id and signature stayed the same. The stored permissions for the three disc images,
 given on 25 December, are still there. adb cannot read the saves in the apps' private folders, and none of the apps was started, so the first start and the saves are for the owner to see.
+These three were built before the choice of the icons, so they start with the outlines until the player selects *icons* once.
 
 Still open: TOCA 2 needs a longer race than the recorded 9 minutes. A state for 16 laps exists,
 but earlier attempts to start from it failed.
