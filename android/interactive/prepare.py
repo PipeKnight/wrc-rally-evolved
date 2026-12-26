@@ -88,11 +88,21 @@ def picture_skip(runtime, gs):
             "        if (!c.dry && c.vu_thread && picture_skip::program(resumes)) return;\n        if (!c.dry) count_up(g_vu_starts);\n"),
            ("c.dry ? 0u : vu::tpc(unit), c); break;", "c.dry ? 0u : vu::tpc(unit), c, true); break;"),
            ("void transfer_words(int unit, const std::uint32_t *words, std::uint32_t count) {\n",
-            "// Starts the program that waits for its data. True when no command waits for the rest of itself.\n"
-            "bool finish_program() {\n    flush_vu(1);\n    return state(1).pending.empty() && !state(1).stalled;\n}\n\n"
+            "// For picture_skip.hpp, on the vector thread.\n"
+            "struct Kept {\n    Unit unit;\n    Vu0Regs regs;\n    std::uint8_t code[sizeof g_vu1_code], mem[sizeof g_vu1_mem];\n};\n"
+            "Unit g_noted;\nKept g_kept[2];\n"
+            "bool at_rest() { return g_vu_side.pending.empty() && !g_vu_side.stalled; }\n"
+            "void note_registers() { g_noted = g_vu_side; }\n"
+            "void keep(int slot) {\n    Kept &k = g_kept[slot];\n    k.unit = g_noted;\n    k.unit.vu_pending = false;\n    k.regs = vu::regs(1);\n"
+            "    std::memcpy(k.code, g_vu1_code, sizeof k.code);\n    std::memcpy(k.mem, g_vu1_mem, sizeof k.mem);\n}\n"
+            "bool restore(int slot) {\n    flush_vu(1);\n    if (!at_rest()) return false;\n    const Kept &k = g_kept[slot];\n    g_vu_side = k.unit;\n    vu::regs(1) = k.regs;\n"
+            "    std::memcpy(g_vu1_mem, k.mem, sizeof k.mem);\n    if (std::memcmp(g_vu1_code, k.code, sizeof k.code)) {\n"
+            "        std::memcpy(g_vu1_code, k.code, sizeof k.code);\n        vu::code_changed(1);\n    }\n    return true;\n}\n\n"
             "void transfer_words(int unit, const std::uint32_t *words, std::uint32_t count) {\n"
             "    if (unit == 1 && (count & kTicketWords)) picture_skip::ticket();\n"
             "    else if (unit == 1) picture_skip::message(gs::queue::kVif1, count, 0, words, std::size_t(count) * 4);\n"),
+           ("        if (changed) vu::code_changed(unit);\n",
+            "        if (changed) vu::code_changed(unit);\n        if (changed && unit == 1) picture_skip::uploaded();\n"),
            ("void write(int unit, std::uint32_t reg, std::uint32_t value) {\n",
             "void write(int unit, std::uint32_t reg, std::uint32_t value) {\n"
             "    if (unit == 1) picture_skip::message(gs::queue::kVif1Write, reg, value, nullptr, 0);\n"),
