@@ -1,5 +1,9 @@
 # TOCA on the phone at full speed with sound · 24 December 2026
 
+> **Correction, 26 December 2026: every speed, sound gap, left-out picture and temperature on this page comes from TEST builds.** In the players' APKs of
+> 24 and 25 December the options for leaving out pictures did nothing ([cause](toca-release-2026-12-26.md#rehearsal-26-december)), so those apps draw every picture, run slower in heavy scenes and
+> get hotter than these numbers say. What a player's app of that time does is measured only at the start of a race: about 800 sound gaps in TOCA 3 and 210 in TOCA 2, against 0 with the options at work.
+
 Xiaomi 13 Ultra (Adreno 740), Android 15, stock power mode, about 32–38 °C at the battery. Both games now hold their speed
 for a race minute with AAudio running. Speed is guest fields over wall time. Every run of a route ended with the
 same guest memory hash and cycle count, so the settings below change nothing in the game itself.

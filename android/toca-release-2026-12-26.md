@@ -14,7 +14,7 @@ instead of the silent software renderer, and the release texts. The game code, v
 **Still open for the owner:** the signing key. An Android app can only be updated with the key of its first release. The plan is to keep the existing
 key of each `.personal` app, which has two copies on the owner's PC.
 
-**Still interpreted.** Counted by the runtime in the trials of 24 December:
+**Still interpreted.** Counted by the runtime in the trials of 24 December, with TEST builds:
 
 | Route | VU1 calls | VU0 calls |
 |---|---|---|
@@ -22,7 +22,7 @@ key of each `.personal` app, which has two copies on the owner's PC.
 | TOCA 3, Clio Cup, 20 minutes | 6,233,568, or 86 per field | 0 of 47.9 million |
 | TOCA 2, start among 21 cars, 1,000 fields | 324 | 0 |
 
-The Clio race still held 100 %, on the vector thread's 12.5 ms per field. Translating those programs would save heat; it is not needed for the limits.
+The Clio race still held 100 % in the TEST build, on the vector thread's 12.5 ms per field. Translating those programs would save heat; it is not needed for the limits.
 Main processor code outside the translated entries is interpreted too and was never counted. The test report counts all three from now on.
 
 ## The Snapdragon 8 Elite Gen 5 (Adreno 840)
@@ -34,7 +34,7 @@ A friend of the owner ran builds of 24 December or older on such a phone, and th
 | **The Vulkan device does not start.** Our builds then went on with the software renderer without a word: 2.9 to 3.2 fields a second on the Xiaomi | With the Adreno 840 driver of 30 July 2026 [device creation fails with `VK_INCOMPLETE`](https://github.com/andrewnakas/gtav-recomp/issues/110) in another recomp; the driver of 3 February worked | driver date, `[gpu] device:` and `no device on Vulkan`; the game stops with a message |
 | **The driver loses the device or stalls** in compute work, which is all our drawing | Adreno 830 with wgpu: [device lost in a compute pass](https://github.com/CyberTimon/RapidRAW/issues/2564), [stalls of 10 to 13 seconds](https://github.com/bevyengine/bevy/issues/26691) (there with indirect draws, which we do not use) | `[gpu] error`, longest field, the last exit |
 | **Wrong results from the shader compiler** | [Wrong integer results on the Adreno 840](https://github.com/ggml-org/llama.cpp/issues/30654) where the same shader is right on Intel | only the player's eyes: is the picture right? |
-| **An old build.** The one of 23 December drew every picture on fewer threads | On our own phone it reached 79 % in TOCA 3 with 3,363 sound gaps in a minute | the version |
+| **An old build.** The one of 23 December drew every picture on fewer threads. Both of 24 December have the fault [described below](#rehearsal-26-december): they too draw every picture, whatever the options say | On our own phone it reached 79 % in TOCA 3 with 3,363 sound gaps in a minute | the version |
 | **Low clocks or slow cores** for the game thread | Not tested on this chip. On the Xiaomi performance hints gained nothing in TOCA 2 and were not kept | cores and clocks of the three threads, processor time per field |
 | Power saving, a game mode of the phone, a lower refresh rate, heat | common | options line, battery, heat, refresh rate |
 | Sound buffers | a device with a smaller buffer starts with less than 80 ms | sound line |

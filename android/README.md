@@ -1,8 +1,10 @@
 # Android pilots, 24 December 2026
 
-**WRC: Rally Evolved:** [state of 25 December](wrc-mobile-2026-12-25.md), not yet measured on a phone.
+**WRC: Rally Evolved:** [state of 25 and 26 December](wrc-mobile-2026-12-25.md). The TEST app holds full speed over a whole stage; the player's app is not measured.
 
-**Latest:** [far fewer left-out pictures, whole races, heat and CHD](toca-races-2026-12-24.md). Before that, [both TOCA games held full speed with sound for a race minute](toca-mobile-2026-12-24.md) and have the [GT3 Revisited touch controls](touch/README.md).
+**Numbers from TEST builds:** all Android speeds of 24 to 26 December come from TEST builds. In the players' APKs of all three games the options for leaving out pictures did nothing before the correction of 26 December: [cause and measurements](toca-release-2026-12-26.md#rehearsal-26-december).
+
+**Latest:** [far fewer left-out pictures, whole races, heat and CHD](toca-races-2026-12-24.md). Before that, [the TEST builds of both TOCA games held full speed with sound for a race minute](toca-mobile-2026-12-24.md) and have the [GT3 Revisited touch controls](touch/README.md).
 
 **Touch controls:** in both TOCA games since 24 December. [Remaining work for all nine games](backlog.md#high-priority-port-gt3-revisited-touch-controls). See the [delivery backlog](backlog.md) for the review of the original feasibility study.
 

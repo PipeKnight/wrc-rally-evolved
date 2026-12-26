@@ -1,5 +1,9 @@
 # TOCA: fewer left-out pictures, whole races, heat and CHD · 24 December 2026
 
+> **Correction, 26 December 2026: every speed, sound gap, left-out picture and temperature on this page comes from TEST builds.** In the players' APKs of
+> 24 and 25 December the options for leaving out pictures did nothing ([cause](toca-release-2026-12-26.md#rehearsal-26-december)), so those apps draw every picture, run slower in heavy scenes and
+> get hotter than these numbers say. What a player's app of that time does is measured only at the start of a race: about 800 sound gaps in TOCA 3 and 210 in TOCA 2, against 0 with the options at work.
+
 Xiaomi 13 Ultra (Adreno 740), Android 15, stock power mode, sound on, the [race bench](interactive/bench/README.md). Second record of
 the day; the [first](toca-mobile-2026-12-24.md) brought full speed for a minute, but TOCA 3 left out 31 % of its pictures to hold it.
 
@@ -75,7 +79,7 @@ picture, evenly. The same 20 minutes of the Clio race, one run each, both starte
 The battery was still rising by about 0.2 °C every two minutes at the end, so 40 °C may be passed in a longer race. Movement is 30 instead
 of 60 pictures a second. The owner chose it as the default for TOCA 3 on
 24 December; TOCA 2 stayed under 40 °C in its races and keeps every picture (`half` in each game's `game.env`). A race minute with a test build whose switch was on
-left out 1,750 of 3,500, so the way from the switch to the renderer works. A menu that keeps one picture buffer still shows every picture.
+left out 1,750 of 3,500. That holds for the TEST build only: in the players' APKs the switch did not reach the renderer until 26 December. A menu that keeps one picture buffer still shows every picture.
 
 ## CHD
 
@@ -98,7 +102,7 @@ The games now also open a CHD ([disc](disc/README.md)). TOCA 3 shrinks from 4.70
 The build before the change of the default was tried on the phone; the change itself on an emulator: on in TOCA 3, off in TOCA 2, and a player's choice is kept.
 Both installed over the old ones and kept the installed disc. The start screen shows all four options without scrolling. TOCA 3 started from a CHD chosen in the file
 picker, TOCA 2 from its installed ISO, both with sound and without underruns in the opening films, and both closed cleanly with Back. The new switch is kept between
-starts. Races were driven only in the test builds, which contain the same runtime and renderer. TOCA 2 was not started from a CHD in the final APK.
+starts. Races were driven only in the TEST builds. They have the same runtime and renderer, but not the same effect of the picture options: see the correction at the top. TOCA 2 was not started from a CHD in the final APK.
 
 ## Not covered
 

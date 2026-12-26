@@ -1,5 +1,8 @@
 # WRC: Rally Evolved on Android, 25 December 2026
 
+> **Correction, 26 December 2026: every phone number on this page comes from the TEST app.** In the player's app the options for leaving out pictures, the longer lead and the late
+> drawing did nothing ([cause](toca-release-2026-12-26.md#rehearsal-26-december)). Its own speed is not measured.
+
 The phone run of the evening is [below](#on-the-phone). Everything else was measured on Linux. The Linux bench ran on a shared desktop PC with other load, so its times show direction only. On 21 December the phone reached 14.1 of 50 fields/s.
 
 ## Test route
