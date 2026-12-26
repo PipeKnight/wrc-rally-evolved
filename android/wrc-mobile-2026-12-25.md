@@ -153,13 +153,39 @@ The TEST app can change between two and three fields ahead during one drive (`sw
 | Waiting for the drawing, per field | 3.2 ms | 1.8 ms |
 
 - Three fields leave out 60 % of the gaps. The target of 99.5 % and fewer than 60 gaps in a stage is **not reached**.
-- What is left most likely comes with heat. In the hardest part (fields 25000–27000) the game thread needed 19 ms per field in the first drive and 22 ms in the second, the vector thread 18 and 20 ms. A field lasts 20 ms. On 25 December, with a battery at 30 °C at the start, they needed 17 and 15 ms there. Android reported no throttling; the skin sensor reached 51 °C.
+- What is left most likely comes with heat. In the hardest part (fields 25000–27000) the game thread needed 19 ms per field in the first drive and 22 ms in the second, the vector thread 18 and 20 ms. A field lasts 20 ms. On 25 December, with a battery at 30 °C at the start, they needed 17 and 15 ms there. Android's thermal service reported no throttling, but the [clocks fell](#the-clocks-fall-with-the-heat); the skin sensor reached 51 °C.
 - The game thread hardly ever waits for a processor core (0.06 ms per field).
 - The first drive has the RAM and cycles of Linux, and no vector program was interpreted. The second one ended early at field 28200, so there is no reference for it.
 - The drive before the repeat does not count: the script had left the card of the first drive in place, so the menus went another way and led to Sardinia. That road ran at 99.2 % with 291 gaps, none of them counted for three fields ahead.
 - One picture with the headlamps' light on the road, at 0:03 of the stage, shows no dots. Spain has not been looked at on the phone.
 - The player's app was updated in place and still offered the disc.
 - Not measured: a whole stage with three fields only, "Half the pictures", 20 minutes of play, driving by hand.
+
+### The clocks fall with the heat
+
+The highest clocks the TEST app read, middle cores and big core, in MHz:
+
+| Drive | Clocks |
+|---|---|
+| 25 December, battery 30 to 36 °C, screen off | 2592 / 2227 up to field 25900, then 1920 / 1843 |
+| 26 December, first, 34 to 40 °C, screen on | 2592 / 2227 up to field 16000, then 1920 / 1843, from field 22800 on 1651 / 1593 |
+| 26 December, second, 38 to 41 °C, screen on | 1920 / 1843, from field 16100 on 1651 / 1593, from field 21500 on 1401 / 1363 |
+
+So the phone does slow down, in steps, without telling the thermal service. Less work on any thread also means less heat and higher clocks for all of them.
+
+### Less work per picture
+
+Two changes, both checked on Linux only so far:
+
+- **The vector programs of a left-out picture are left out too** ([picture_skip.hpp](interactive/picture_skip.hpp)). Up to now such a picture (44 % of them on the phone) was dropped just before the graphics chip, after the vector thread had worked out its geometry. The vector thread now sees in its own stream where the next picture begins, decides there and tells the drawing thread. Data and registers still go to the vector unit and the GS. Fields 25200–25700 with every second picture left out: vector thread 8.9 → 5.5 ms per field, drawing thread 9.4 → 8.1 ms.
+  - RAM and guest cycles are the same on five roads.
+  - Pictures, old against new way of leaving out: 37 shots of Monte Carlo differ from the full run in the same six places and by the same number of pixels. In four other rallies (entries 4, 7, 10, 14) all compared pictures are the same except one or two right after the leaving out begins. 237 of 237 shots of the menus are the same.
+  - The first version lost the background of the loading screen, which the game draws only once: the old stage map stayed on the screen. So a picture is left out only after 16 pictures with much geometry in a row, and its stream is kept until the next one ends. If a small picture follows, or the left-out one draws into a new buffer, what was left out is drawn after all. The loading screen was then right in all three positions of the skipping, 83 of 83 shots each.
+  - The game never needed that late drawing in these runs. Forced every 23rd picture (27 times on the road and at the finish), it gave the same RAM and pictures with differences of at most 16 of 255 against the full run, as without it.
+  - It is only on for WRC. Another game needs its own check, because its programs may keep something from one picture to the next.
+- **Calls inside a code window** (`in-place.patch`, dispatch.cpp): the game runs from such a window, and each call between its functions went through all units of the module, twice. The answer is now kept until the list of modules changes. Two pairs over fields 25300–25900: game thread 13.2 → 12.4 ms per field, RAM and cycles the same. Every game with code windows can use it, on the desktop too.
+
+The compiler's profile is the third change: `PROFILE=file.profdata` compiles the app with a recorded profile of the game (`-fprofile-instr-use`). The profile comes from the game's own code: keep it local.
 
 ### TOCA 2 and TOCA 3 on Android 16
 

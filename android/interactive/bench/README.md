@@ -16,7 +16,7 @@ translated game code: keep it local.
   build can be a few fields off and send the car into a wall. Look at the pictures of a route before you time it.
   `grip` (sideways m/s²) and `top` (m/s) make it race instead of cruise. For a long run, `heat N` reads the battery temperature every N seconds.
 - `half 1` draws every second picture, `ahead N` lets the game run N fields ahead of the drawing before it waits (2 without it, 3 in WRC:
-  Rally Evolved). With `swap N` it changes every N fields between `ahead` and `other`. `env PS2_WAIT_STATS 1` with `log 1` writes to `runtime.txt` what the game thread waits for. `unserved` in the results is
+  Rally Evolved). With `swap N` it changes every N fields between `ahead` and `other`. `early 1` leaves out a skipped picture's vector programs too (`../picture_skip.hpp`, WRC only); `early_other` is the second value for `swap`. `env PS2_WAIT_STATS 1` with `log 1` writes to `runtime.txt` what the game thread waits for. `unserved` in the results is
   the time in which it was ready to run and got no processor core.
 - Left-out pictures are counted from `first` on. The lead-in runs flat out and always leaves some out. Make `first` a multiple of 100.
 - `bench.py GAME APK --plan plan.json` runs the arms of a plan in the given order and prints speed, time per thread, underruns and the
@@ -43,3 +43,10 @@ translated game code: keep it local.
 
 A field is one tick of the guest's video clock: 20 ms PAL, 16.67 ms NTSC. "Potential" in the output is the speed without the
 sleep that paces the game. It says nothing when the audio buffer did the pacing.
+
+## A recorded profile
+
+`PROFILE=file.profdata` for `android/wrc/build.sh` hands clang a profile of the game (`-fprofile-instr-use`). To record one: compile the runtime,
+the renderer, the vector programs and the busiest translated units for Linux with `-fprofile-instr-generate`, run a few typical places with
+`LLVM_PROFILE_FILE` set, and merge the results with `llvm-profdata merge`. The translated libraries have to be compiled with the same profile.
+Clang 18 on Linux and the NDK r27c understood the same file. The profile contains function names and counts of the game's code: never commit it.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # WRC: Rally Evolved for Android. Game-free by default. An APK with --translations holds translated game code: it stays on
 # this computer. The release exception in AGENTS.md is for the two TOCA games only.
+# PROFILE=file.profdata compiles with a recorded profile (interactive/bench/README.md). It comes from a run of the game: keep it local.
 # NATIVE_ONLY=1 stops after the link and leaves libdriver.so in the output folder. It needs the NDK but no SDK, Java or key.
 set -euo pipefail
 umask 077
@@ -10,6 +11,7 @@ cd "$repo"
 source "$src/game.env"
 abi=arm64-v8a
 flavor=preview
+if [[ -n ${PROFILE:-} ]]; then PROFILE=$(realpath -e "$PROFILE"); fi
 renderer=$(cd "$src/.." && pwd)
 shared=$renderer
 translations=
@@ -69,7 +71,7 @@ if [[ ${CHECK_PAD:-0} == 1 ]]; then
     "$work/check-pad"
 fi
 # The runtime takes most of the time and rarely changes: keep it by the content of its sources.
-key=$(cd "$engine" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+key=$(cd "$engine" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | cat - ${PROFILE:+"$PROFILE"} | sha256sum | cut -c1-16)
 kept=$cache/runtime-$abi-$key.a
 mkdir "$work/native"
 if [[ -s $kept ]]; then cp "$kept" "$work/native/libps2runtime.a"
@@ -78,7 +80,7 @@ else
         -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
         -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-28 -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
         -DPS2_WGPU_DIR="$work/wgpu" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-        -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -ffp-contract=off"
+        -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -ffp-contract=off${PROFILE:+ -fprofile-instr-use=$PROFILE}"
     ninja -C "$work/native" -j "$jobs" ps2runtime
     cp "$work/native/libps2runtime.a" "$kept.part" && mv "$kept.part" "$kept"
 fi

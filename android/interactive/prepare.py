@@ -62,6 +62,47 @@ def frame_drop(gs):
     return '#include "frame_drop.hpp"\n' + gs
 
 
+def picture_skip(runtime, gs):
+    """Let the vector thread leave out the programs of a picture that will not be drawn (picture_skip.hpp)."""
+    src = runtime / "src"
+
+    def change(name, *pairs):
+        text = (src / name).read_text()
+        for before, after in pairs:
+            text = once(text, before, after)
+        (src / name).write_text(text)
+    change("gs/queue.hpp", ("kDownloadTrip, kIdle }", "kDownloadTrip, kIdle, kPicture }"))
+    change("gs/gif.cpp",
+           ("void out(int path, const std::uint8_t *data, std::uint32_t qwc) {\n    if (!qwc) return;\n",
+            "void out(int path, const std::uint8_t *data, std::uint32_t qwc) {\n    if (!qwc) return;\n"
+            "    if (gs::queue::role() == gs::queue::Role::Vu) picture_skip::scan(path, data, qwc);\n"),
+           ("namespace ps2::gif {\n\nnamespace {\n", '#include "picture_skip.hpp"\nnamespace ps2::gif {\n\nnamespace {\n'),
+           ("void transfer(int path, const std::uint8_t *data, std::uint32_t qwc) {\n",
+            "void transfer(int path, const std::uint8_t *data, std::uint32_t qwc) {\n"
+            "    if (path & kTripFlag) picture_skip::ticket();\n"
+            "    else if (path == 3) picture_skip::message(gs::queue::kGif, 3, qwc, data, std::size_t(qwc) * 16);\n"),
+           ("void vif1_idle() {\n", "void vif1_idle() {\n    picture_skip::message(gs::queue::kPath3Idle, 0, 0, nullptr, 0);\n"))
+    change("vif.cpp",
+           ("void run_vu(int unit, std::uint32_t address, const Ctx &c) {", "void run_vu(int unit, std::uint32_t address, const Ctx &c, bool resumes = false) {"),
+           ("        if (!c.dry) count_up(g_vu_starts);\n",
+            "        if (!c.dry && c.vu_thread && picture_skip::program(resumes)) return;\n        if (!c.dry) count_up(g_vu_starts);\n"),
+           ("c.dry ? 0u : vu::tpc(unit), c); break;", "c.dry ? 0u : vu::tpc(unit), c, true); break;"),
+           ("void transfer_words(int unit, const std::uint32_t *words, std::uint32_t count) {\n",
+            "// Starts the program that waits for its data. True when no command waits for the rest of itself.\n"
+            "bool finish_program() {\n    flush_vu(1);\n    return state(1).pending.empty() && !state(1).stalled;\n}\n\n"
+            "void transfer_words(int unit, const std::uint32_t *words, std::uint32_t count) {\n"
+            "    if (unit == 1 && (count & kTicketWords)) picture_skip::ticket();\n"
+            "    else if (unit == 1) picture_skip::message(gs::queue::kVif1, count, 0, words, std::size_t(count) * 4);\n"),
+           ("void write(int unit, std::uint32_t reg, std::uint32_t value) {\n",
+            "void write(int unit, std::uint32_t reg, std::uint32_t value) {\n"
+            "    if (unit == 1) picture_skip::message(gs::queue::kVif1Write, reg, value, nullptr, 0);\n"),
+           ('#include "vif.hpp"\n', '#include "vif.hpp"\n#include "picture_skip.hpp"\n'))
+    gs = once(gs, "        case queue::kState: serve_state(payload); break;\n",
+              "        case queue::kState: serve_state(payload); break;\n        case queue::kPicture: frame_drop::told(h.arg0); break;\n")
+    anchor = "Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_present, double budget_ms) {\n"
+    return once(gs, anchor, "unsigned pictures_waiting() { return g_posted_presents - g_presented.load(); }\n\n" + anchor)
+
+
 def prepare(work, archive, translations):
     dest = work / "ordered"
     runtime = dest / "runtime"
@@ -93,6 +134,8 @@ def prepare(work, archive, translations):
     decl = "namespace gpu { void ordered_draw(const State&,const Vertex*,const std::uint8_t*,unsigned); }\n"
     gs = once(gs, anchor, decl + anchor + pilot_ordered.PACKED)
     gs = frame_drop(pilot_ordered.INCLUDE + gs)
+    if archive == "WRC":
+        gs = picture_skip(runtime, gs)
     (dest / "gs.cpp").write_text(gs)
     wgsl = shader.read_text()
     gpu = (base / "gpu/gpu.cpp").read_text()

@@ -202,6 +202,7 @@ inline std::string begin() {
     frame_drop::blind = unsigned(value("blind", 0));      // no picture before this field: a quick way to a race on a slow machine
     if (keys.count("ahead")) frame_drop::ahead = unsigned(value("ahead", 2));
     frame_drop::half = value("half", 0);
+    frame_drop::early = value("early", frame_drop::early);
     frame_drop::configure(unsigned(value("drop", 0)));
 #endif
     return {};
@@ -220,10 +221,14 @@ bool field(Render &render, Audio &audio) {
     static std::string cores, clocks;
     const long f = long(ps2::frames_run());
 #ifdef FRAME_DROP
-    // "swap N": every N fields change between "ahead" and "other". Two runs with the two values the other way round compare them on the
-    // same road and at the same heat.
-    static const long swap = value("swap", 0), ahead = value("ahead", 2), other = value("other", 2);
-    if (swap) frame_drop::ahead = unsigned(f / swap & 1 ? other : ahead);
+    // "swap N": every N fields change between "ahead" and "other", and between "early" and "early_other". Two runs with the two values the
+    // other way round compare them on the same road and at the same heat.
+    static const long swap = value("swap", 0), ahead = value("ahead", frame_drop::ahead), other = value("other", ahead);
+    static const long early = value("early", frame_drop::early), early_other = value("early_other", early);
+    if (swap) {
+        frame_drop::ahead = unsigned(f / swap & 1 ? other : ahead);
+        frame_drop::early = f / swap & 1 ? early_other : early;
+    }
 #endif
     if (f >= first && f % 10 == 0) cores += char('0' + sched_getcpu());
     if (f >= first && f % 25 == 0) {
@@ -261,6 +266,8 @@ bool field(Render &render, Audio &audio) {
                      (unsigned long long)disc::chd.reused, disc::chd.busy / 1e6, disc::chd.worst / 1e6);
 #ifdef FRAME_DROP
         std::fprintf(out, "drop %llu of %llu\n", (unsigned long long)frame_drop::dropped, (unsigned long long)frame_drop::pictures);
+        if (frame_drop::programs) std::fprintf(out, "programs left out %llu resumed %llu made up %llu\n", (unsigned long long)frame_drop::programs,
+                                                (unsigned long long)frame_drop::resumed, (unsigned long long)frame_drop::made_up);
 #endif
         std::fclose(out);
         ps2::halt("Bench complete");

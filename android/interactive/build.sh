@@ -6,6 +6,7 @@ inputs=()
 if [[ -n $translations ]]; then inputs=(--translations "$translations"); fi
 python3 -B "$renderer/interactive/prepare.py" "$work" "$archive" "${inputs[@]}"
 units=("$ordered/gs.cpp" "$ordered/gpu.cpp" "$runtime/src/gs/gpu/tiles.cpp" "$runtime/src/gs/queue.cpp")
+if [[ $archive == WRC ]]; then units+=("$runtime/src/vif.cpp" "$runtime/src/gs/gif.cpp"); fi      # picture_skip.hpp
 if [[ -n $translations ]]; then
     units+=("$runtime/src/vu_micro.cpp")
     libs=("$ordered/libps2game.a")
@@ -18,7 +19,7 @@ if [[ -n $translations ]]; then
     fi
     defines+=(-DPERSONAL -DOFFLINE_VU)
 fi
-defines+=(-DORDERED_RENDERER -O3 -DNDEBUG -ffp-contract=off -I"$renderer/interactive" -I"$renderer"
+defines+=(-DORDERED_RENDERER -O3 -DNDEBUG -ffp-contract=off ${PROFILE:+"-fprofile-instr-use=$PROFILE"} -I"$renderer/interactive" -I"$renderer"
           -I"$runtime/include" -I"$runtime/src" -I"$runtime/src/gs" -I"$runtime/src/gs/gpu" -I"$work/wgpu/include")
 objects=()
 waits=()

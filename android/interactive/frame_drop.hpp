@@ -39,6 +39,12 @@ inline std::uint64_t pictures = 0, dropped = 0;
 inline bool single = false;
 inline unsigned last = ~0u, queued = 0, scene = 0;      // scene: the buffer that is copied from
 inline std::array<std::uint32_t, 512> drawn{};
+// Leave out the vector programs of such a picture as well (picture_skip.hpp). The vector thread then decides and calls told().
+inline std::atomic<bool> early{false};
+inline std::atomic<bool> steady{false};          // everything the last picture drew is drawn anew in every picture
+inline std::atomic<unsigned> page{~0u};          // the buffer that is shown
+// Vector programs left out, programs that went on where one of those would have ended, and times that something was drawn after all.
+inline std::uint64_t programs = 0, resumed = 0, made_up = 0;
 
 inline void configure(unsigned most) {
     limit = most;
@@ -50,15 +56,37 @@ inline void configure(unsigned most) {
     active = limit || log || hidden;
 }
 
+// Half: one drawn, one left out. A second one in a row goes only under the usual rule.
+inline bool leave_out(unsigned waiting, unsigned row) {
+    return (half && !row) || (waiting >= behind && margin.load(std::memory_order_relaxed) < (row ? kFar : slack) && row < limit);
+}
+
+// Note what the last picture has drawn.
+inline void note() {
+    bool all = true;
+    for (unsigned i = 0; i < 512; ++i) {
+        regular[i] = !touched[i] ? 0 : regular[i] < 255 ? regular[i] + 1 : 255;
+        if (touched[i] && !shown[i]) all &= regular[i] >= kRegular;
+    }
+    touched = {};
+    steady.store(all && regular[scene] >= kRegular, std::memory_order_relaxed);
+}
+
+// The vector thread's word on the picture that starts now.
+inline void told(bool out) {
+    if (!dropping) note();                       // a picture without its programs says nothing about what the game draws
+    ++pictures;
+    dropped += dropping;
+    dropping = out;
+}
+
 // A new picture starts. Decide whether it is drawn.
 inline void turn(unsigned waiting) {
-    for (unsigned i = 0; i < 512; ++i) regular[i] = !touched[i] ? 0 : regular[i] < 255 ? regular[i] + 1 : 255;
-    touched = {};
+    note();
     ++pictures;
     dropped += dropping;
     row = dropping ? row + 1 : 0;
-    // Half: one drawn, one left out. A second one in a row goes only under the usual rule.
-    dropping = (!single || regular[scene] >= kRegular) && ((half && !row) || (waiting >= behind && margin.load(std::memory_order_relaxed) < (row ? kFar : slack) && row < limit));
+    dropping = (!single || regular[scene] >= kRegular) && leave_out(waiting, row);
 }
 
 // One primitive or strip is about to go to the chip. `frame` is FRAME of its context.
@@ -68,7 +96,7 @@ inline void turn(unsigned waiting) {
     const unsigned fbp = frame & 511u;
     if (single) {
         if (last != buffer && fbp == buffer) scene = last & 511u;
-        if (last == buffer && fbp != buffer && limit) turn(queued);
+        if (last == buffer && fbp != buffer && limit && !early) turn(queued);
         last = fbp;
     }
     if (log) ++drawn[fbp];
@@ -101,6 +129,7 @@ inline bool present(unsigned field, unsigned fbp, unsigned waiting) {
     queued = waiting;
     if (fbp != buffer) {                         // the game turned the page: a new picture starts now
         buffer = fbp;
+        page.store(fbp, std::memory_order_relaxed);
         if (!single) turn(waiting);
     }
     return good;

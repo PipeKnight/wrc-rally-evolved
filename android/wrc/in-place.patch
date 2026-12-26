@@ -1,6 +1,10 @@
 From our desktop recomp of The Fast and the Furious (held-textures and vif-in-place): textures the game holds back are not moved to the
 front of the buffer after every packet, and a command that comes in two pieces is read where it lies. Same results, less copying.
 
+Our own (dispatch.cpp): a game that runs from a code window calls between its functions thousands of times per field, and each call went
+through every unit of the module twice. The answer is kept until the list of modules in place changes. One check word is still compared
+per call. Same results.
+
 diff --git a/runtime/src/gs/gif.cpp b/runtime/src/gs/gif.cpp
 index 22a1db1..af4e2ee 100644
 --- a/runtime/src/gs/gif.cpp
@@ -99,3 +103,142 @@ index 5cb4608..675ca9a 100644
      u.pending.resize(old + static_cast<std::size_t>(count));
      std::memcpy(u.pending.data() + old, words, static_cast<std::size_t>(count) * 4);
      process(unit);
+diff --git a/runtime/src/dispatch.cpp b/runtime/src/dispatch.cpp
+--- a/runtime/src/dispatch.cpp
++++ b/runtime/src/dispatch.cpp
+@@ -60,6 +60,11 @@
+ std::uint32_t g_epoch = 0;   // modules_epoch(): counts the modules added while the game runs
+ std::uint32_t g_module_span = 0;
+ std::vector<Instance> g_instances;
++std::uint32_t g_instances_now = 1;   // counts every change of g_instances, for g_served
++void clear_instances() {
++    g_instances.clear();
++    ++g_instances_now;
++}
+ 
+ bool loaded_at(const ModuleInfo &m, std::uint32_t base) {
+     if (m.fixed_base) {
+@@ -101,6 +106,7 @@
+ // Adds an instance, keeping g_instances in order of rank (higher first, the earlier one first among equals): the first one in place that
+ // has an entry is the one that runs.
+ Instance *add_instance(std::uint32_t base, const ModuleInfo *m, int rank, const SoftIndex *soft = nullptr) {
++    ++g_instances_now;
+     auto at = g_instances.begin();
+     while (at != g_instances.end() && at->rank >= rank) ++at;
+     return &*g_instances.insert(at, Instance{base, m, rank, soft && !soft->groups.empty() ? soft : nullptr});
+@@ -137,6 +143,7 @@
+         const Instance &i = g_instances[k];
+         if (pc - i.base >= i.module->size) continue;
+         if (!in_place(i)) {
++            ++g_instances_now;
+             g_instances.erase(g_instances.begin() + static_cast<std::ptrdiff_t>(k));
+             --k;
+             continue;
+@@ -228,14 +235,14 @@
+     g_kinds.assign(count, kModule);
+     g_max_rank = 0;
+     ++g_epoch;
+-    g_instances.clear();
++    clear_instances();
+     g_module_span = 0;
+     for (std::uint32_t k = 0; k < count; ++k) g_module_span = std::max(g_module_span, modules[k].size);
+ }
+ 
+ void add_modules(const ModuleInfo *modules, std::uint32_t count) { add_modules_ranked(modules, count, 0); }
+ 
+-void invalidate_window_instances() { g_instances.clear(); }
++void invalidate_window_instances() { clear_instances(); }
+ 
+ void add_modules_ranked(const ModuleInfo *modules, std::uint32_t count, int rank, const SoftChecks *soft) {
+     for (std::uint32_t k = 0; k < count; ++k) {
+@@ -252,7 +259,7 @@
+     // A module of a better rank than the ones in use must be looked at first: the instances made so far are made again when they are
+     // needed (they are only a cache of which modules are in place; a function that is running goes on in the code it started in).
+     if (rank > g_max_rank) g_max_rank = rank;
+-    if (rank > 0) g_instances.clear();
++    if (rank > 0) clear_instances();
+ }
+ 
+ void add_view_module(const ModuleInfo &view, int rank, bool covers) {
+@@ -263,7 +270,7 @@
+     g_module_span = std::max(g_module_span, view.size);
+     ++g_epoch;
+     if (rank > g_max_rank) g_max_rank = rank;
+-    if (rank > 0) g_instances.clear();
++    if (rank > 0) clear_instances();
+ }
+ 
+ std::vector<CoveringModule> modules_covering(std::uint32_t pc) {
+@@ -329,6 +336,40 @@
+     return instance_for(pc, true) != nullptr;
+ }
+ 
++namespace {
++
++// What served a code window address last time. A game that runs from a window makes thousands of calls a frame, and each one went through
++// every unit of the module twice. An answer holds while g_instances is unchanged; one check word is still compared per call, and when it
++// differs the search above runs again and drops the module. Relocatable modules and guessed entries are not kept.
++struct Served {
++    std::uint32_t pc = 0, now = 0;
++    const ModuleInfo *module = nullptr;
++    UnitFn function = nullptr;
++    std::uint16_t entry = 0;
++};
++Served g_served[4096];
++
++const Served *served(std::uint32_t pc) {
++    Served &s = g_served[(pc >> 2) & 4095u];
++    if (s.pc == pc && s.now == g_instances_now) [[likely]] {
++        const ModuleInfo &m = *s.module;
++        if (!m.check_count) return &s;
++        const std::uint32_t c = g_spot_cursor++ % m.check_count;
++        if (ld32(m.fixed_base + m.checks[2 * c]) == m.checks[2 * c + 1]) [[likely]] return &s;
++    }
++    return nullptr;
++}
++
++void keep_served(std::uint32_t pc, const Instance &i, const UnitInfo &unit, std::uint16_t entry) {
++    static const bool full = std::getenv("PS2_WINDOW_FULL") != nullptr;
++    if (full || !i.module->fixed_base) return;
++    for (const Instance &other : g_instances)
++        if (other.soft && other.soft->groups.contains(pc - other.base)) return;
++    g_served[(pc >> 2) & 4095u] = Served{pc, g_instances_now, i.module, unit.function, entry};
++}
++
++}
++
+ // ---------------------------------------------------------------------------------------------------------------- the interpreter (interp.cpp)
+ 
+ namespace {
+@@ -386,9 +427,14 @@
+     if (!interp_forced(target) && !(target & kUnwind)) {
+         const UnitInfo *u = unit_for(target);
+         if (const std::uint16_t id = u ? u->entries[(target - u->base) >> 2] : 0) [[clang::musttail]] return u->function(c, id, depth);
++        if (const Served *known = served(target)) {
++            c.base = known->module->fixed_base;
++            [[clang::musttail]] return known->function(c, known->entry, depth);
++        }
+         if (const Instance *m = instance_for(target, true)) {
+             const UnitInfo *mu = nullptr;
+             const std::uint16_t entry = module_entry(*m, target, mu);
++            keep_served(target, *m, *mu, entry);
+             c.base = m->base;
+             [[clang::musttail]] return mu->function(c, entry, depth);
+         }
+@@ -407,11 +453,16 @@
+     const UnitInfo *u = unit_for(pc);
+     const std::uint16_t id = u ? u->entries[(pc - u->base) >> 2] : 0;
+     if (!id) {
++        if (const Served *known = served(pc)) {
++            c.base = known->module->fixed_base;
++            [[clang::musttail]] return known->function(c, known->entry, depth);
++        }
+         for (bool translated = false;; translated = true) {
+             if (const Instance *m = instance_for(pc, true)) {
+                 const std::uint32_t base = m->base;
+                 const UnitInfo *mu = nullptr;
+                 const std::uint16_t entry = module_entry(*m, pc, mu);
++                keep_served(pc, *m, *mu, entry);
+                 c.base = base;
+                 // A tail call, as for the program's own units below: translated code comes here for every jump its unit does not serve, and
+                 // a plain call would keep this frame (224 bytes) until the game's function returns. A loop that jumps between a code window and
