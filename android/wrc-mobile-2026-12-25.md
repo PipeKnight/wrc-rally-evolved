@@ -227,16 +227,19 @@ In another set of three pairs the whole program had the profile (`PROFILE=file.p
 
 ### The corrected late drawing on the phone
 
-26 December, 11:35 to 11:54, TEST app only.
+26 December, 11:35 to 11:54 and 12:43 to 12:53.
 
 | Drive | Battery at the start | Speed | Gaps | RAM and cycles | Late drawings | Interpreted, unknown commands |
 |---|---|---:|---:|---|---:|---|
 | Whole stage, "Half the pictures" | 38.0 °C | 99.86 % | 202 | as on Linux | 3 | none |
+| Whole stage, "Half the pictures", scrcpy open on the PC | 34.0 to 39.3 °C | **100.0 %** | **9** | as on Linux | 3 | none |
 | Saved state, "Half the pictures" | 37.9 °C | 100.0 % | 0 | as on Linux | 0 | none |
 | Saved state, normal | 37.6 °C | 100.0 % | 0 | as on Linux | 0 | none |
 
 - The two short drives were meant to show the finish. They do not, see above.
-- No picture was taken at the moment between the result and the prize screen, so the corrected picture itself **has not been looked at on the phone**. The player's app therefore still has the first version. The corrected one is signed and ready.
+- In the second whole stage the result table, the prize screen and the save screen were looked at on the phone. They match the fully drawn run on Linux. The single picture at field 28702 itself was not caught; on Linux it matches.
+- From a cool start "Half the pictures" meets the target, with 24.8 instead of about 30 pictures per second. That is one drive.
+- The player's app was then updated in place. It still offers the disc. Its card lies where adb cannot read it, so the saves were not looked at.
 
 ### TOCA 2 and TOCA 3 on Android 16
 
@@ -288,7 +291,7 @@ The interpreter with exact arithmetic draws the same dots, as the desktop sessio
 
 ## To do on a phone
 
-1. The corrected picture between the result and the prize screen (fields 28500–28800 of the whole stage), then the update of the player's app. After that "Half the pictures" against the normal setting from the same temperature.
+1. "Half the pictures" against the normal setting from the same temperature.
 2. Exact against cut sums (`VU_FLAGS=-DPS2_VU_CUT_SUMS` for `vectors.sh`).
 3. Twenty minutes of play: temperature, clocks and sound.
 4. Handbrake and pedals by hand.
