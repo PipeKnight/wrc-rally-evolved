@@ -11,6 +11,17 @@
 7. Verify that a clean Easy Setup run prepares local EE and VU1 caches before play. Check both PAL DVD revisions, repeat setup, profile preservation, and first-stage timing on the UHD 770.
 8. Check the classic and racing trigger layouts through the PS2 pad protocol, then verify partial throttle and braking in a stage.
 
+## Release v0.2.28
+
+Published on 26 December 2026 from `ff45f6c`, built in [run 52002304552](https://github.com/PipeKnight/wrc-rally-evolved/actions/runs/52002304552).
+
+- [x] v0.2.27 on Linux, a complete setup without a compiler of the computer's own: both starts with `--direct` refused. A second setup repaired it.
+- [x] v0.2.28 over that folder and in an empty one: the setup and two starts with `--direct` each. A memory card in the folder stayed as it was.
+- [x] The window follows the game's own 16:9: not resized, resized and in full screen with a window manager, on Linux.
+- [x] The update of the patched sources from v0.2.27 in Windows PowerShell, on GitHub. The first candidate, `f92e073`, had changed a released patch; the update to it would have stopped with "Could not apply". It was found before publishing.
+- [x] The finished EXE under Wine: its 127 files, and its disc check with the right disc, another game and a file of zeros. The AppImage from GitHub: its files, and a start up to the language menu.
+- [ ] The whole setup and the game on a real Windows PC. Anything on a Mac.
+
 ## Launcher Features in RecompLauncher
 
 RecompLauncher counts four features since December 2026. Results out of six in older notes use the previous scale.

@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 # After each release: the number of patches in it and what released() prints for them.
-RELEASED = (113, "005e010702165ef4ce07bd128fd656b86980969bc2da0b66fb2bc446cce74dbd")  # v0.2.27
+RELEASED = (115, "00bed65b4904b141d3823cc080b9a26b6715d115f64e4cc139c7a7e4a834ca98")  # v0.2.28
 
 
 def listed():
