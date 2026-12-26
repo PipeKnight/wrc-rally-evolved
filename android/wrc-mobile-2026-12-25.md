@@ -241,6 +241,7 @@ In another set of three pairs the whole program had the profile (`PROFILE=file.p
 - In the second whole stage the result table, the prize screen and the save screen were looked at on the phone. They match the fully drawn run on Linux. The single picture at field 28702 itself was not caught; on Linux it matches.
 - From a cool start "Half the pictures" meets the target, with 24.8 instead of about 30 pictures per second. That is one drive.
 - The normal setting drew 29.6 pictures per second over the same stage. It was a little slow in several places (99.5 to 99.9 % in seven of 14 blocks of 1000 fields), so its sound had 42 gaps. It started 1.1 °C cooler than the drive it is compared with. One drive each.
+- **Correction, 26 December, 14:50:** all drives in this file are drives of the TEST app. In the player's app the options for leaving out pictures did nothing until now, nor did the longer lead and the late drawing: [the cause](toca-release-2026-12-26.md#rehearsal-26-december). So the player's app is slower than these numbers. The next build has the correction.
 - The player's app was then updated in place. It still offers the disc. Its card lies where adb cannot read it, so the saves were not looked at.
 
 ### TOCA 2 and TOCA 3 on Android 16

@@ -78,9 +78,23 @@ TEST apps around the unchanged libraries of 25 December (`4d45ff6b…`, `0c20345
 | TOCA 2, fields 8000–14500 | yes | 50.0 fields/s from field 8500 on | 196, all before field 8500 | not read separately |
 | TOCA 3, fields 7100–15100 | 2.7 km | 60.0 fields/s from field 8000 on, short dips near 9750 and 11500 | 792 before field 8000, then 104 | 30.3 to 32.5 °C |
 
-**The start of the TOCA 3 race is too slow: 46 to 55 fields/s up to field 8000.** It came back in two more starts of one installation (796 and 780 gaps), so it is probably not the
-first compilation of the shaders. On 24 December the TEST app of that day drove the same fields without a gap, but with other settings: every picture, 50 unheard fields before the
-start, Android before its update. Which of them matters is open. With this start the first minute misses the limit of 99 %, so the acceptance race would fail.
+**The start of the TOCA 3 race was too slow, 46 to 55 fields/s up to field 8000, and the cause is found.** The options *Skip pictures to keep speed* and
+*Half the pictures* did nothing in the players' apps. `driver.cpp` includes `mobile-fast.hpp` inside its unnamed namespace, and `frame_drop.hpp` came in there for the first
+time. So the app set a private copy of the variables, and the renderer went on with its own, which say "draw everything". The TEST apps include `bench.hpp` at the top, which
+happens to put that header in the right place. That is why no measurement showed it. All three apps are affected: TOCA 2, TOCA 3 and WRC: Rally Evolved, every build until now.
+
+How it was narrowed down, fields 7100–8800, the same autopilot and state each time:
+
+| Library | Setting | Sound gaps up to field 8000 |
+|---|---|---|
+| 25 December, the player's | as it is, 10 starts; also with the checkbox off, and 30 s after the start | 780 to 809 |
+| 24 December, TEST | skip on, 3 starts | 0 |
+| 25 December, the player's | skip set from outside, in the variables that the renderer reads | 0, two starts |
+| TOCA 2, 25 December, the player's, fields 7990–9500 | as it is | 210 |
+| the same | skip set from outside | 0 |
+
+The variables, read in the running app: limit 0, nothing left out, although both boxes were ticked. Corrected by including the header at the top of each `driver.cpp`.
+`verify.py` now refuses a library that does not export `frame_drop::configure`.
 
 A virtual controller (Android's `hid` command) works with the app's own code in both layouts: a quarter, half and full pressure, release, both pedals together, and
 buttons at the same time, 20 of 20 steps.
