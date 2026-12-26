@@ -65,6 +65,10 @@ def audit(game, log, report, seconds=1200, clock=None):
         issues.append("missing or wrong checkpoint")
     if f"Boot {serial} Vulkan=1 audio=1" not in log:
         issues.append("missing Vulkan and audio boot")
+    if not report.startswith(f"TEST TOCA Race Driver {game} TEST around libdriver "):
+        issues.append("missing or wrong TEST report")
+    if not REPORT["vulkan_started"](report):
+        issues.append("Vulkan startup unconfirmed in report")
     ends = re.findall(r"Pilot\s*: end at field (\d+) after (\d+) m", log)
     if len(ends) != 1 or int(ends[0][0]) < last:
         issues.append("missing or early stop")
@@ -102,10 +106,10 @@ def audit(game, log, report, seconds=1200, clock=None):
         times = [0] + [int(row[1]) for row in rows]
         # Wall times are printed to the nearest second, row speeds to 0.01%.
         elapsed = 0.0
-        for row in rows:
+        for index, row in enumerate(rows):
             speed = float(row[2])
-            if speed <= 0:
-                issues.append("invalid row speed")
+            if speed <= 0 or int(row[1]) <= times[index]:
+                issues.append("invalid row speed or wall time")
                 break
             elapsed += 1000 / speed
             if abs(elapsed - int(row[1])) > .5 + elapsed * .0001:

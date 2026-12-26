@@ -6,6 +6,16 @@ import sys
 ROW = re.compile(r"^ *(\d+) +([\d.]+)% +(\d+)/(\d+) gaps (\d+) lost (\d+) left (\d+)/(\d+) .* int (\d+)/(\d+)/(\d+) (.*)$")
 
 
+def vulkan_started(text):
+    # Android can split the device name across lines, losing its "on Vulkan"
+    # suffix. The selected API is logged separately after device creation.
+    selected = re.findall(r"^\[gpu\] graphics API: (\S+)", text, re.MULTILINE)
+    if selected:
+        return selected[-1] == "Vulkan"
+    return "[gpu] no device on Vulkan" not in text and bool(
+        re.search(r"^\[gpu\] .+\) on Vulkan\s*$", text, re.MULTILINE))
+
+
 def check(text, start=0, end=float("inf")):
     rows = []
     before = 0
@@ -32,5 +42,5 @@ if __name__ == "__main__":
     text = open(sys.argv[1], encoding="utf-8").read()
     for name, value in check(text, *map(float, sys.argv[2:])).items():
         print(f"{name}: {value}")
-    if "[gpu]" not in text or " on Vulkan" not in text:
-        print("note: the graphics driver did not start")
+    if not vulkan_started(text):
+        print("note: the report does not confirm Vulkan startup")

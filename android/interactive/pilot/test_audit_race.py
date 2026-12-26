@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import audit_clock
-from audit_race import GRIDS, audit
+from audit_race import GRIDS, REPORT, audit
 
 
 def drive(game):
@@ -20,7 +20,9 @@ def drive(game):
     log.append(f"Pilot : end at field {end} after {end // 3} m")
     report = [f"{i * 10} 100.00% 23/0 gaps 0 lost 0 left 100/500 cpu 12/8/6 int 2/0/0 battery 36.0 C"
               for i in range(1, 127)]
-    return "\n".join(log), "\n".join(report)
+    header = [f"TEST TOCA Race Driver {game} TEST around libdriver 0123456789ab",
+              "[gpu] graphics API: Vulkan (asked for by PS2_GPU_BACKEND)"]
+    return "\n".join(log), "\n".join(header + report)
 
 
 def clock_fixture(game, seconds):
@@ -39,6 +41,16 @@ def clock_fixture(game, seconds):
 
 
 class RaceTest(unittest.TestCase):
+    def test_graphics_driver_selection(self):
+        started = REPORT["vulkan_started"]
+        log, report = drive("2")
+        self.assertTrue(started(report))
+        self.assertTrue(started("[gpu] Adreno (Driver Build: test) on Vulkan"))
+        self.assertFalse(started("[gpu] no device on Vulkan"))
+        self.assertFalse(started(report + "\n[gpu] graphics API: OpenGL"))
+        self.assertIn("Vulkan startup unconfirmed in report", audit("2", log, report.replace("Vulkan", "GL"))["issues"])
+        self.assertIn("missing or wrong TEST report", audit("2", log, drive("3")[1])["issues"])
+
     def test_partial_log_is_diagnostic_only(self):
         log = ("12-26 17:01:01.000 12 13 I Driver : Field 16000 audio=48000 missed=0 xruns=0\n"
                "12-26 17:01:06.000 12 13 I Driver : Field 16250 audio=288000 missed=0 xruns=1")
@@ -90,8 +102,9 @@ class RaceTest(unittest.TestCase):
     def test_short_or_missing_row(self):
         log, report = drive("3")
         lines = report.splitlines()
-        for incomplete in (lines[:120], lines[:60] + lines[61:]):
-            self.assertEqual(len(audit("3", log, "\n".join(incomplete))["issues"]), 2)
+        for incomplete, issue in ((lines[:122], "short report"),
+                                  (lines[:60] + lines[61:], "wall times disagree with row speeds")):
+            self.assertIn(issue, audit("3", log, "\n".join(incomplete))["issues"])
 
     def test_wrong_grid_and_truncated_log(self):
         log, report = drive("2")
@@ -111,10 +124,10 @@ class RaceTest(unittest.TestCase):
         lines = report.splitlines()
         # 98.5% for one minute keeps the 20-minute average above 99.9%.
         elapsed = 0
-        for index, line in enumerate(lines):
+        for index, line in enumerate(lines[2:]):
             speed = 98.5 if 7 <= index < 13 else 100
             elapsed += 1000 / speed
-            lines[index] = f"{elapsed:.0f} {speed:.2f}% " + line.split(" ", 2)[2]
+            lines[index + 2] = f"{elapsed:.0f} {speed:.2f}% " + line.split(" ", 2)[2]
         result = audit("3", log, "\n".join(lines))
         self.assertGreater(result["window"]["speed"], 99.9)
         self.assertFalse(result["window"]["passes"])
