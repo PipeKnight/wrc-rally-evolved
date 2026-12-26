@@ -12,6 +12,7 @@
     }
   ],
   "start": {
+    "opens": "game",
     "program": ["WrcRecomp-Windows-x64.exe", "WrcRecomp-Linux-x64.AppImage"],
     "args": ["--disc", "{input:game}", "--data-dir", "{data}", "--setup-dir", "{data}/cache/setup", "--direct"]
   },

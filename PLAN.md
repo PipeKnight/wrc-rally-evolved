@@ -10,3 +10,15 @@
    - In the later full run with heavier concurrent CPU load, 26 of 1,031 intervals fell below 40 FPS. Replaying the village on that same build at lower CPU load kept all measured intervals above 49.7 FPS. [Full-stage and checkpoint measurements](docs/windows-probe.md#full-stage-replay-with-native-lane-ordering)
 7. Verify that a clean Easy Setup run prepares local EE and VU1 caches before play. Check both PAL DVD revisions, repeat setup, profile preservation, and first-stage timing on the UHD 770.
 8. Check the classic and racing trigger layouts through the PS2 pad protocol, then verify partial throttle and braking in a stage.
+
+## Launcher Features in RecompLauncher
+
+RecompLauncher counts four features since December 2026. Results out of six in older notes use the previous scale.
+
+On 26 December 2026 the Developer Hub showed 3 of 4 for this game with Easy Setup, Game Settings and Cloud Saves. Straight to Game was missing because the profile did not say what Play opens.
+
+- [x] Start the released v0.2.27 packages with the launcher's own arguments and list every window. The Linux AppImage and the Windows EXE under Wine open the game without the disc picker. A small test window stood in for the compiled game. As a control, a normal start of the EXE showed the picker.
+- [x] Add `"opens": "game"` to `start` in `recomplauncher.json` and cover it with a unit test.
+- [x] Close the empty console window that stayed beside the game when RecompLauncher started the Windows EXE. It can still flash at the start. Messages and the exit code reach the launcher as before.
+- [ ] Repeat the start in RecompLauncher on Windows and with the macOS package.
+- [ ] Confirm 4 of 4 on the Hub card. RecompLauncher reads the profile inside the release, so this needs the next version.
