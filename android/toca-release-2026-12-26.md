@@ -108,6 +108,17 @@ How it was narrowed down, fields 7100–8800, the same autopilot and state each 
 The variables, read in the running app: limit 0, nothing left out, although both boxes were ticked. Corrected by including the header at the top of each `driver.cpp`.
 `verify.py` now refuses a library that does not export `frame_drop::configure`.
 
+**The corrected libraries, 15:18 to 15:24.** The autopilot around the unchanged `libdriver.so` of each build, default settings, a fresh installation, one run each:
+
+| | Library | Speed | Sound gaps | Left out | Battery |
+|---|---|---|---|---|---|
+| TOCA 3, fields 7100–9700 | `fd7d4030…`, candidate | 60.0 fields/s | 0 | 1,200 of 2,399 (half the pictures is its default) | 30.4 °C |
+| TOCA 2, fields 7990–9850 | `68b55201…`, candidate | 50.0 | 0 | 95 of 1,799 | not noted |
+| WRC, fields 25200–28300 | `3331e3dd…`, the player's before the correction | **36.0** (72 %) | 3,567 | 0 | 31.2 to 32.0 °C |
+| the same | `b4d0af5a…`, corrected | 50.0 | 0 | 985 of 3,049 (32 %) | 32.3 to 33.0 °C |
+
+The WRC runs start from a saved state in which the car stands near the start of the stage. They compare the two libraries, and say nothing about a whole stage.
+
 A virtual controller (Android's `hid` command) works with the app's own code in both layouts: a quarter, half and full pressure, release, both pedals together, and
 buttons at the same time, 20 of 20 steps.
 

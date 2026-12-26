@@ -1,6 +1,6 @@
 # Android pilots, 24 December 2026
 
-**WRC: Rally Evolved:** [state of 25 and 26 December](wrc-mobile-2026-12-25.md). The TEST app holds full speed over a whole stage; the player's app is not measured.
+**WRC: Rally Evolved:** [state of 25 and 26 December](wrc-mobile-2026-12-25.md). The TEST app holds full speed over a whole stage; the player's app ran at 72 % until the correction of 26 December and is not measured over a whole stage.
 
 **Numbers from TEST builds:** all Android speeds of 24 to 26 December come from TEST builds. In the players' APKs of all three games the options for leaving out pictures did nothing before the correction of 26 December: [cause and measurements](toca-release-2026-12-26.md#rehearsal-26-december).
 
