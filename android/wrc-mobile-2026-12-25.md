@@ -185,7 +185,14 @@ Two changes, both checked on Linux only so far:
   - It is only on for WRC. Another game needs its own check, because its programs may keep something from one picture to the next.
 - **Calls inside a code window** (`in-place.patch`, dispatch.cpp): the game runs from such a window, and each call between its functions went through all units of the module, twice. The answer is now kept until the list of modules changes. Two pairs over fields 25300–25900: game thread 13.2 → 12.4 ms per field, RAM and cycles the same. Every game with code windows can use it, on the desktop too.
 
-The compiler's profile is the third change: `PROFILE=file.profdata` compiles the app with a recorded profile of the game (`-fprofile-instr-use`). The profile comes from the game's own code: keep it local.
+The third change is a recorded profile for the compiler (`-fprofile-instr-use`), used only for the 130 busiest translated units. Fields 25300–25900 on Linux, three pairs, ms per field:
+
+| Build | Game thread | Vector thread | Drawing thread |
+|---|---:|---:|---:|
+| Without a profile | 14.7 | 6.4 | 7.9 |
+| Profile for the translated units | 13.9 | 6.4 | 7.9 |
+
+In another set of three pairs the whole program had the profile (`PROFILE=file.profdata`): game thread 16.6 → 14.3 ms, but vector thread 6.3 → 9.4 and drawing thread 8.9 → 14.1 ms. The training ran with `mute 1`, so the compiler took the drawing for rarely used code; the file loading at its start also weighed too much. That build is not used. The server had other work during both sets. The profile comes from the game's own code: keep it local.
 
 ### TOCA 2 and TOCA 3 on Android 16
 

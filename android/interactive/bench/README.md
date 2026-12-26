@@ -49,4 +49,6 @@ sleep that paces the game. It says nothing when the audio buffer did the pacing.
 `PROFILE=file.profdata` for `android/wrc/build.sh` hands clang a profile of the game (`-fprofile-instr-use`). To record one: compile the runtime,
 the renderer, the vector programs and the busiest translated units for Linux with `-fprofile-instr-generate`, run a few typical places with
 `LLVM_PROFILE_FILE` set, and merge the results with `llvm-profdata merge`. The translated libraries have to be compiled with the same profile.
+Measure every thread afterwards. The first profile of WRC was recorded with `mute 1` and included the loading of the saved states. Used for the whole
+program it made the game thread 14 % faster, but the vector thread took 1.5 times and the drawing thread 1.6 times as long.
 Clang 18 on Linux and the NDK r27c understood the same file. The profile contains function names and counts of the game's code: never commit it.
