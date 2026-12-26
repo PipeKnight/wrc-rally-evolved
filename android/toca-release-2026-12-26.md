@@ -64,6 +64,8 @@ Ruled out by reading: **page size** (all load segments are aligned to 16 KiB, an
 
 ## The acceptance races
 
+**TOCA 3, 26 December:** [The cold log is incomplete and the warm run had 18 AAudio underruns](interactive/pilot/toca3-audio-2026-12-26.md). Both drives covered 25.835 km. Neither counts as a pass.
+
 The owner decided on 26 December 2026 that the autopilot drives all four 20-minute races. They look at both games themselves after that and before any release.
 
 One visit per game, 45 to 60 minutes, between the turns of the GRID project:
