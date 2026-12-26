@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 
-BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
+BACKEND_REVISION = "e5728d994ca47bf59c842d82a982723facb08b56"
 RUNNER_REVISION = "gs-native32-42"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
 INSPECTOR = Path(__file__).with_name("Inspect-Disc.py")
@@ -174,6 +174,13 @@ def report_video(log_path, requested):
             pass  # A closed launcher console must not change the runner status.
 
 
+def early_driver_failure(header, tail):
+    # The NVIDIA driver can fail before wgpu returns the adapter name.
+    return (b"[gpu]" not in header and b"PS2_GPU_BACKEND=" not in header
+            and b"[crash] game: not started yet" in tail
+            and bool(re.search(rb"(?m)^\[crash\] at: nvwgf2umx\.dll\+0x[0-9a-fA-F]+\r?$", tail)))
+
+
 def recover_graphics(logs):
     """Prefer Vulkan after a recorded NVIDIA D3D12 crash, for up to eight launches."""
     try:
@@ -192,6 +199,8 @@ def recover_graphics(logs):
             continue
         api = re.search(rb"(?m)^\[gpu\] graphics API: (Direct3D 12|Vulkan)\b", header)
         if not api:
+            if early_driver_failure(header, tail):
+                return True
             continue
         crashed = re.search(rb"(?m)^\[crash\] at: ", tail)
         if api[1] == b"Vulkan":
@@ -287,13 +296,22 @@ def launch(args, disc, backend, identity, slot):
         command.extend(("--frames", str(args.FrameLimit)))
 
     (player / "disc.txt").write_text(str(disc), encoding="utf-8")
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    stderr_path = logs / f"runner-{stamp}.stderr.log"
     print(f"WRC: Rally Evolved {identity['serial']} {identity['version']} ({identity['video']})")
-    print(f"Runner log: logs/{stderr_path.name}", flush=True)
-    with stderr_path.open("wb") as errors, (logs / f"runner-{stamp}.stdout.log").open("wb") as output:
-        status = subprocess.run(command, cwd=player, env=env, stdout=output, stderr=errors,
-                                creationflags=subprocess.CREATE_NO_WINDOW, check=False).returncode
+    for attempt in range(2):
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        stderr_path = logs / f"runner-{stamp}.stderr.log"
+        print(f"Runner log: logs/{stderr_path.name}", flush=True)
+        with stderr_path.open("wb") as errors, (logs / f"runner-{stamp}.stdout.log").open("wb") as output:
+            status = subprocess.run(command, cwd=player, env=env, stdout=output, stderr=errors,
+                                    creationflags=subprocess.CREATE_NO_WINDOW, check=False).returncode
+        if attempt or status & 0xffffffff != 0xc0000005 or env.get("PS2_GPU_BACKEND"):
+            break
+        with stderr_path.open("rb") as stream:
+            startup = stream.read(65536)
+        if not early_driver_failure(startup, startup):
+            break
+        print("NVIDIA driver stopped during startup. Retrying once with Vulkan.", flush=True)
+        env["PS2_GPU_BACKEND"] = "vulkan"
     report_video(stderr_path, args.RenderScale)
     if status:
         print(f"The runner stopped with exit code {status}. See {stderr_path}.", file=sys.stderr)
@@ -321,7 +339,7 @@ def main():
     if not 0 <= args.FrameLimit <= 100000:
         parser.error("Frame limit must be between 0 and 100000.")
 
-    backend = args.SetupDirectory / f"ps2-native-recomp-{BACKEND_REVISION}"
+    backend = args.SetupDirectory / f"ps2-native-recomp-{BACKEND_REVISION}-4c6317f6d7d7"
     disc = args.Disc.resolve()
     if not backend.is_dir():
         parser.exit(3, PREPARE_FIRST + "\n")

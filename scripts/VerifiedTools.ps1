@@ -14,7 +14,7 @@ function Initialize-VerifiedTools {
     $RootPath = [IO.Path]::GetFullPath($RootPath)
     [ToolIntegrity]::CheckRoot($RootPath)
     $bootstrap = if ($AutoModellista) { '20feaa08a9ea36d27435024649c14c6f783a72bdbbaf8f526b07116e7cd022ed' }
-                 else { 'e7c27f50767b82e80936dd106b282300f69984a8338ca4ad6b69cd7ecafd8100' }
+                 else { '6dd135197739e878eb48a3d183129859560eba9dd023580ee661e88c9e35543b' }
     if (![ToolIntegrity]::TextMatches($Installer, $bootstrap)) {
         throw 'Portable installer integrity check failed. Restore the original launcher support files.'
     }

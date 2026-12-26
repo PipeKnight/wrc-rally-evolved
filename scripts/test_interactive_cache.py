@@ -13,6 +13,15 @@ launch = runpy.run_path(str(Path(__file__).with_name("Run-PreparedWindows.py")))
 
 
 class DriverRecoveryTests(unittest.TestCase):
+    def test_driver_fault_before_adapter_selection(self):
+        crash = b"[crash] at: nvwgf2umx.dll+0x80EC56\r\n[crash] game: not started yet\r\n"
+        early = launch["early_driver_failure"]
+        self.assertTrue(early(b"[env] PS2_EE_INTERACTIVE=1", crash))
+        self.assertFalse(early(b"[env] PS2_GPU_BACKEND=vulkan", crash))
+        self.assertFalse(early(b"[gpu] graphics API: Vulkan", crash))
+        self.assertFalse(early(b"", crash.replace(b"not started yet", b"frame 42")))
+        self.assertFalse(early(b"", crash.replace(b"nvwgf2umx", b"other")))
+
     def test_driver_signature_and_newer_sessions(self):
         dx = b"[gpu] graphics API: Direct3D 12 (default)\r\n"
         vk = b"[gpu] graphics API: Vulkan\n"
@@ -38,7 +47,8 @@ class DriverRecoveryTests(unittest.TestCase):
 
 class InteractiveCacheTests(unittest.TestCase):
     def run_profile(self, marker=None, override=None, serial="SCES-53247", headless=False, drain=None,
-                    scale="auto", size=None, fullscreen=False, backend=None, driver_crash=False):
+                    scale="auto", size=None, fullscreen=False, backend=None, driver_crash=False,
+                    start=None, expected=0):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             args = SimpleNamespace(SetupDirectory=root, DataDirectory=root, RenderScale=scale,
@@ -69,10 +79,30 @@ class InteractiveCacheTests(unittest.TestCase):
             if drain is not None:
                 initial["PS2_VU_LIVE_DRAIN"] = drain
             with patch.dict(os.environ, initial, clear=True), patch.object(
-                    subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run, patch("builtins.print"):
-                self.assertEqual(launch["launch"](args, root / "game.iso", root, identity, slot), 0)
+                    subprocess, "run", side_effect=start, return_value=SimpleNamespace(returncode=0)) as run, patch("builtins.print"):
+                self.assertEqual(launch["launch"](args, root / "game.iso", root, identity, slot), expected)
                 self.env = run.call_args.kwargs["env"]
                 return self.env.get("PS2_EE_INTERACTIVE")
+
+    def test_only_one_retry_before_game_start(self):
+        early = b"[crash] at: nvwgf2umx.dll+0x80EC56\r\n[crash] game: not started yet\r\n"
+        for backend, message, fail_again, apis, expected in (
+                (None, early, False, [None, "vulkan"], 0),
+                (None, early, True, [None, "vulkan"], 3),
+                ("dx12", early, False, ["dx12"], 3),
+                (None, early.replace(b"not started yet", b"frame 42"), False, [None], 3)):
+            calls = []
+
+            def start(command, env, stderr, **kwargs):
+                calls.append(env.get("PS2_GPU_BACKEND"))
+                if len(calls) == 1 or fail_again:
+                    stderr.write(message)
+                    return SimpleNamespace(returncode=0xc0000005)
+                return SimpleNamespace(returncode=0)
+
+            with self.subTest(backend=backend, message=message, fail_again=fail_again):
+                self.run_profile(backend=backend, start=start, expected=expected)
+                self.assertEqual(calls, apis)
 
     def test_driver_recovery_respects_override(self):
         self.run_profile(driver_crash=True)

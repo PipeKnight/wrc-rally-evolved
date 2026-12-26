@@ -12,7 +12,7 @@ version=$(sed -nE 's/^ *internal const string Version = "([0-9]+\.[0-9]+\.[0-9]+
 backend=$(realpath -e -- "$1")
 tool=$(realpath -e -- "$3")
 runtime=$(realpath -e -- "$4")
-printf '%s  %s\n' 4548f2b3354bb7cd10a42e93b1769ac4d21f69a1f22037f41a8b12a3c146dc4e "$backend" | sha256sum --check
+printf '%s  %s\n' 4c6317f6d7d7577b61b7c34afe2ef1564d4702c66bd6232ef7c0455a5cdf4bed "$backend" | sha256sum --check
 
 mkdir -p -- "$2"
 out=$(realpath -e -- "$2")
@@ -27,7 +27,7 @@ ln -s -- wrc-recomp.png "$app/.DirIcon"
 install -m 644 -- "$root/LICENSE" "$app/support/LICENSE"
 install -m 644 -- "$backend" "$app/support/backend.zip"
 install -m 644 -- "$root/scripts/"{Inspect-Disc.py,Warm-Stage.py,Vector-Programs.py,LinuxPortableTools.sh,LinuxCompiler.sh,linux-sdk.explicit} "$app/support"
-install -m 644 -- "$root/patches/"*.patch "$root/patches/vu1-migration.diff" "$root/patches/LICENSE" "$app/support/patches"
+install -m 644 -- "$root/patches/LICENSE" "$app/support/patches"
 printf '%s\n' "$version" > "$app/support/version.txt"
 cat > "$app/wrc-recomp.desktop" <<'DESKTOP'
 [Desktop Entry]

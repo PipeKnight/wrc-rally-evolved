@@ -34,14 +34,14 @@ if ($RenderScale -in @('low-spec', 'low-spec-single') -or ([Environment]::Proces
 $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
-$backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
+$backendRevision = 'e5728d994ca47bf59c842d82a982723facb08b56'
 $runnerRevision = 'gs-native32-42'
-$backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
+$backend = Join-Path $setup "ps2-native-recomp-$backendRevision-4c6317f6d7d7"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
-    Join-Path $setup "ps2-native-recomp-$backendRevision.zip"
+    Join-Path $setup "ps2-native-recomp-$backendRevision-4c6317f6d7d7.zip"
 }
-$archiveHash = '4548F2B3354BB7CD10A42E93B1769AC4D21F69A1F22037F41A8B12A3C146DC4E'
+$archiveHash = '4C6317F6D7D7577B61B7C34AFE2EF1564D4702C66BD6232EF7C0455A5CDF4BED'
 $discPath = (Resolve-Path -LiteralPath $Disc).Path
 if (![IO.File]::Exists($discPath) -or [IO.Path]::GetExtension($discPath) -ine '.iso') {
     throw 'Choose an extracted PS2 DVD ISO.'
@@ -70,10 +70,11 @@ try {
     $env:TMP = $env:TEMP
     # Never publish a partial extraction. Older installers extracted directly into the cache.
     function Test-BackendFiles([string]$Folder) {
-        foreach ($file in 'scripts/port.sh','scripts/portable.ps1','CMakeLists.txt','host/window.cpp','runtime/src/system.cpp') {
+        foreach ($file in 'PIPEKNIGHT','scripts/port.sh','scripts/portable.ps1','CMakeLists.txt','host/window.cpp','runtime/src/system.cpp') {
             if (![IO.File]::Exists((Join-Path $Folder $file))) { return $false }
         }
-        return $true
+        $marker = [IO.File]::ReadAllLines((Join-Path $Folder 'PIPEKNIGHT'))
+        return $marker.Length -eq 2 -and $marker[0] -ceq 'wrc-rally-evolved' -and $marker[1] -ceq $backendRevision
     }
     function Install-VerifiedBackend([string]$Zip, [string]$Target) {
         $parent = [IO.Path]::GetDirectoryName($Target)
@@ -81,7 +82,7 @@ try {
         [void][IO.Directory]::CreateDirectory($stage)
         try {
             $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-            $name = [IO.Path]::GetFileName($Target)
+            $name = "ps2-native-recomp-$backendRevision"
             $candidate = Join-Path $stage $name
             $complete = $false
             if ([IO.File]::Exists($tar)) {
@@ -117,7 +118,8 @@ try {
         if ($Direct) { throw 'Run Prepare before launching this disc.' }
         if (!(Test-Path -LiteralPath $archive -PathType Leaf)) {
             $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -Uri "https://codeload.github.com/exoteric33/ps2-native-recomp/zip/$backendRevision" -OutFile "$archive.partial" -TimeoutSec 120
+            & py -3 (Join-Path $PSScriptRoot 'ps2nr_sdk.py') "$archive.partial" | Out-Host
+            if ($LASTEXITCODE) { throw 'ps2nr SDK export failed.' }
             if ((Get-FileHash -LiteralPath "$archive.partial").Hash -ne $archiveHash) {
                 throw 'The downloaded backend archive does not match the pinned snapshot.'
             }
@@ -150,270 +152,8 @@ try {
         'PS2_SCALE', 'PS2_ROAD_AF', 'PS2_ROAD_COVERAGE', 'PS2_ROAD_MIPS', 'PS2_MIP_FILTER', 'PS2_PREWARM_ULTRA', 'PS2_INTERP_RANGE', 'PS2_TILE_THREAD', 'PS2_GPU_SUBMIT_THREAD', 'PS2_GPU_LOW_POWER', 'PS2_PAD_PROFILE',
         'PS2_WHEEL_FFB', 'PS2_WHEEL_FFB_INVERT',
         'PS2_GS_NATIVE32', 'PS2_GS_NATIVE_TRIANGLES', 'PS2_GS_DECODE_SPRITE', 'PS2_GS_TILE_BOUNDS'
-    $env:GIT_CEILING_DIRECTORIES = $setup
-    $git = Join-Path $toolchain 'mingit/cmd/git.exe'
-    # The previous release already has the GPU part of the shared patch.
-    # Repair just the old generator before checking the full patch in reverse.
-    $migration = Join-Path $root 'patches/vu1-migration.diff'
-    try {
-        $ErrorActionPreference = 'Continue'
-        & $git -C $backend apply --check --no-index $migration 2>$null
-        $needsMigration = $LASTEXITCODE -eq 0
-    } finally {
-        $ErrorActionPreference = 'Stop'
-    }
-    if ($needsMigration) {
-        & $git -C $backend apply --no-index $migration
-        if ($LASTEXITCODE) { throw 'Could not update the cached VU1 compiler.' }
-    }
-    $patches = @('ps2-native-recomp-v0.0.5-windows-setup.patch', 'ps2-native-recomp-gif-path3.patch',
-        'ps2-native-recomp-gs-clut-history.patch', 'ps2-native-recomp-gs-clut-prefix.patch', 'ps2-native-recomp-gs-decode-locality.patch',
-        'ps2-native-recomp-gs-field-snapshot.patch', 'ps2-native-recomp-gs-native32.patch',
-        'ps2-native-recomp-iop-loader-stack.patch',
-        'ps2-native-recomp-iop-module-names.patch', 'ps2-native-recomp-iop-thread-start.patch', 'ps2-native-recomp-shadow-mask-filter.patch',
-        'ps2-native-recomp-shadow-receiver-depth.patch', 'ps2-native-recomp-track-runtime.patch',
-        'ps2-native-recomp-wrc-decoded-filter.patch', 'ps2-native-recomp-wrc-native-raster.patch', 'ps2-native-recomp-wrc-sprite-decode.patch',
-        'ps2-native-recomp-wrc-tile-bounds.patch', 'ps2-native-recomp-wrc-word-order.patch',
-        'ps2-native-recomp-vu1-setup-drain.patch', 'ps2-native-recomp-pad-pressure.patch',
-        'ps2-native-recomp-racing-triggers.patch', 'ps2-native-recomp-wheel.patch',
-        'ps2-native-recomp-wheel2-feedback.patch', 'ps2-native-recomp-wheel3-status.patch',
-        'ps2-native-recomp-windows-zip-times.patch', 'ps2-native-recomp-z-audio-stall.patch',
-        'ps2-native-recomp-z-audio-start.patch',
-        'ps2-native-recomp-z-audio-tempo.patch',
-        'ps2-native-recomp-z-audio-video-start.patch',
-        'ps2-native-recomp-z-frame-timer.patch',
-        'ps2-native-recomp-z-queue-memory.patch',
-        'ps2-native-recomp-z-render-extent.patch',
-        'ps2-native-recomp-z-capture-rgb.patch',
-        'ps2-native-recomp-z-card-write.patch', 'ps2-native-recomp-z-picture-filters.patch',
-        'ps2-native-recomp-z-sound-headroom.patch',
-        'ps2-native-recomp-z-log-exit.patch',
-        'ps2-native-recomp-z-queue-start.patch',
-        'ps2-native-recomp-z-startup-draw.patch',
-        'ps2-native-recomp-z-startup-arena.patch',
-        'ps2-native-recomp-z-readback-limit.patch',
-        'ps2-native-recomp-z-exact-gs-reads.patch',
-        'ps2-native-recomp-z-batch-base-sprites.patch',
-        'ps2-native-recomp-v0.0.5-gs-upload-cache-overlap.patch',
-        'ps2-native-recomp-z-intel-dx12-draw.patch',
-        'ps2-native-recomp-z-parallel-draw.patch',
-        'ps2-native-recomp-racing-key-card.patch',
-        'ps2-native-recomp-z-quick-menu-audio.patch',
-        'ps2-native-recomp-z-auto-scale.patch',
-        'ps2-native-recomp-z-sdl-auto-scale.patch',
-        'ps2-native-recomp-z-sustained-load.patch',
-        'ps2-native-recomp-z-sample-spans.patch',
-        'ps2-native-recomp-z-vram-scale.patch',
-        'ps2-native-recomp-z-ee-interactive.patch', 'ps2-native-recomp-z-headless-exit.patch',
-        'ps2-native-recomp-z-wrc-cache-only.patch',
-        'ps2-native-recomp-z-wrc-wide-camera.patch',
-        'ps2-native-recomp-z-window-cadence.patch',
-        'ps2-native-recomp-z-zz-display-queue.patch',
-        'ps2-native-recomp-z-zzz-vector-and-fields.patch',
-        'ps2-native-recomp-z-zzzz-gamepad-buttons.patch',
-        'ps2-native-recomp-z-zzzzzz-achievements.patch',
-        'ps2-native-recomp-z-zzzzzzz-mipmap-warmup.patch',
-        'ps2-native-recomp-z-zzzzzzzz-wrc-driving-labels.patch',
-        'ps2-native-recomp-z-zzzzzzzzz-road-filter.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzz-axis.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzz-fifo-copy.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzz-stereo-bus.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzzz-vu0-returns.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzz-scale-cache.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzz-audio-drain.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzz-present-times.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzzz-sdl-timing.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzzzz-sdl-submit.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzzzzz-hud-samples.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzzzzzz-vif-linear.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzzzzzzz-bus-state.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzzzzzzzzz-reduce-aa.patch',
-        'ps2-native-recomp-z-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-audio-pace.patch',
-        'speed-01-first-present.patch',
-        'speed-02-vu-indirect.patch',
-        'speed-03-sdl-copy-ring.patch',
-        'speed-04-held-textures.patch',
-        'speed-05-live-sse41.patch',
-        'speed-06-vu-kick-store.patch',
-        'speed-07-vif-in-place.patch',
-        'speed-08-decode-index.patch',
-        'speed-09-upstream-tile-spans.patch',
-        'speed-10-upstream-shape-append.patch',
-        'speed-11-upstream-packed-triplets.patch',
-        'speed-12-upstream-defer-copies.patch',
-        'speed-13-road-filter-off.patch',
-        'speed-14-upstream-timer-wait.patch',
-        'speed-15-upstream-vu0-known-flushed.patch',
-        'speed-16-upstream-vu0-four-lanes.patch',
-        'speed-17-upstream-vu1-step-limit.patch',
-        'speed-18-upstream-vu1-round-to-zero.patch',
-        'speed-19-upstream-vu-divide-flags.patch',
-        'speed-20-upstream-vu1-jump-flags.patch',
-        'speed-21-upstream-vu0-poll-loops.patch',
-        'speed-22-upstream-vu1-divide-inline.patch',
-        'speed-23-upstream-vif-lost-stream.patch',
-        'speed-24-setup-pixels.patch',
-        'speed-25-road-joins-index.patch',
-        'speed-26-vu1-add-immediate-guard.patch',
-        'speed-27-build-simd.patch',
-        'speed-28-draw-shortcuts.patch',
-        'speed-29-host-uploads.patch',
-        'speed-30-strip-blocks.patch',
-        'speed-31-code-window-lookup.patch',
-        'speed-32-vu1-exact-madd.patch',
-        'speed-33-light-receiver-depth.patch',
-        'speed-34-vu-program-order.patch')
-
-    # Later patches edit lines added by earlier ones. Check the stack in reverse
-    # on private copies, leaving the installed sources intact even on failure.
-    function Get-InstalledPatchCount {
-        $paths = @($patches | ForEach-Object { Join-Path $root "patches/$_" })
-        $files = @{}
-        foreach ($path in $paths) {
-            foreach ($line in [IO.File]::ReadLines($path)) {
-                if ($line -match '^(?:\+\+\+ b|--- a)/([^\t]+)') {
-                    $relative = $Matches[1]
-                    if ($relative -match '(^|/)\.\.(/|$)|[:\\]|^/') { throw 'Invalid patch path.' }
-                    $files[$relative] = $true
-                }
-            }
-        }
-        $stage = Join-Path $env:TEMP ([IO.Path]::GetRandomFileName())
-        [void][IO.Directory]::CreateDirectory($stage)
-        try {
-            foreach ($relative in $files.Keys) {
-                $source = Join-Path $backend $relative
-                if (![IO.File]::Exists($source)) { continue }
-                $target = Join-Path $stage $relative
-                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
-                [IO.File]::Copy($source, $target)
-            }
-            $ErrorActionPreference = 'Continue'
-            for ($n = $paths.Count; $n -gt 0; $n--) {
-                & $git -C $stage apply --reverse --check --no-index $paths[$n-1] 2>$null
-                if ($LASTEXITCODE) { continue }
-                $reverse = $paths[($n-1)..0]
-                & $git -C $stage apply --reverse --no-index --whitespace=nowarn @reverse 2>$null
-                if (!$LASTEXITCODE) { return $n }
-                break
-            }
-            return 0
-        } finally {
-            [IO.Directory]::Delete($stage, $true)
-        }
-    }
-    $installed = 0
-    if (!$Direct -and [IO.File]::Exists((Join-Path $backend 'host/wheel_force.hpp'))) {
-        $installed = Get-InstalledPatchCount
-    }
-    foreach ($patchName in $patches) {
-        if ($installed -gt 0) { $installed--; continue }
-        if ($Direct) { break }
-        $patch = Join-Path $root "patches/$patchName"
-        $reverseOptions = @('--check', '--reverse', '--no-index')
-        if ($patchName -eq 'ps2-native-recomp-iop-loader-stack.patch') {
-            # The later thread-start patch changes the context around the loader's exit handlers.
-            $reverseOptions += '-C0'
-        }
-        if ($patchName -eq 'ps2-native-recomp-gs-native32.patch') {
-            # The shadow receiver patch changes the context after the specialized depth reads.
-            $reverseOptions += '-C0'
-        }
-        if ($patchName -eq 'ps2-native-recomp-shadow-receiver-depth.patch') {
-            # The triangle specialization changes the context before the shadow depth test.
-            $reverseOptions += '-C0'
-        }
-        # A reverse-check miss is expected on a clean install. Windows PowerShell
-        # represents Git's stderr as an error record even when it is redirected.
-        try {
-            $ErrorActionPreference = 'Continue'
-            & $git -C $backend apply @reverseOptions $patch 2>$null
-            $applied = $LASTEXITCODE -eq 0
-            # The compact display path extends three older GPU hunks. Check
-            # the full successor and any remaining files before skipping them.
-            if (!$applied -and $patchName -in @('ps2-native-recomp-z-render-extent.patch',
-                    'ps2-native-recomp-z-readback-limit.patch', 'ps2-native-recomp-z-zz-display-queue.patch')) {
-                $fieldsPatch = Join-Path $root 'patches/ps2-native-recomp-z-zzz-vector-and-fields.patch'
-                & $git -C $backend apply --check --reverse --no-index $fieldsPatch 2>$null
-                $applied = $LASTEXITCODE -eq 0
-                if ($applied -and $patchName -eq 'ps2-native-recomp-z-render-extent.patch') {
-                    & $git -C $backend apply --check --reverse --no-index '--exclude=runtime/src/gs/gpu/gpu.cpp' $patch 2>$null
-                    $applied = $LASTEXITCODE -eq 0
-                }
-            }
-            # The SDL change replaces one condition in the original window hook.
-            # The wide camera extends the cache-only draw hook.
-            if (!$applied -and $patchName -eq 'ps2-native-recomp-z-wrc-cache-only.patch') {
-                $widePatch = Join-Path $root 'patches/ps2-native-recomp-z-wrc-wide-camera.patch'
-                & $git -C $backend apply --check --reverse --no-index $widePatch 2>$null
-                $applied = $LASTEXITCODE -eq 0
-            }
-            if (!$applied -and $patchName -eq 'ps2-native-recomp-z-auto-scale.patch') {
-                $presentPatch = Join-Path $root 'patches/ps2-native-recomp-z-sdl-auto-scale.patch'
-                & $git -C $backend apply --check --reverse --no-index $presentPatch 2>$null
-                if ($LASTEXITCODE -eq 0) {
-                    & $git -C $backend apply --check --reverse --no-index '--exclude=host/window.cpp' $patch 2>$null
-                    $applied = $LASTEXITCODE -eq 0
-                }
-            }
-            # The tempo patch extends the stall guard on a reused backend.
-            if (!$applied -and $patchName -eq 'ps2-native-recomp-z-audio-stall.patch') {
-                $tempoPatch = Join-Path $root 'patches/ps2-native-recomp-z-audio-tempo.patch'
-                & $git -C $backend apply --check --reverse --no-index $tempoPatch 2>$null
-                $applied = $LASTEXITCODE -eq 0
-            }
-            # The final headless exit patch extends only the host part of the VU drain.
-            if (!$applied -and $patchName -eq 'ps2-native-recomp-vu1-setup-drain.patch') {
-                $exitPatch = Join-Path $root 'patches/ps2-native-recomp-z-headless-exit.patch'
-                & $git -C $backend apply @reverseOptions $exitPatch 2>$null
-                if ($LASTEXITCODE -eq 0) {
-                    & $git -C $backend apply @reverseOptions '--exclude=*host/main.cpp' $patch 2>$null
-                    $applied = $LASTEXITCODE -eq 0
-                }
-            }
-            # The status patch extends the USB host header after the initial install.
-            if (!$applied -and $patchName -in @('ps2-native-recomp-racing-triggers.patch', 'ps2-native-recomp-wheel.patch', 'ps2-native-recomp-wheel2-feedback.patch')) {
-                $statusPatch = Join-Path $root 'patches/ps2-native-recomp-wheel3-status.patch'
-                & $git -C $backend apply --check --reverse --no-index $statusPatch 2>$null
-                if ($LASTEXITCODE -eq 0) {
-                    $feedbackPatch = Join-Path $root 'patches/ps2-native-recomp-wheel2-feedback.patch'
-                    & $git -C $backend apply --check --reverse --no-index '--exclude=host/wheel_force.hpp' $feedbackPatch 2>$null
-                    $applied = $LASTEXITCODE -eq 0
-                }
-            }
-            # The USB extension changes the window hooks made by both pad patches.
-            if (!$applied -and $patchName -in @('ps2-native-recomp-racing-triggers.patch', 'ps2-native-recomp-wheel.patch')) {
-                $feedbackPatch = Join-Path $root 'patches/ps2-native-recomp-wheel2-feedback.patch'
-                & $git -C $backend apply --check --reverse --no-index $feedbackPatch 2>$null
-                $applied = $LASTEXITCODE -eq 0
-            }
-            # Wheel support extends the trigger mapping in poll_port.
-            if (!$applied -and $patchName -eq 'ps2-native-recomp-racing-triggers.patch') {
-                $wheelPatch = Join-Path $root 'patches/ps2-native-recomp-wheel.patch'
-                & $git -C $backend apply --check --reverse --no-index $wheelPatch 2>$null
-                $applied = $LASTEXITCODE -eq 0
-            }
-            if (!$applied -and $patchName -eq 'ps2-native-recomp-gs-clut-history.patch') {
-                # The prefix patch replaces the workgroup history scan in this patch.
-                $prefixPatch = Join-Path $root 'patches/ps2-native-recomp-gs-clut-prefix.patch'
-                & $git -C $backend apply @reverseOptions $prefixPatch 2>$null
-                $applied = $LASTEXITCODE -eq 0
-            }
-            if (!$applied -and $patchName -eq 'ps2-native-recomp-gs-native32.patch') {
-                # The triangle specialization extends the earlier native-scale pipeline.
-                $rasterPatch = Join-Path $root 'patches/ps2-native-recomp-wrc-native-raster.patch'
-                & $git -C $backend apply --check --reverse --no-index $rasterPatch 2>$null
-                $applied = $LASTEXITCODE -eq 0
-            }
-        } finally {
-            $ErrorActionPreference = 'Stop'
-        }
-        if (!$applied) {
-            & $git -C $backend apply --no-index $patch
-            if ($LASTEXITCODE) { throw "Could not apply $patchName to the pinned backend." }
-        }
-    }
-
+    # The pinned SDK already contains this game's adaptations.
+    $env:PS2_GS_PCSX2 = '0'
     $runnerDirectory = Join-Path $backend "build/native-$game"
     $runner = Join-Path $runnerDirectory 'ps2run.exe'
     $ready = Join-Path $runnerDirectory '.wrc-ready'

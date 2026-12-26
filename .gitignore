@@ -6,3 +6,7 @@ __pycache__/
 *.elf
 *.ps2
 *.state
+
+# ps2nr source checkout and SDK exports
+/.ps2nr/
+/ps2nr-sdk.zip

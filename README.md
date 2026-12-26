@@ -1,5 +1,15 @@
 # WRC: Rally Evolved Recomp
 
+## ps2nr SDK build
+
+Keep a local checkout of `PipeKnight/ps2nr` beside this repository or set
+`PIPEKNIGHT_PS2_SOURCE` to its path. Git and Python 3.10+ are required to export the SDK.
+Run `python scripts/ps2nr_sdk.py local/backend.zip` to create and check the archive for this game.
+The helper pins `e5728d994ca47bf59c842d82a982723facb08b56` and verifies SHA-256. The SDK includes the game profile;
+skip the historical patch series. Original PS2 runtime by exoteric33 and contributors,
+adapted for this game by PipeKnight. Earlier release and gameplay notes refer to their
+respective builds.
+
 ## Changes in v0.2.27
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.27)
@@ -185,7 +195,7 @@ Auto Scale can switch from 2x to 1x during play. After Easy Setup prepares Monte
 
 Setup checks the cached libraries again after a failed repair, including empty files. A manual graphics backend choice also applies to the preparation run. Windows setup uses RemoteSigned and respects system policy. After a successful Vulkan retry for a Direct3D driver fault, Windows remembers Vulkan for that disc profile. An explicit `PS2_GPU_BACKEND` still takes priority. Motor output remains off by default. Virtual input and command tracing do not verify physical feedback.
 
-This project builds a native runner for the PlayStation 2 game WRC: Rally Evolved from the user's own DVD image. It uses a pinned [ps2-native-recomp snapshot](https://github.com/exoteric33/ps2-native-recomp/tree/157e1781de61c1b338986a8f6350024838c048f1) to translate the boot ELF into C++ and provide the PS2 runtime.
+This project builds a native runner for the PlayStation 2 game WRC: Rally Evolved from the user's own DVD image. It uses a pinned [PipeKnight/ps2nr](https://github.com/PipeKnight/ps2nr) to translate the boot ELF into C++ and provide the PS2 runtime.
 
 The backend is by exoteric33, Samir Nuri and others, under the MIT licence up to 17 December 2026 ([text](patches/LICENSE)). The patches named `upstream` bring later MIT commits by ripsnort, exoteric33, Stilgear and AsuraSerph to the pinned version. Each names its commits. The `speed` patches are shared with my other PS2 ports.
 
