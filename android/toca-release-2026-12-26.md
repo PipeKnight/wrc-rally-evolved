@@ -5,7 +5,7 @@ is open for both games, and neither is published before both pass.
 
 ## Candidates
 
-**Packaged again on 26 December, 16:51, and not final.** The owner chose the icons as the default look of the touch buttons. The signing key and [acceptance](#the-acceptance-races) remain open.
+**Packaged again on 26 December, 16:51, and not final.** The owner chose the icons as the default look of the touch buttons. The owner keeps the present signing keys, one per game. [Acceptance](#the-acceptance-races) remains open, and [new libraries](#vector-programs-taken-from-the-disc) make new candidates.
 Against the packages of 15:10 (`da0ae1ce…`, `7a79efca…`) only `classes.dex` differs.
 
 | | TOCA Race Driver 2 | TOCA Race Driver 3 |
@@ -24,8 +24,8 @@ The APKs of 25 December (`19e57c0e…`, `3b03bbef…`) could not be candidates: 
 "Experimental build. Slowdowns and audio gaps are expected". `RELEASE=1` builds the package for players. New against them: the test report, a message
 instead of the silent software renderer, and the release texts. The game code, vector programs, renderer and shared sources (`53e6855`) are the same.
 
-**Still open for the owner:** the signing key. An Android app can only be updated with the key of its first release. The plan is to keep the existing
-key of each `.personal` app, which has two copies on the owner's PC.
+**Signing key.** An Android app can only be updated with the key of its first release. The owner decided on 26 December to keep the existing
+key of each `.personal` app. Both copies are on the owner's PC; one should lie elsewhere before a release.
 
 **Still interpreted.** Counted by the runtime in the trials of 24 December, with TEST builds:
 
@@ -131,6 +131,21 @@ buttons at the same time, 20 of 20 steps.
 `4e8e336a…`, `967e80a3…` and `a56b7ef8…`. The installed files have these hashes, and first install time, user id and signature stayed the same. The stored permissions for the three disc images,
 given on 25 December, are still there. adb cannot read the saves in the apps' private folders, and none of the apps was started, so the first start and the saves are for the owner to see.
 These three were built before the choice of the icons, so they start with the outlines until the player selects *icons* once.
+
+### Vector programs taken from the disc
+
+The Clio race of TOCA 3 runs eight vector programs without a translation, up to 120,000 calls in ten seconds. They were recorded on the phone (`record 1` in the plan of the TEST app).
+That is time the vector thread does not have on a warm phone; whether it explains the 18 underruns is not shown yet.
+
+All vector code of both games lies in the boot program, 15 modules each. Listing every place where a program can start (the head of a module, the target of a branch, the place after
+an end or an unconditional jump) gives 761 in TOCA 3 and 637 in TOCA 2, whatever the car, the track or the weather. Of the 77 programs recorded so far all but four are among them; three
+of those are translated already, and `3AEB87CCF81C9054` at `2888` cannot be. The new libraries keep the checked translations and add the missing ones. Before any race the translated
+programs are compared with the interpreter on the phone (`check 1`).
+
+### The TOCA 3 candidate by touch, 18:04 to 18:09
+
+Start screen, a file that is no disc, the other game's disc, the menus and a race work with real touches. That session had 94 underruns, 91 of them between fields 5250 and 5500, where the
+race starts, in an interval 238 ms longer than it should be. The cause is not known yet. Restart, saves and the update are not checked.
 
 ### TOCA 2: the 16-lap grid
 
