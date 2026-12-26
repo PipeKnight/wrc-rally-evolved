@@ -127,7 +127,7 @@ The TEST app with 271 programs started cold, went through the menus without pict
 | Game thread 2 ms faster | 99.6 % | 129 | 27 |
 | Chip 15 % faster | 99.4 % | 231 | 32 |
 
-A larger sound buffer would only add delay. The app now allows three fields (`frame_drop::ahead`). While the drawing is late, the player sees an input one field later than before. On Linux RAM and guest cycles are the same with two and three fields. So are five of five pictures without and 54 of 54 with leaving out. **Not yet measured on the phone.**
+A larger sound buffer would only add delay. The app now allows three fields (`frame_drop::ahead`). While the drawing is late, the player sees an input one field later than before. On Linux RAM and guest cycles are the same with two and three fields. So are five of five pictures without and 54 of 54 with leaving out. The phone confirmed the gain on 26 December, see [Two against three fields on the phone](#two-against-three-fields-on-the-phone).
 
 These runs also corrected something: a picture after a left-out one is not always the picture of the full run. In 13 of 35 shown pictures up to a tenth of the pixels differed by at most 8 of 255 levels, with two fields as with three. The likely cause is the game's motion blur, which mixes in the picture before. The earlier test of 33 pictures did not meet it.
 
@@ -139,7 +139,38 @@ The desktop's strip patch (`strip-blocks.patch`) is not taken: this renderer alr
 
 Check: the server's build of `54e6b37` is byte for byte the `libdriver.so` that ran on the phone, in the player's app and in the TEST app. The key of the kept runtime depended on the language setting of the machine; it is now sorted with `LC_ALL=C`.
 
-The TEST app can change between two and three fields ahead during one drive (`swap`). Two drives with the settings the other way round then compare them on the same road. The new apps have passed `verify.py`, but **have not yet run on a phone**.
+The TEST app can change between two and three fields ahead during one drive (`swap`). Two drives with the settings the other way round then compare them on the same road. They have since [run on the phone](#two-against-three-fields-on-the-phone).
+
+### Two against three fields on the phone
+
+26 December, 03:53 to 04:33, same phone and driver as the day before, on USB, screen on, without scrcpy. Two drives over Monte Carlo SS1, each ending at 04:46.08. The setting changed every 1,000 fields, and the second drive had the settings the other way round, so every part of the road was driven once with each. The first 200 fields after a change do not count.
+
+| | Two fields ahead | Three fields ahead |
+|---|---|---|
+| First drive, battery 34.1 to 39.7 °C | 96.6 %, 675 gaps | **99.7 %, 99 gaps** |
+| Second drive, battery 37.9 to 41.0 °C | 93.1 %, 1,519 gaps | **96.5 %, 774 gaps** |
+| Both, 11,200 fields each | 94.8 %, 2,194 gaps, 28.4 pictures/s | **98.0 %, 873 gaps, 27.9 pictures/s** |
+| Waiting for the drawing, per field | 3.2 ms | 1.8 ms |
+
+- Three fields leave out 60 % of the gaps. The target of 99.5 % and fewer than 60 gaps in a stage is **not reached**.
+- What is left most likely comes with heat. In the hardest part (fields 25000–27000) the game thread needed 19 ms per field in the first drive and 22 ms in the second, the vector thread 18 and 20 ms. A field lasts 20 ms. On 25 December, with a battery at 30 °C at the start, they needed 17 and 15 ms there. Android reported no throttling; the skin sensor reached 51 °C.
+- The game thread hardly ever waits for a processor core (0.06 ms per field).
+- The first drive has the RAM and cycles of Linux, and no vector program was interpreted. The second one ended early at field 28200, so there is no reference for it.
+- The drive before the repeat does not count: the script had left the card of the first drive in place, so the menus went another way and led to Sardinia. That road ran at 99.2 % with 291 gaps, none of them counted for three fields ahead.
+- One picture with the headlamps' light on the road, at 0:03 of the stage, shows no dots. Spain has not been looked at on the phone.
+- The player's app was updated in place and still offered the disc.
+- Not measured: a whole stage with three fields only, "Half the pictures", 20 minutes of play, driving by hand.
+
+### TOCA 2 and TOCA 3 on Android 16
+
+Same visit. The player's apps still offer their discs after the system update and start with one tap on **Play**. The race minutes were driven by the TEST apps of 24 December with their recorded drives, not by the player's apps.
+
+| | Speed | Gaps | Pictures left out | Graphics chip | RAM |
+|---|---|---|---|---|---|
+| TOCA 2, fields 8100–11100 | 100.0 % | 0 | 8 of 2,901 | 80 % | as on 24 December |
+| TOCA 3, fields 5400–9000 | 100.0 % | 0 | 33 of 3,500 | 86 % | as on 24 December |
+
+The pictures look right. Saves were not looked at. TOCA 2 with another start state (`dtm16-8000.state`) did not get past its start; the reason is not known, and the proven state ran at once.
 
 ### Speed patches of the desktop
 
@@ -173,7 +204,7 @@ The interpreter with exact arithmetic draws the same dots, as the desktop sessio
 
 ## To do on a phone
 
-1. The whole stage three times: two and three fields ahead changing every 1000 fields, the same the other way round, then "Half the pictures". With `PS2_WAIT_STATS` and `unserved`.
-2. Repeated pairs, also with "Half the pictures" and without scrcpy. Exact against cut sums (`VU_FLAGS=-DPS2_VU_CUT_SUMS` for `vectors.sh`).
+1. "Half the pictures" against the normal setting, both with three fields ahead, over the whole stage and from the same temperature.
+2. Exact against cut sums (`VU_FLAGS=-DPS2_VU_CUT_SUMS` for `vectors.sh`).
 3. Twenty minutes of play: temperature, clocks and sound.
 4. Handbrake and pedals by hand.
