@@ -33,6 +33,14 @@ files directory. Stream `logcat -s Pilot Driver` from launch through the stop
 marker. A final ring-buffer dump can lose the first minutes. Save `report.txt`
 and `race-clock.bin` under unique names before the next start or uninstall.
 
+The private phone runner uses [collect_race.py](collect_race.py) for routes
+`2l` and `3`. `clock_plan` sets the stop field for 60 or 1200 seconds of
+measurement; a legacy 1260-second invocation retains its extra time.
+`clear_outputs` checks that the previous TEST outputs are gone before launch.
+After closing the stream, `collect` pulls `RUN-clock.bin` and `RUN-report.txt`,
+checks both against `RUN-stream.log`, writes `RUN-audit.json` and stops on
+failure. Use a fresh run name for each attempt.
+
 ```sh
 python3 -B audit_race.py 2 minute.log minute-report.txt --clock minute-clock.bin --seconds 60
 python3 -B audit_race.py 3 warm.log warm-report.txt --clock warm-clock.bin --seconds 1200

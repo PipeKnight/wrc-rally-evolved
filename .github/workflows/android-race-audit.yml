@@ -33,4 +33,4 @@ jobs:
         run: |
           c++ -std=c++20 -Wall -Wextra -Werror test_race_trace.cpp -o "$RUNNER_TEMP/test-race-trace"
           "$RUNNER_TEMP/test-race-trace" "$RUNNER_TEMP"
-          python3 -B -W error -m unittest -v test_audit_race
+          python3 -B -W error -m unittest -v test_audit_race test_collect_race
