@@ -80,8 +80,11 @@ if [[ -z "$data" ]]; then
 fi
 if [[ -z "$disc" && $mode == play && $direct == 0 ]]; then
     if [[ -r "$data/disc.txt" ]]; then disc=$(<"$data/disc.txt"); fi
+    title='Select your WRC: Rally Evolved PS2 disc'
     if [[ ! -r "$disc" ]] && command -v zenity >/dev/null; then
-        disc=$(zenity --file-selection --title='Select your WRC: Rally Evolved PS2 disc' --file-filter='PS2 DVD ISO | *.[Ii][Ss][Oo]') || exit 0
+        disc=$(zenity --file-selection --title="$title" --file-filter='PS2 DVD ISO | *.[Ii][Ss][Oo]') || exit 0
+    elif [[ ! -r "$disc" ]] && command -v kdialog >/dev/null; then
+        disc=$(kdialog --title "$title" --getopenfilename "$HOME" '*.iso *.ISO') || exit 0
     fi
 fi
 [[ -f "$disc" && -r "$disc" && "${disc,,}" == *.iso ]] || fail 2 'Choose a readable retail PS2 DVD ISO.'
@@ -135,6 +138,12 @@ if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; 
     [[ $direct == 0 ]] || fail 3 'Run --prepare with this disc before using --direct.'
     if [[ $mode == prepare ]]; then echo 'progress 0.15 Building the native runner'; fi
     export PS2_JOBS=${PS2_JOBS:-8}
+    # An earlier setup may have found no ar, and that build folder never looks for it again.
+    for stale in "$backend"/build/*/CMakeCache.txt; do
+        if [[ -f $stale ]] && grep -q '^CMAKE_AR:.*-NOTFOUND$' -- "$stale"; then
+            rm -rf -- "${stale%/*}"
+        fi
+    done
     "$backend/scripts/port.sh" "$slot" "$disc" --native-only --no-explore </dev/null
     [[ -x "$runner" ]] || fail 3 'Native runner build failed.'
     printf '%s' "$runner_revision" >"$ready"
