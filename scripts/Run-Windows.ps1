@@ -262,7 +262,8 @@ try {
         'speed-31-code-window-lookup.patch',
         'speed-32-vu1-exact-madd.patch',
         'speed-33-light-receiver-depth.patch',
-        'speed-34-vu-program-order.patch')
+        'speed-34-vu-program-order.patch',
+        'speed-35-game-format.patch')
 
     # Later patches edit lines added by earlier ones. Check the stack in reverse
     # on private copies, leaving the installed sources intact even on failure.

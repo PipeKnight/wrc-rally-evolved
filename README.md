@@ -213,7 +213,7 @@ Release packages are built on GitHub Actions without an executable packer. Use t
 .\WrcRecomp-Windows-x64.exe --window-size 3440x1440 --render-scale 4
 ```
 
-`--window-size` changes the output window. `--render-scale` controls the internal render scale from 1 to 4. The window preserves the 4:3 presentation by default or requests 16:9 with `--widescreen`. An ultrawide window adds side bars and retains that picture aspect. Use `--fullscreen` for desktop fullscreen or `--help` to list options.
+`--window-size` changes the output window. `--render-scale` controls the internal render scale from 1 to 4. The window follows the picture format chosen in the game, 4:3 or 16:9; `--widescreen` shows 16:9 in any case. An ultrawide window adds side bars and retains that picture aspect. Use `--fullscreen` for desktop fullscreen or `--help` to list options.
 
 For 4K output with a lighter graphics load, set **Display mode** to **4K window** and **Internal resolution** to **Native PS2 (1x)** in RecompLauncher. The equivalent standalone arguments are `--window-size 3840x2160 --render-scale 1`. Increasing the internal scale to 4x processes up to 16 times as many pixels in scaled draw targets.
 
