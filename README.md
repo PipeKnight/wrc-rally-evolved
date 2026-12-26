@@ -1,5 +1,21 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v0.2.28
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.28)
+
+On Linux, v0.2.26 and v0.2.27 could refuse to start the game from RecompLauncher after a complete setup, with the message "Linux tools are missing, outdated or damaged"; this is fixed, and the setup of this version repairs an affected folder.
+
+The window follows the picture format you choose in the game. With 16:9 under aspect ratio in the game's options, the game squeezed its picture for a wide television and the window went on showing it at 4:3 with bars at the sides. Now the window shows 16:9 as soon as you change the option. A window that you have not resized grows wider. The launcher setting "Request 16:9" is no longer needed for this.
+
+RecompLauncher now knows that Play opens the game at once. On Windows, no empty console window stays beside the game when a launcher starts it.
+
+After a save, the memory card is copied in small steps instead of all at once, which can remove a short hitch on slower computers.
+
+On Linux, setup also works on systems without `ar` and the other binutils programs. It clears away what a failed setup left behind, and the disc picker also works with kdialog. If you end the setup, the hidden game that it runs ends too.
+
+Tested on Linux, and the Windows launcher under Wine. A real Windows PC and Apple Silicon are not tested with these changes.
+
 ## Changes in v0.2.27
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.27)
