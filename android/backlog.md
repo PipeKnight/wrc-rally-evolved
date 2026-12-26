@@ -151,7 +151,9 @@ ELF identity. Repeat from clean inputs. Keep each game open until its own eviden
   Keep disc images, original executables, generated sources, keys, saves and captures private.
 - **TOCA release evidence:** require three consecutive clean, steered one-minute runs
   with audio at ≥98% speed, <1% clock drift and zero additional xruns, then qualify the
-  independent long grid. For each intended APK require **three cold and three warm
-  20-minute races**, each meeting the [Stage 6 limits](racing-performance.md#stage-6-checklist).
+  independent long grid. The [26 December decision](toca-release-2026-12-26.md#the-acceptance-races)
+  requires **one cold and one warm 20-minute race per game** with the candidate's exact
+  library, each meeting the [Stage 6 limits](racing-performance.md#stage-6-checklist).
+  Verify the candidate itself separately for input, saves, updates and the owner's review.
   The shared pilot checklist alone cannot qualify a TOCA release. Neither title may
   ship until both pass. Keep device, revision and distribution claims separate.

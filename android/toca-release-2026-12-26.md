@@ -128,5 +128,33 @@ buttons at the same time, 20 of 20 steps.
 given on 25 December, are still there. adb cannot read the saves in the apps' private folders, and none of the apps was started, so the first start and the saves are for the owner to see.
 These three were built before the choice of the icons, so they start with the outlines until the player selects *icons* once.
 
-Still open: TOCA 2 needs a longer race than the recorded 9 minutes. A state for 16 laps exists,
-but earlier attempts to start from it failed.
+### TOCA 2: the 16-lap grid
+
+The [16-lap DTM checkpoint](stage-6-2026-12-22.md) uses the pilot's state format 12.
+The translated RD2 build at `fe557e0` uses backend `157e1781` with
+[`vector-2.patch`](interactive/vector-2.patch) and accepts at most version 11.
+The [host test](interactive/pilot/test_dtm_grid.cpp) reproduced `state file from another version`
+with the original. The [converter](interactive/pilot/dtm_grid_v11.py) accepts just that checkpoint.
+It checks that no VU0 wait or early envelope is active and that sound RAM reproduces all 96
+buffered block flags. It removes those extra fields from a new copy. Leave TOCA 3's state alone.
+
+On 26 December the same Linux loader accepted the copy at field 8000. Position
+`(-462.754, -281.680)` and heading `(-0.431, 0.903)` matched the earlier grid.
+The [GS/GIF bytes](gs_snapshot.py) were identical. The copy has SHA-256
+`e2e6a02bca1840f0ea5d13b8aad4161b860daf55cbcd40f84d209249db5d51e4`.
+
+Reproduce in a private workspace with the translated RD2 runtime sources and a host
+`libps2runtime.a` built with the vector patch. Keep both states out of Git.
+
+```sh
+python3 -B "$pilot/dtm_grid_v11.py" dtm16-8000.state dtm16-grid-v11.state
+clang++-18 -std=c++20 -O2 -I"$runtime/include" "$pilot/test_dtm_grid.cpp" \
+    "$build/libps2runtime.a" -lpthread -ldl -o check-grid
+./check-grid dtm16-8000.state dtm16-grid-v11.state
+```
+
+For the [autopilot](interactive/pilot/pilot.cpp), use that copy, neutral input until field
+8470, the 314-point DTM road with its original speed limits, `player 0x005B2CE0`,
+`rate 50`, `drive 8470` and `last 68700`. The intended window is `[8700,68700)`.
+The Linux check stops at restore. Verify the 16-lap HUD, sustained movement, sound and
+timing on Android before counting a race.

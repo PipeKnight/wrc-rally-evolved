@@ -390,7 +390,7 @@ Check multiple camera views, weather, shadows, transparency, bodywork, collision
 
 #### Stage 6 checklist
 
-This is the shared pilot checklist. For [TOCA release acceptance](backlog.md#decisions-that-changed-since-19-december), every cold and warm run must last 20 minutes and pass the full limits on the exact APK. Both titles must pass before either ships.
+This is the shared pilot checklist. For [TOCA release acceptance](toca-release-2026-12-26.md#the-acceptance-races), the owner replaced the run counts below on 26 December: one cold and one warm 20-minute race per game with its exact candidate library, then separate checks on the candidate APK. Both titles must pass before either ships.
 
 Use one checklist per **game × executable × device × driver × build** combination. Use normal cooling and 1× game speed for the final measurements.
 
