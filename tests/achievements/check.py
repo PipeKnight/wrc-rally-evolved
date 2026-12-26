@@ -1,5 +1,6 @@
 """Test the client from the mounted package without game files or an account."""
-import os
+import hashlib
+import runpy
 from pathlib import Path
 import struct
 import subprocess
@@ -44,17 +45,22 @@ def fixture(path):
 def check(support):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        with zipfile.ZipFile(support / "backend.zip") as archive:
-            header, = [name for name in archive.namelist() if name.endswith("/runtime/include/ps2/system.hpp")]
-            prefix = header.split("runtime/include/")[0]
+        sdk = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/ps2nr_sdk.py"))
+        bundle = support / "backend.zip"
+        if hashlib.sha256(bundle.read_bytes()).hexdigest() != sdk["SHA256"]:
+            raise RuntimeError("The package does not contain the pinned ps2nr SDK")
+        # The mounted package already contains the game-specific client.
+        prefix = sdk["NAME"] + "/"
+        with zipfile.ZipFile(bundle) as archive:
+            if archive.read(prefix + "PIPEKNIGHT").decode().splitlines() != [sdk["GAME"], sdk["REV"]]:
+                raise RuntimeError("Incorrect game profile in the SDK")
             for name in archive.namelist():
                 if name.startswith(prefix + "runtime/include/"):
                     archive.extract(name, work)
+            for name in ("ra.cmake", "ra_client.hpp", "ra_game.hpp", "ra_http.hpp",
+                         "ra_ui.hpp", "achievements_memory.hpp"):
+                archive.extract(prefix + "host/" + name, work)
         source = work / prefix
-        patch, = (support / "patches").glob("*-achievements.patch")
-        subprocess.run(["git", "apply", "--no-index", "--include=host/ra*",
-                        "--include=host/achievements_memory.hpp", "--include=runtime/include/ps2/system.hpp",
-                        str(patch)], cwd=source, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(work)), check=True)
         fixture(work / "fixture.iso")
         build = work / "build"
         subprocess.run(["cmake", "-S", str(Path(__file__).resolve().parent), "-B", build,

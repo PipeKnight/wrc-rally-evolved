@@ -20,7 +20,7 @@ using System.Windows.Forms;
 internal static class WrcRecomp
 {
     internal const string Version = "0.2.27";
-    private const string Backend = "ps2-native-recomp-e5728d994ca47bf59c842d82a982723facb08b56.zip";
+    private const string Backend = "ps2-native-recomp-6753caa7e348e86d3a47f1337602522bc476d17e.zip";
     private const string Help =
         "WRC: Rally Evolved Recomp\n\n" +
         "WrcRecomp.exe [--disc PATH] [--data-dir PATH] [--setup-dir PATH]\n" +

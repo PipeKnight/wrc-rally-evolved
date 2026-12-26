@@ -34,14 +34,14 @@ if ($RenderScale -in @('low-spec', 'low-spec-single') -or ([Environment]::Proces
 $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
-$backendRevision = 'e5728d994ca47bf59c842d82a982723facb08b56'
+$backendRevision = '6753caa7e348e86d3a47f1337602522bc476d17e'
 $runnerRevision = 'gs-native32-42'
-$backend = Join-Path $setup "ps2-native-recomp-$backendRevision-4c6317f6d7d7"
+$backend = Join-Path $setup "ps2-native-recomp-$backendRevision-421d7e1ee743"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
-    Join-Path $setup "ps2-native-recomp-$backendRevision-4c6317f6d7d7.zip"
+    Join-Path $setup "ps2-native-recomp-$backendRevision-421d7e1ee743.zip"
 }
-$archiveHash = '4C6317F6D7D7577B61B7C34AFE2EF1564D4702C66BD6232EF7C0455A5CDF4BED'
+$archiveHash = '421D7E1EE743407A96BFD99F933448CB26DF1F7EC5215A46FCDB52FD45EEEFCA'
 $discPath = (Resolve-Path -LiteralPath $Disc).Path
 if (![IO.File]::Exists($discPath) -or [IO.Path]::GetExtension($discPath) -ine '.iso') {
     throw 'Choose an extracted PS2 DVD ISO.'
