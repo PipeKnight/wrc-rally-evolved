@@ -122,5 +122,9 @@ The WRC runs start from a saved state in which the car stands near the start of 
 A virtual controller (Android's `hid` command) works with the app's own code in both layouts: a quarter, half and full pressure, release, both pedals together, and
 buttons at the same time, 20 of 20 steps.
 
+**The owner's three apps carry the correction since 26 December, 16:29.** With the owner's yes `org.pipeknight.toca2.personal`, `toca3.personal` and `wrc.personal` were updated in place:
+`4e8e336a…`, `967e80a3…` and `a56b7ef8…`. The installed files have these hashes, and first install time, user id and signature stayed the same. The stored permissions for the three disc images,
+given on 25 December, are still there. adb cannot read the saves in the apps' private folders, and none of the apps was started, so the first start and the saves are for the owner to see.
+
 Still open: TOCA 2 needs a longer race than the recorded 9 minutes. A state for 16 laps exists,
 but earlier attempts to start from it failed.
