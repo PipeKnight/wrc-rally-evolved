@@ -2,7 +2,8 @@
 // Android resolves the calls of libdriver.so through this library first, because this one is loaded first (Pilot.java). So two functions
 // of the runtime pass through here: one before the game starts, for the saved state, and one per field, for the pad.
 // The plan is pilot.txt beside the TEST app's disc: "state FILE", "tape FILE", "road FILE", "player ADDRESS", "drive FIELD", "grip", "top",
-// "brakes" (see ../bench/README.md) and "last FIELD", where the session ends as if the player had left.
+// "brakes" (see ../bench/README.md), "wait SECONDS" before the race is loaded, "half true|false" for the checkbox (read by Pilot.java) and
+// "last FIELD", where the session ends as if the player had left.
 #include "../bench/drive.hpp"
 #include <android/log.h>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 #include <jni.h>
 #include <map>
 #include <sstream>
+#include <unistd.h>
 
 #define SAY(...) __android_log_print(ANDROID_LOG_INFO, "Pilot", __VA_ARGS__)
 namespace ps2 {
@@ -35,6 +37,15 @@ template <class F> F real(const char *name) {
     auto f = reinterpret_cast<F>(dlsym(driver, name));
     if (!f) SAY("no %s", name), std::abort();
     return f;
+}
+
+int megahertz(int policy) {
+    int khz = 0;
+    if (std::FILE *f = std::fopen(("/sys/devices/system/cpu/cpufreq/policy" + std::to_string(policy) + "/scaling_cur_freq").c_str(), "r")) {
+        if (std::fscanf(f, "%d", &khz) != 1) khz = 0;
+        std::fclose(f);
+    }
+    return khz / 1000;
 }
 
 void read_plan() {
@@ -67,6 +78,7 @@ namespace ps2 {
 [[gnu::visibility("default")]] void set_pad_connected(int port, bool on) {
     real<void (*)(int, bool)>("_ZN3ps217set_pad_connectedEib")(port, on);
     read_plan();
+    sleep(unsigned(number("wait", 0)));
     if (!plan.count("state")) return;
     std::ifstream in(folder + plan["state"], std::ios::binary);
     std::vector<char> bytes((std::istreambuf_iterator<char>(in)), {});
@@ -93,7 +105,7 @@ namespace ps2 {
         set_pad_buttons(uint16_t(mask), 0);
         set_pad_axis(2, uint8_t(r.lx), 0);
         set_pad_axis(3, uint8_t(r.ly), 0);
-        if (f % 3000 == 0) SAY("field %ld, %.0f m, %.1f m/s", f, drive.moved(), drive.pace());
+        if (f % 250 == 0) SAY("field %ld, %.0f m, %.1f m/s, cores %d %d %d MHz", f, drive.moved(), drive.pace(), megahertz(0), megahertz(3), megahertz(7));
     }
     latch();
 }
