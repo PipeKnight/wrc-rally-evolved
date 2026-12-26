@@ -175,14 +175,17 @@ So the phone does slow down, in steps, without telling the thermal service. Less
 
 ### Less work per picture
 
-Three changes. The numbers in this section are from Linux; the phone follows [below](#the-lighter-build-on-the-phone):
+Three changes. The numbers in this section are from Linux; the phone follows [below](#the-lighter-build-on-the-phone).
+
+**What the short runs show.** Runs over fields 25200–28100 and 28000–30000 here start from a saved state (`heavy.state`). Its car is stuck near the start of the stage and never reaches the finish; the timer is past four minutes and the progress bar is almost empty. This was noticed only at the third phone visit. Two builds can be compared there, because both draw the same scene. It is not the hard part of the stage, and it says nothing about the finish.
+
 
 - **The vector programs of a left-out picture are left out too** ([picture_skip.hpp](interactive/picture_skip.hpp)). Up to now such a picture (44 % of them on the phone) was dropped just before the graphics chip, after the vector thread had worked out its geometry. The vector thread now sees in its own stream where the next picture begins, decides there and tells the drawing thread. Data and registers still go to the vector unit and the GS. Fields 25200–25700 with every second picture left out: vector thread 8.9 → 5.5 ms per field, drawing thread 9.4 → 8.1 ms.
   - RAM and guest cycles are the same on five roads.
   - Pictures, old against new way of leaving out: 37 shots of Monte Carlo differ from the full run in the same six places and by the same number of pixels. In four other rallies (entries 4, 7, 10, 14) all compared pictures are the same except one or two right after the leaving out begins. 237 of 237 shots of the menus are the same.
   - The first version lost the background of the loading screen, which the game draws only once: the old stage map stayed on the screen. So a picture is left out only after 16 pictures with much geometry in a row, and its stream is kept until the next one ends. If a small picture follows, or the left-out one draws into a new buffer, what was left out is drawn after all. The loading screen was then right in all three positions of the skipping, 83 of 83 shots each.
-  - Late drawing needs the picture's whole stream. Pictures of this game begin in the data of a DIRECT command that came one message earlier. The first version started after that command, so it read the picture's first registers as commands. Mostly that did no visible harm. With "Half the pictures" at field 28702, between finish and result, it gave 669 unknown commands and 33 interpreted programs, on the phone and in the same way on Linux. The stream now starts at the last point where no command and no packet was open, and the registers of VIF1 and the memories, registers and code of VU1 go back to where they stood there. The same place then runs without an unknown command or an interpreted program.
-  - Forced every 23rd picture on the road (11 times), the corrected late drawing gave the same RAM and pictures with differences of at most 16 of 255 against the full run. The loading screen is right in all 70 shots. From the hard part to the end (fields 28000–30000, every second picture left out) 71 of 81 shots are the same, the others differ by at most 24 of 255.
+  - Late drawing needs the picture's whole stream. Pictures of this game begin in the data of a DIRECT command that came one message earlier. The first version started after that command, so it read the picture's first registers as commands. Mostly that did no visible harm. With "Half the pictures" at field 28702, between the result and the prize screen, it gave 669 unknown commands and 33 interpreted programs, on the phone and in the same way on Linux. The stream now starts at the last point where no command and no packet was open, and the registers of VIF1 and the memories, registers and code of VU1 go back to where they stood there. The same place then runs without an unknown command or an interpreted program.
+  - Forced every 23rd picture on the road (11 times), the corrected late drawing gave the same RAM and pictures with differences of at most 16 of 255 against the full run. The loading screen is right in all 70 shots. From the saved state (fields 28000–30000, every second picture left out) 71 of 81 shots are the same, the others differ by at most 24 of 255. At the end of the whole stage (fields 28110–30000, with the finish, the result and the menu) 173 of 176 shots are the same and the others differ by at most 16 of 255. All three late drawings of that run fall into this part, the one at field 28702 included.
   - It is only on for WRC. Another game needs its own check, because its programs may keep something from one picture to the next.
 - **Calls inside a code window** (`in-place.patch`, dispatch.cpp): the game runs from such a window, and each call between its functions went through all units of the module, twice. The answer is now kept until the list of modules changes. Two pairs over fields 25300–25900: game thread 13.2 → 12.4 ms per field, RAM and cycles the same. Every game with code windows can use it, on the desktop too.
 
@@ -217,10 +220,23 @@ In another set of three pairs the whole program had the profile (`PROFILE=file.p
 - RAM and guest cycles are those of Linux in every complete drive. New 2 and "Half the pictures" ended with another hash than the others (`533b3e3af329b8d5`): the script had removed the card but left its backups, and then the app does not format a new one. Linux gives the same hash and cycles with an unformatted card.
 - Late drawing of a left-out picture happened one to three times per drive.
 - Three drives (new 4, "Half the pictures" and a fifth one, stopped after two minutes at 42 °C) started above the agreed limit of 38 °C. That was a mistake in the plan. The script now refuses it.
-- The first drive over the hard part (fields 25300–28100, battery 37 °C, clocks not yet lowered) had no gap at 99.9 %. Leaving out the vector programs saved the vector thread 0.6 ms there; few pictures are left out when the phone is cool.
+- A short run from the saved state with the stuck car (fields 25300–28100, battery 37 °C) had no gap at 99.9 %. Leaving out the vector programs saved the vector thread 0.6 ms there; few pictures are left out when the phone is cool.
 - Five pictures of Spain (rally 14, 0:12 to 0:24) show no dots on the road. The car stood at the barrier most of that time, so its speed says nothing.
-- In "Half the pictures" 33 vector programs were interpreted. That was a mistake in the late drawing, [see above](#less-work-per-picture). It is corrected in the sources, but **not yet in the app on the phone**: the server's build queue was full until the phone went back.
-- Not measured: 20 minutes of play, driving by hand, the corrected build on the phone.
+- In "Half the pictures" 33 vector programs were interpreted. That was a mistake in the late drawing, [see above](#less-work-per-picture).
+- Not measured: 20 minutes of play, driving by hand.
+
+### The corrected late drawing on the phone
+
+26 December, 11:35 to 11:54, TEST app only.
+
+| Drive | Battery at the start | Speed | Gaps | RAM and cycles | Late drawings | Interpreted, unknown commands |
+|---|---|---:|---:|---|---:|---|
+| Whole stage, "Half the pictures" | 38.0 °C | 99.86 % | 202 | as on Linux | 3 | none |
+| Saved state, "Half the pictures" | 37.9 °C | 100.0 % | 0 | as on Linux | 0 | none |
+| Saved state, normal | 37.6 °C | 100.0 % | 0 | as on Linux | 0 | none |
+
+- The two short drives were meant to show the finish. They do not, see above.
+- No picture was taken at the moment between the result and the prize screen, so the corrected picture itself **has not been looked at on the phone**. The player's app therefore still has the first version. The corrected one is signed and ready.
 
 ### TOCA 2 and TOCA 3 on Android 16
 
@@ -272,7 +288,7 @@ The interpreter with exact arithmetic draws the same dots, as the desktop sessio
 
 ## To do on a phone
 
-1. The corrected late drawing, then "Half the pictures" against the normal setting from the same temperature.
+1. The corrected picture between the result and the prize screen (fields 28500–28800 of the whole stage), then the update of the player's app. After that "Half the pictures" against the normal setting from the same temperature.
 2. Exact against cut sums (`VU_FLAGS=-DPS2_VU_CUT_SUMS` for `vectors.sh`).
 3. Twenty minutes of play: temperature, clocks and sound.
 4. Handbrake and pedals by hand.
