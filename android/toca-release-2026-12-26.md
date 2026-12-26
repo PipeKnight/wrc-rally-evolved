@@ -144,6 +144,24 @@ an end or an unconditional jump) gives 761 in TOCA 3 and 637 in TOCA 2, whatever
 of those are translated already, and `3AEB87CCF81C9054` at `2888` cannot be. The new libraries keep the checked translations and add the missing ones. Before any race the translated
 programs are compared with the interpreter on the phone (`check 1`). The list comes from [`vector_starts.py`](interactive/vector_starts.py).
 
+| 26 December, 19:31 to 19:41 | Before | New |
+|---|---|---|
+| TOCA 3, `libdriver.so` | `fd7d4030…`, 51.0 MB | `efae50d3…`, 72.3 MB |
+| TOCA 3, candidate, not final | `62fee178…`, 51.1 MB | `35785a94…`, 72.4 MB |
+| TOCA 2, `libdriver.so` | `68b55201…`, 47.6 MB | `a479e414…`, 64.5 MB |
+| TOCA 2, candidate, not final | `bdb5723e…`, 47.7 MB | `379e18b4…`, 64.6 MB |
+| Clio race, 100 seconds, interpreted VU1 calls in ten seconds | 6,420 to 123,355 | 0 to 3 |
+| the same, vector thread, ms per field after the first ten seconds | 11.4 to 13.1 at 37.0 to 37.1 °C | 11.9 to 13.2 at 37.9 °C |
+
+- **The programs calculate right in the Clio race:** 705,900 sampled calls on the phone, 0 differences from the interpreter. This covers the programs that this stretch uses, not all that were added.
+- **They do not make the thread's milliseconds shorter.** The phone ran both at 100 % and picks its clock by the load, so these single runs at different temperatures do not show what is gained or
+  lost. The warm race decides.
+- The checked translations are byte for byte the same objects as before, and the added ones stand behind them in the archive. Only `libdriver.so` differs between the old and the new packages; the signing
+  certificates are the same.
+- With the new library the race start by touch had no underrun in 135 seconds. Its longest field after the boot took 62 ms, at the change from the menus to the race.
+- A race chosen in the menus still interprets up to 800 calls in ten seconds with either library. They cost nothing measurable, and which program it is has not been looked at.
+- TOCA 2's new library has not run on a phone yet.
+
 ### The TOCA 3 candidate by touch, 18:04 to 18:09
 
 Start screen, a file that is no disc, the other game's disc, the menus and a race work with real touches. That session had 94 underruns, 91 of them in one pause of about 240 ms
