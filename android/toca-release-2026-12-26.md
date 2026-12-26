@@ -146,8 +146,13 @@ programs are compared with the interpreter on the phone (`check 1`). The list co
 
 ### The TOCA 3 candidate by touch, 18:04 to 18:09
 
-Start screen, a file that is no disc, the other game's disc, the menus and a race work with real touches. That session had 94 underruns, 91 of them between fields 5250 and 5500, where the
-race starts, in an interval 238 ms longer than it should be. The cause is not known yet. Restart, saves and the update are not checked.
+Start screen, a file that is no disc, the other game's disc, the menus and a race work with real touches. That session had 94 underruns, 91 of them in one pause of about 240 ms
+between fields 5250 and 5500, where the race starts. Restart, saves and the update are not checked.
+
+**The pause was probably scrcpy's, not the game's.** At 18:41 the TEST app with the same `libdriver.so` went the same way by touch and named the busy threads of every field over 30 ms (`slow 30`
+in the plan). The race started at 100 % without an underrun. Field 7327 then took 156 ms (8 underruns) with 10 ms of work in each of the game's threads. In that moment scrcpy closed on the PC and switched
+the phone's screen power on, for which SurfaceFlinger needed 241 ms (`Finished setting power mode On(2)`), and the game waited for the screen. The phone's log of the first session is gone, so for that one
+only the length of the pause fits. Counted races run without scrcpy, or with it untouched from start to end.
 
 ### TOCA 2: the 16-lap grid
 
