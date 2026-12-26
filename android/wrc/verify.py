@@ -41,6 +41,8 @@ def verify(apk, abi, flavor, renderer="", vectors=""):
         raise ValueError("Wrong translation mode")
     if ("ordered_draw" in symbols) != (renderer == "ordered"):
         raise ValueError("Wrong Vulkan renderer")
+    if renderer == "ordered" and "_ZN10frame_drop9configureEj" not in symbols:
+        raise ValueError("The options for leaving out pictures do not reach the renderer")
     if vectors:
         if not translated or "register_mobile_vu" not in symbols or "register_mobile_overlay" not in symbols:
             raise ValueError("Missing offline tables")

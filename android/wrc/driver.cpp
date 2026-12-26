@@ -22,6 +22,7 @@ void register_mobile_overlay();      // the game loads eight programs over each 
 void register_mobile_vu();
 #endif
 #ifdef ORDERED_RENDERER
+#include "frame_drop.hpp"     // here, not first inside the namespace below: the renderer reads the same variables
 #include "ordered_strip.hpp"
 #endif
 

@@ -5,8 +5,10 @@
 // "brakes" (see ../bench/README.md), "wait SECONDS" before the race is loaded, "half true|false" for the checkbox (read by Pilot.java) and
 // "last FIELD", where the session ends as if the player had left.
 #include "../bench/drive.hpp"
+#include <algorithm>
 #include <android/log.h>
 #include <cstdlib>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <jni.h>
 #include <map>
@@ -20,6 +22,11 @@ bool load_state(const std::uint8_t *data, std::size_t size);
 void set_pad_buttons(std::uint16_t mask, int port);
 void set_pad_pressure(int bit, std::uint8_t value, int port);
 void set_pad_axis(int axis, std::uint8_t value, int port);
+}
+namespace frame_drop {        // what the app has really switched on
+extern bool half, active;
+extern unsigned limit;
+extern std::uint64_t pictures, dropped;
 }
 extern "C" void Java_org_pipeknight_mobile_Driver_state(JNIEnv *, jclass, jint);
 
@@ -46,6 +53,31 @@ int megahertz(int policy) {
         std::fclose(f);
     }
     return khz / 1000;
+}
+
+// Milliseconds of processor time per field since the last call, for the busiest threads.
+std::string busy(long fields) {
+    static std::map<int, double> before;
+    std::vector<std::pair<double, std::string>> all;
+    if (DIR *dir = opendir("/proc/self/task")) {
+        while (const dirent *e = readdir(dir)) {
+            const int id = std::atoi(e->d_name);
+            unsigned long long ran = 0, waited = 0;
+            char name[32] = {};
+            const std::string base = std::string("/proc/self/task/") + e->d_name;
+            if (!id) continue;
+            if (std::FILE *f = std::fopen((base + "/schedstat").c_str(), "r")) (void)!std::fscanf(f, "%llu %llu", &ran, &waited), std::fclose(f);
+            if (std::FILE *f = std::fopen((base + "/comm").c_str(), "r")) (void)!std::fscanf(f, "%31[^\n]", name), std::fclose(f);
+            const double now = double(ran) / 1e6;
+            all.push_back({(now - std::exchange(before[id], now)) / double(fields), name + std::string(":") + e->d_name});
+        }
+        closedir(dir);
+    }
+    std::sort(all.rbegin(), all.rend());
+    std::string out;
+    char part[64];
+    for (size_t i = 0; i < std::min<size_t>(6, all.size()); ++i) std::snprintf(part, sizeof part, " %.1f %s", all[i].first, all[i].second.c_str()), out += part;
+    return out;
 }
 
 void read_plan() {
@@ -78,6 +110,7 @@ namespace ps2 {
 [[gnu::visibility("default")]] void set_pad_connected(int port, bool on) {
     real<void (*)(int, bool)>("_ZN3ps217set_pad_connectedEib")(port, on);
     read_plan();
+    if (plan.count("skip")) frame_drop::limit = unsigned(number("skip", 0)), frame_drop::active = true;      // for a build that forgot to
     sleep(unsigned(number("wait", 0)));
     if (!plan.count("state")) return;
     std::ifstream in(folder + plan["state"], std::ios::binary);
@@ -105,7 +138,8 @@ namespace ps2 {
         set_pad_buttons(uint16_t(mask), 0);
         set_pad_axis(2, uint8_t(r.lx), 0);
         set_pad_axis(3, uint8_t(r.ly), 0);
-        if (f % 250 == 0) SAY("field %ld, %.0f m, %.1f m/s, cores %d %d %d MHz", f, drive.moved(), drive.pace(), megahertz(0), megahertz(3), megahertz(7));
+        if (f % 250 == 0) SAY("field %ld, %.0f m, %.1f m/s, cores %d %d %d MHz", f, drive.moved(), drive.pace(), megahertz(0), megahertz(3), megahertz(7)), SAY("ms per field:%s", busy(250).c_str()),
+            SAY("half %d, limit %u, left out %llu of %llu", frame_drop::half, frame_drop::limit, (unsigned long long)frame_drop::dropped, (unsigned long long)frame_drop::pictures);
     }
     latch();
 }
