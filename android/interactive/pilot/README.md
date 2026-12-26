@@ -45,3 +45,13 @@ Check the phone temperature, audible continuity, APK identity and run order
 separately. Three consecutive qualifying minutes precede the cold and warm runs.
 The [release checklist](../../toca-release-2026-12-26.md) also requires playing
 on the actual candidate, including controls and saves.
+
+## Instrument check, 26 December 2026
+
+The three DTM minutes at 18:31–18:37 used the superseded `68b552014791…`
+library. **Exclude all three from release acceptance.** Each trace matched all
+3,001 reference clock samples and the installed TEST APK matched the local
+file. The largest drift was 0.00272%, the longest interval was 30.07 ms and
+the xrun count never increased. An earlier attempt ended with only seven
+report rows and the audit rejected it. The longer tail above gave nine rows
+on all three repeats. Repeat the checks with the new candidate libraries.
