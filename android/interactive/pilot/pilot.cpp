@@ -4,18 +4,25 @@
 // The plan is pilot.txt beside the TEST app's disc: "state FILE", "tape FILE", "road FILE", "player ADDRESS", "drive FIELD", "grip", "top",
 // "brakes" (see ../bench/README.md), "wait SECONDS" before the race is loaded, "half true|false" for the checkbox (read by Pilot.java) and
 // "last FIELD", where the session ends as if the player had left.
+// "record 1" writes every vector program that has no translation into the folder vu1, "check 1" compares
+// the translated ones with the interpreter (stderr.txt), "slow MS" names the
+// threads that were busy in every field longer than that. None of them is for a race that counts.
 #include "../bench/drive.hpp"
 #include <algorithm>
 #include <android/log.h>
 #include <cstdlib>
 #include <dirent.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <map>
 #include <sstream>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define SAY(...) __android_log_print(ANDROID_LOG_INFO, "Pilot", __VA_ARGS__)
+#include "race_trace.hpp"
 namespace ps2 {
 std::uint64_t frames_run();
 bool load_state(const std::uint8_t *data, std::size_t size);
@@ -35,6 +42,7 @@ std::string folder;
 std::map<std::string, std::string> plan;
 std::vector<bench::Row> tape;
 bench::Drive drive;
+RaceTrace trace;
 
 long number(const char *key, long other) { return plan.count(key) ? std::strtol(plan[key].c_str(), nullptr, 0) : other; }
 float metres(const char *key, float other) { return plan.count(key) ? std::strtof(plan[key].c_str(), nullptr) : other; }
@@ -112,22 +120,45 @@ namespace ps2 {
     read_plan();
     if (plan.count("skip")) frame_drop::limit = unsigned(number("skip", 0)), frame_drop::active = true;      // for a build that forgot to
     sleep(unsigned(number("wait", 0)));
+    if (plan.count("record")) mkdir((folder + "vu1").c_str(), 0770), setenv("PS2_VU_RECORD", (folder + "vu1").c_str(), 1);   // vector programs without a translation
+    if (plan.count("check"))        // every 64th call of a translated program is compared with the interpreter; the words go to stderr.txt
+        if (const int f = open((folder + "stderr.txt").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0660); f >= 0) dup2(f, STDERR_FILENO), close(f), setenv("PS2_VU_CHECK", "1", 1);
     if (!plan.count("state")) return;
     std::ifstream in(folder + plan["state"], std::ios::binary);
     std::vector<char> bytes((std::istreambuf_iterator<char>(in)), {});
     if (!load_state(reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size())) SAY("cannot load the state"), std::abort();
     SAY("state at field %llu", (unsigned long long)frames_run());
+    // "clock 60" or "clock 1200": trace the guest timer on an endurance grid.
+    if (plan.count("clock") && (plan.count("record") || plan.count("check") ||
+        !trace.start(long(frames_run()), number("player", 0), number("rate", 0),
+                     number("clock", 0), number("last", 0)))) {
+        SAY("invalid race clock plan");
+        std::abort();
+    }
 }
 // The app calls this in every field, after it has passed on the touches and the controller.
 [[gnu::visibility("default")]] void latch_pads_now() {
     static const auto latch = real<void (*)()>("_ZN3ps214latch_pads_nowEv");
     const long f = long(frames_run());
     static const long from = number("drive", 1L << 30), last = number("last", 0);
+    if (static const long slow = number("slow", 0); slow) {
+        timespec t{};
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        const double now = t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+        static double before = now;
+        const double took = now - std::exchange(before, now);
+        const std::string who = busy(1);
+        if (took > double(slow)) SAY("long field %ld, %.0f ms, pictures %llu, ms of the threads:%s", f, took, (unsigned long long)frame_drop::pictures, who.c_str());
+    }
+    static const long seconds = number("clock", 0);
+    if (seconds) trace.observe(f, g_ram);
     if (last && f >= last) {
         static bool told = false;
+        if (!told && seconds) SAY("race clock %ld s: end ns %lld", seconds, trace.finish(folder + "race-clock.bin"));
         if (!told) told = true, SAY("end at field %ld after %.0f m", f, drive.moved()), Java_org_pipeknight_mobile_Driver_state(nullptr, nullptr, 2);
     } else if (f >= from && drive.ready() || size_t(f) < tape.size()) {
         const bench::Row r = f >= from && drive.ready() ? drive() : tape[size_t(f)];
+        if (seconds) trace.input(f, r.lx, r.gas);
         unsigned mask = r.mask;
         const auto pressure = [&](int bit, unsigned v) {
             if (v) mask |= 1u << bit;
@@ -138,7 +169,7 @@ namespace ps2 {
         set_pad_buttons(uint16_t(mask), 0);
         set_pad_axis(2, uint8_t(r.lx), 0);
         set_pad_axis(3, uint8_t(r.ly), 0);
-        if (f % 250 == 0) SAY("field %ld, %.0f m, %.1f m/s, cores %d %d %d MHz", f, drive.moved(), drive.pace(), megahertz(0), megahertz(3), megahertz(7)), SAY("ms per field:%s", busy(250).c_str()),
+        if (f % 250 == 0 && !plan.count("slow")) SAY("field %ld, %.0f m, %.1f m/s, cores %d %d %d MHz", f, drive.moved(), drive.pace(), megahertz(0), megahertz(3), megahertz(7)), SAY("ms per field:%s", busy(250).c_str()),
             SAY("half %d, limit %u, left out %llu of %llu", frame_drop::half, frame_drop::limit, (unsigned long long)frame_drop::dropped, (unsigned long long)frame_drop::pictures);
     }
     latch();
