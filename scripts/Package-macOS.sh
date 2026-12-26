@@ -79,7 +79,9 @@ marker = old / "previous"
 marker.write_text("unchanged")
 disc = root / "invalid [disc].iso"
 disc.write_bytes(bytes(2048 * 32))
-current = cache / (prefix + "-" + settings["runner_revision"])
+import hashlib
+digest = hashlib.sha256((support / "support/backend.zip").read_bytes()).hexdigest()
+current = cache / (prefix + "-" + digest[:12] + "-" + settings["runner_revision"])
 source = current / "host/window.cpp"
 stamp = None
 for attempt in range(2):

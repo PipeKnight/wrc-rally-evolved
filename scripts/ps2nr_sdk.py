@@ -8,8 +8,8 @@ import tempfile
 import zipfile
 
 GAME = "wrc-rally-evolved"
-REV = "6753caa7e348e86d3a47f1337602522bc476d17e"
-SHA256 = "421d7e1ee743407a96bfd99f933448cb26df1f7ec5215a46fcdb52fd45eeefca"
+REV = "ead305f033643cf9d3239cf90acc2fb676a5052e"
+SHA256 = "95cb27a4d86e24053a4a964e94e143fd81557630030100ba4e8835bfaaaadb88"
 ROOT = Path(__file__).resolve().parents[1]
 NAME = f"ps2-native-recomp-{REV}"
 
