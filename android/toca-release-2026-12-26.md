@@ -5,7 +5,19 @@ is open for both games, and neither is published before both pass.
 
 ## Candidates
 
-**Not built yet.** The build waits for its place on the build server; the hashes come here. They are not final before the owner has chosen the look of the touch buttons and the signing key.
+**Built on 26 December, 15:10, and not final.** The owner has not yet chosen the look of the touch buttons or the signing key, and no acceptance race has been driven.
+
+| | TOCA Race Driver 2 | TOCA Race Driver 3 |
+|---|---|---|
+| Package, version | `org.pipeknight.toca2`, 0.1.0 | `org.pipeknight.toca3`, 0.1.0 |
+| Source | `fe557e0` | `31586d2` |
+| APK | `da0ae1cea09325a961d6bb6d8b93554206871c486fdec576976533c74c011133` | `7a79efca180f324150790edac2ed8b23c1ca009e5c8659f8f7d87372cdfa194b` |
+| `libdriver.so` | `68b5520147917073f170044403c5a287976ca298d411928677db244e80019113` | `fd7d4030c9444ce113cbdce9529a31b4df2fd0f85747d67822f527fbb77745fa` |
+| Icon | the official cover from `store-art` | the official cover from `store-art` |
+
+The native library comes from the build server, the package and the signature from the owner's PC. As a control the server also built the sources of 25 December. Its libraries have the size and the
+sections of the shipped ones (`4d45ff6b…`, `0c203452…`) but are not byte-identical. Every difference counted lies in the read-only strings and in 2,991 (TOCA 2) and
+8,537 (TOCA 3) bytes of code, by name the functions of the runtime and of the graphics library that use such strings. That fits another order of the strings; it was not proved for each byte.
 
 The APKs of 25 December (`19e57c0e…`, `3b03bbef…`) could not be candidates: package `….personal`, version `0.1.0-personal`, and a start screen that says
 "Experimental build. Slowdowns and audio gaps are expected". `RELEASE=1` builds the package for players. New against them: the test report, a message
