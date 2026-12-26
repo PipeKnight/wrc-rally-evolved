@@ -1,10 +1,16 @@
+import hashlib
+import json
+import struct
 import unittest
+from unittest.mock import patch
 
+import audit_clock
 from audit_race import GRIDS, audit
 
 
 def drive(game):
-    serial, checkpoint, rate, _ = GRIDS[game]
+    serial, checkpoint = GRIDS[game]
+    rate = audit_clock.GRIDS[game][1]
     log = [f"Pilot : state at field {checkpoint}", f"Driver : Boot {serial} Vulkan=1 audio=1"]
     end = checkpoint + 1260 * rate
     for field in range((checkpoint // 250 + 1) * 250, end, 250):
@@ -15,6 +21,21 @@ def drive(game):
     report = [f"{i * 10} 100.00% 23/0 gaps 0 lost 0 left 100/500 cpu 12/8/6 int 2/0/0 battery 36.0 C"
               for i in range(1, 127)]
     return "\n".join(log), "\n".join(report)
+
+
+def clock_fixture(game, seconds):
+    """Synthetic timers for parser tests only. Never replace a real HUD digest."""
+    first, rate, _ = audit_clock.GRIDS[game]
+    data = bytearray(b"TOCACLK1")
+    values = []
+    for i in range(seconds * rate + 1):
+        word = struct.pack("<f", i / rate)
+        values.append(struct.unpack("<f", word)[0])
+        ns = 1_000_000_000 + i * 10**9 // rate
+        data.extend(audit_clock.SAMPLE.pack(ns, first + i, *([int.from_bytes(word, "little")] * 3),
+                                            i * .25, 0, 120 + i % 10, 255))
+    digest = hashlib.sha256(json.dumps(values, separators=(",", ":")).encode()).hexdigest()
+    return data, f"\nPilot : race clock {seconds} s: end ns {ns}", digest
 
 
 class RaceTest(unittest.TestCase):
@@ -29,28 +50,61 @@ class RaceTest(unittest.TestCase):
 
     def test_both_rates(self):
         for game in GRIDS:
-            result = audit(game, *drive(game))
-            self.assertEqual(result["issues"], [])
-            self.assertEqual(result["window"]["seconds"], 1200)
+            for seconds in (60, 1200):
+                log, report = drive(game)
+                data, marker, digest = clock_fixture(game, seconds)
+                with patch.dict(audit_clock.REPLAYS, {("toca" + game, seconds): (None, None, None, digest)}):
+                    result = audit(game, log + marker, report, seconds, data)
+                self.assertEqual(result["issues"], [])
+                self.assertEqual(result["clock"]["drift_pct"], 0)
+                self.assertEqual(result["clock"]["steps"], seconds * audit_clock.GRIDS[game][1])
+                self.assertEqual(result["window"]["seconds"], seconds + (10 if game == "2" else 0))
+                self.assertEqual(result["fields"][0], 8700 if game == "2" else 7700)
+
+    def test_clock_is_required_and_bound_to_run(self):
+        log, report = drive("2")
+        data, marker, _ = clock_fixture("2", 60)
+        self.assertIn("missing race-clock.bin", audit("2", log, report)["issues"])
+        for trace, stream, error in ((data, log, "does not belong"), (data[:-1], marker, "length"),
+                                     (data, marker, "different race time")):
+            with self.assertRaisesRegex(ValueError, error):
+                audit_clock.verify("2", 60, trace, stream)
+
+    def test_clock_corruption_and_pause(self):
+        data, marker, digest = clock_fixture("3", 60)
+        pos = 8 + 100 * audit_clock.SAMPLE.size
+        for offset, error in ((8, "missing field"), (12, "inconsistent race timer")):
+            broken = data.copy()
+            broken[pos + offset] ^= 1
+            with self.assertRaisesRegex(ValueError, error):
+                audit_clock.verify("3", 60, broken, marker)
+        for i in range(100):
+            at = 8 + i * audit_clock.SAMPLE.size
+            struct.pack_into("<q", data, at, struct.unpack_from("<q", data, at)[0] - 100_000_000)
+        with patch.dict(audit_clock.REPLAYS, {("toca3", 60): (None, None, None, digest)}):
+            result = audit_clock.verify("3", 60, data, marker)
+        self.assertLess(result["drift_pct"], 1)
+        self.assertGreater(result["worst_ms"], 100)
+        self.assertFalse(result["passes"])
 
     def test_short_or_missing_row(self):
         log, report = drive("3")
         lines = report.splitlines()
         for incomplete in (lines[:120], lines[:60] + lines[61:]):
-            self.assertFalse(audit("3", log, "\n".join(incomplete))["complete_and_within_limits"])
+            self.assertEqual(len(audit("3", log, "\n".join(incomplete))["issues"]), 2)
 
     def test_wrong_grid_and_truncated_log(self):
         log, report = drive("2")
         for bad in (log.replace("state at field 8000", "state at field 7950"),
                     log.replace("Field 11000", "missing"), log.split("end at field")[0]):
-            self.assertFalse(audit("2", bad, report)["complete_and_within_limits"])
+            self.assertGreater(len(audit("2", bad, report)["issues"]), 1)
 
     def test_car_stopped_and_sound_lost(self):
         log, report = drive("2")
         stopped = log.replace("field 10500, 3500 m", "field 10500, 3416 m")
         self.assertIn("check for a stationary car", audit("2", stopped, report)["issues"])
-        self.assertFalse(audit("2", log.replace("xruns=0", "xruns=-1"), report)["complete_and_within_limits"])
-        self.assertFalse(audit("2", log, report.replace("gaps 0", "gaps 1"))["complete_and_within_limits"])
+        self.assertGreater(len(audit("2", log.replace("xruns=0", "xruns=-1"), report)["issues"]), 1)
+        self.assertFalse(audit("2", log, report.replace("gaps 0", "gaps 1"))["window"]["passes"])
 
     def test_one_slow_minute(self):
         log, report = drive("3")
@@ -63,4 +117,4 @@ class RaceTest(unittest.TestCase):
             lines[index] = f"{elapsed:.0f} {speed:.2f}% " + line.split(" ", 2)[2]
         result = audit("3", log, "\n".join(lines))
         self.assertGreater(result["window"]["speed"], 99.9)
-        self.assertFalse(result["complete_and_within_limits"])
+        self.assertFalse(result["window"]["passes"])

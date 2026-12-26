@@ -82,9 +82,11 @@ One visit per game, 45 to 60 minutes, between the turns of the GRID project:
 **The TEST app holds the same `libdriver.so`, byte for byte.** [pilot/build.py](interactive/pilot/build.py) takes it out of the candidate, compares it again in the finished
 app and prints the hash. The differences are the package ID, name, icon, version and signature, an automatic start with its own disc, and
 [libpilot.so](interactive/pilot/pilot.cpp). That library is loaded first, so two calls of `libdriver.so` pass through it: `set_pad_connected`, where it loads the saved race, and
-`latch_pads_now`, where it sets the pad in every field. Nothing in it draws, plays sound or keeps time. It proves nothing about touch or controllers.
+`latch_pads_now`, where it sets the pad in every field. It can read the race timer. The candidate library handles rendering, sound and pacing. The autopilot proves nothing about touch or controllers.
 
-[report-check.py](interactive/report-check.py) checks each report against the limits.
+[report-check.py](interactive/report-check.py) summarizes complete rows. Use the
+[race audit](interactive/pilot/README.md) to check a full minute or twenty minutes,
+including the guest timer and steering at each field.
 
 ### Rehearsal, 26 December
 
@@ -174,7 +176,8 @@ clang++-18 -std=c++20 -O2 -I"$runtime/include" "$pilot/test_dtm_grid.cpp" \
 
 For the [autopilot](interactive/pilot/pilot.cpp), use that copy, neutral input until field
 8470, the 314-point DTM road with its original speed limits, `player 0x005B2CE0`,
-`rate 50`, `drive 8470` and `last 68700`. The intended window is `[8700,68700)`.
+`rate 50` and `drive 8470`. The intended window is `[8700,68700)`. Keep the app
+running after field 68700 for the report copy as described in the race audit.
 
 **Android restore check, 18:13, Xiaomi 13 Ultra, Android 16.** The TEST app restored
 field 8000, booted `SLES_526.38` with Vulkan and sound, and stopped at the requested

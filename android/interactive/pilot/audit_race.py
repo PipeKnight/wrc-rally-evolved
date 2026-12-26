@@ -1,6 +1,6 @@
-"""Cross-check a 20-minute TEST drive. This does not certify the game clock or audible output.
+"""Cross-check a TEST drive. The log alone cannot certify the game clock or audible output.
 
-Usage: python audit_race.py 2|3 RUN.log RUN-report.txt
+Usage: python audit_race.py 2|3 RUN.log RUN-report.txt [--seconds 60] [--clock race-clock.bin]
 Keep both inputs private. The log is from logcat -d -s Pilot Driver.
 """
 import argparse
@@ -9,10 +9,11 @@ import json
 from pathlib import Path
 import re
 import runpy
+import audit_clock
 
 
 REPORT = runpy.run_path(str(Path(__file__).resolve().parents[1] / "report-check.py"))
-GRIDS = {"2": ("SLES_526.38", 8000, 50, 2), "3": ("SLUS_211.82", 7100, 60, 1)}
+GRIDS = {"2": ("SLES_526.38", 8000), "3": ("SLUS_211.82", 7100)}
 MOTION = re.compile(r"Pilot\s*: field (\d+), (\d+) m, [\d.]+ m/s")
 SOUND = re.compile(r"Driver\s*: Field (\d+) audio=(\d+) missed=(\d+) xruns=(-?\d+)")
 
@@ -39,14 +40,27 @@ def trace_summary(log, rate):
             "missed_delta": end[3] - start[3], "xruns_delta": end[4] - start[4] if min(r[4] for r in stamps) >= 0 else None}
 
 
-def audit(game, log, report):
-    serial, checkpoint, rate, lead = GRIDS[game]
-    # Each complete row measures ten seconds of guest fields, even if the wall
-    # clock runs more slowly. Fix the window before looking at performance.
-    first = checkpoint + lead * 10 * rate
-    last = first + 1200 * rate
+def audit(game, log, report, seconds=1200, clock=None):
+    serial, checkpoint = GRIDS[game]
+    if seconds not in (60, 1200):
+        raise ValueError("use a minute or twenty minutes")
+    first, rate, _ = audit_clock.GRIDS[game]
+    last = first + seconds * rate
+    # DTM starts 14 seconds after restore. Include both partial rows in the
+    # report screen. Only the per-field trace measures its exact boundaries.
+    lead = (first - checkpoint) // (10 * rate)
+    row_end = (last - checkpoint + 10 * rate - 1) // (10 * rate)
     issues = []
     result = {"fields": [first, last], "issues": issues, "available_log": trace_summary(log, rate)}
+    if clock is not None:
+        try:
+            result["clock"] = audit_clock.verify(game, seconds, clock, log)
+            if not result["clock"]["passes"]:
+                issues.append("clock drift, speed or pause outside limits")
+        except ValueError as exc:
+            issues.append(str(exc))
+    else:
+        issues.append("missing race-clock.bin")
     if re.findall(r"Pilot\s*: state at field (\d+)", log) != [str(checkpoint)]:
         issues.append("missing or wrong checkpoint")
     if f"Boot {serial} Vulkan=1 audio=1" not in log:
@@ -76,15 +90,15 @@ def audit(game, log, report):
             result["audio_frames"] = samples[-1][1] - samples[0][1]
             if any(row[2:] != samples[0][2:] or row[3] < 0 for row in samples):
                 issues.append("lost audio, xruns or unavailable xrun counter")
-            if result["audio_frames"] != (high - low) * 48000 // rate:
+            if any(b[1] - a[1] != 250 * 48000 // rate for a, b in zip(samples, samples[1:])):
                 issues.append("unexpected audio frame count")
 
     rows = [m for line in report.splitlines() if (m := REPORT["ROW"].match(line))]
     result["full_rows"] = len(rows)
-    if len(rows) < lead + 120:
+    if len(rows) < row_end:
         issues.append("short report")
     else:
-        rows = rows[:lead + 120]
+        rows = rows[:row_end]
         times = [0] + [int(row[1]) for row in rows]
         # Wall times are printed to the nearest second, row speeds to 0.01%.
         elapsed = 0.0
@@ -100,8 +114,12 @@ def audit(game, log, report):
         else:
             summary = REPORT["check"]("\n".join(row[0] for row in rows), times[lead], times[-1])
             result["window"] = summary
+            if seconds == 60:
+                summary["passes"] = (summary["speed"] >= 98 and not summary["sound gaps"]
+                                     and not summary["sound pieces lost"] and not summary["fields over 100 ms"])
             if not summary["passes"] or summary["longest field ms"] > 100:
                 issues.append("report outside performance or audio limits")
+    result["clock_verified"] = result.get("clock", {}).get("passes", False)
     result["complete_and_within_limits"] = not issues
     return result
 
@@ -111,7 +129,10 @@ if __name__ == "__main__":
     parser.add_argument("game", choices=GRIDS)
     parser.add_argument("log", type=Path)
     parser.add_argument("report", type=Path)
+    parser.add_argument("--seconds", choices=(60, 1200), type=int, default=1200)
+    parser.add_argument("--clock", type=Path)
     args = parser.parse_args()
-    result = audit(args.game, args.log.read_text(encoding="utf-8"), args.report.read_text(encoding="utf-8"))
+    result = audit(args.game, args.log.read_text(encoding="utf-8"), args.report.read_text(encoding="utf-8"),
+                   args.seconds, args.clock.read_bytes() if args.clock else None)
     print(json.dumps(result, indent=2))
     raise SystemExit(int(bool(result["issues"])))
