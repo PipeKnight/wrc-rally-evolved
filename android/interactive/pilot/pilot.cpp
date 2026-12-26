@@ -1,0 +1,100 @@
+// The driver of the acceptance races. It sits beside an unchanged libdriver.so, the very file of the release candidate.
+// Android resolves the calls of libdriver.so through this library first, because this one is loaded first (Pilot.java). So two functions
+// of the runtime pass through here: one before the game starts, for the saved state, and one per field, for the pad.
+// The plan is pilot.txt beside the TEST app's disc: "state FILE", "tape FILE", "road FILE", "player ADDRESS", "drive FIELD", "grip", "top",
+// "brakes" (see ../bench/README.md) and "last FIELD", where the session ends as if the player had left.
+#include "../bench/drive.hpp"
+#include <android/log.h>
+#include <cstdlib>
+#include <dlfcn.h>
+#include <jni.h>
+#include <map>
+#include <sstream>
+
+#define SAY(...) __android_log_print(ANDROID_LOG_INFO, "Pilot", __VA_ARGS__)
+namespace ps2 {
+std::uint64_t frames_run();
+bool load_state(const std::uint8_t *data, std::size_t size);
+void set_pad_buttons(std::uint16_t mask, int port);
+void set_pad_pressure(int bit, std::uint8_t value, int port);
+void set_pad_axis(int axis, std::uint8_t value, int port);
+}
+extern "C" void Java_org_pipeknight_mobile_Driver_state(JNIEnv *, jclass, jint);
+
+namespace {
+std::string folder;
+std::map<std::string, std::string> plan;
+std::vector<bench::Row> tape;
+bench::Drive drive;
+
+long number(const char *key, long other) { return plan.count(key) ? std::strtol(plan[key].c_str(), nullptr, 0) : other; }
+float metres(const char *key, float other) { return plan.count(key) ? std::strtof(plan[key].c_str(), nullptr) : other; }
+
+template <class F> F real(const char *name) {
+    static void *driver = dlopen("libdriver.so", RTLD_NOW | RTLD_NOLOAD);
+    auto f = reinterpret_cast<F>(dlsym(driver, name));
+    if (!f) SAY("no %s", name), std::abort();
+    return f;
+}
+
+void read_plan() {
+    char package[200] = {};
+    if (std::FILE *f = std::fopen("/proc/self/cmdline", "r")) std::fread(package, 1, sizeof package - 1, f), std::fclose(f);
+    folder = std::string("/storage/emulated/0/Android/data/") + package + "/files/";
+    std::ifstream in(folder + "pilot.txt");
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream words(line);
+        std::string key, value;
+        if (words >> key >> value) plan[key] = value;
+    }
+    drive.load(folder + plan["road"], uint32_t(number("player", 0)), int(number("rate", 50)));
+    drive.race(metres("grip", 0), metres("top", 60), metres("brakes", .55f * metres("grip", 0)));
+    std::ifstream rows(folder + plan["tape"]);
+    for (std::string line; std::getline(rows, line);) {
+        unsigned f;
+        bench::Row r;
+        std::istringstream words(line);
+        if (!(words >> f >> r.mask >> r.lx >> r.ly >> r.gas >> r.brake) || f > 200000) continue;
+        if (tape.size() <= f) tape.resize(f + 1, tape.empty() ? bench::Row{} : tape.back());
+        tape[f] = r;
+    }
+    SAY("plan with %zu entries, %zu rows of tape", plan.size(), tape.size());
+}
+}
+
+namespace ps2 {
+// The app calls this once, after the boot and before the first field.
+[[gnu::visibility("default")]] void set_pad_connected(int port, bool on) {
+    real<void (*)(int, bool)>("_ZN3ps217set_pad_connectedEib")(port, on);
+    read_plan();
+    if (!plan.count("state")) return;
+    std::ifstream in(folder + plan["state"], std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(in)), {});
+    if (!load_state(reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size())) SAY("cannot load the state"), std::abort();
+    SAY("state at field %llu", (unsigned long long)frames_run());
+}
+// The app calls this in every field, after it has passed on the touches and the controller.
+[[gnu::visibility("default")]] void latch_pads_now() {
+    static const auto latch = real<void (*)()>("_ZN3ps214latch_pads_nowEv");
+    const long f = long(frames_run());
+    static const long from = number("drive", 1L << 30), last = number("last", 0);
+    if (last && f >= last) {
+        static bool told = false;
+        if (!told) told = true, SAY("end at field %ld after %.0f m", f, drive.moved()), Java_org_pipeknight_mobile_Driver_state(nullptr, nullptr, 2);
+    } else if (f >= from && drive.ready() || size_t(f) < tape.size()) {
+        const bench::Row r = f >= from && drive.ready() ? drive() : tape[size_t(f)];
+        unsigned mask = r.mask;
+        const auto pressure = [&](int bit, unsigned v) {
+            if (v) mask |= 1u << bit;
+            set_pad_pressure(bit, uint8_t(v), 0);
+        };
+        pressure(14, r.gas);
+        pressure(15, r.brake);
+        set_pad_buttons(uint16_t(mask), 0);
+        set_pad_axis(2, uint8_t(r.lx), 0);
+        set_pad_axis(3, uint8_t(r.ly), 0);
+        if (f % 3000 == 0) SAY("field %ld, %.0f m, %.1f m/s", f, drive.moved(), drive.pace());
+    }
+    latch();
+}
+}

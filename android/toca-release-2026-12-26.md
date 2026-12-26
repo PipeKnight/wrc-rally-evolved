@@ -1,0 +1,73 @@
+# TOCA 2 and 3 on Android: release candidates, other phones and one acceptance visit · 26 December 2026
+
+Nothing here is released. The [acceptance list](https://github.com/PipeKnight/toca-race-driver-2/blob/ci/android-arm64/android/README.md#acceptance-before-release)
+is open for both games, and neither is published before both pass.
+
+## Candidates
+
+**Not built yet.** The build waits for its place on the build server; the hashes come here. They are not final before the owner has chosen the look of the touch buttons and the signing key.
+
+The APKs of 25 December (`19e57c0e…`, `3b03bbef…`) could not be candidates: package `….personal`, version `0.1.0-personal`, and a start screen that says
+"Experimental build. Slowdowns and audio gaps are expected". `RELEASE=1` builds the package for players. New against them: the test report, a message
+instead of the silent software renderer, and the release texts. The game code, vector programs, renderer and shared sources (`53e6855`) are the same.
+
+**Still open for the owner:** the signing key. An Android app can only be updated with the key of its first release. The plan is to keep the existing
+key of each `.personal` app, which has two copies on the owner's PC.
+
+**Still interpreted.** Counted by the runtime in the trials of 24 December:
+
+| Route | VU1 calls | VU0 calls |
+|---|---|---|
+| TOCA 3, Oschersleben, race minute | 0 | 0 |
+| TOCA 3, Clio Cup, 20 minutes | 6,233,568, or 86 per field | 0 of 47.9 million |
+| TOCA 2, start among 21 cars, 1,000 fields | 324 | 0 |
+
+The Clio race still held 100 %, on the vector thread's 12.5 ms per field. Translating those programs would save heat; it is not needed for the limits.
+Main processor code outside the translated entries is interpreted too and was never counted. The test report counts all three from now on.
+
+## The Snapdragon 8 Elite Gen 5 (Adreno 840)
+
+A friend of the owner ran builds of 24 December or older on such a phone, and they ran very badly. No log exists, so the cause is **not known**.
+
+| Possible cause | What speaks for it | In the report |
+|---|---|---|
+| **The Vulkan device does not start.** Our builds then went on with the software renderer without a word: 2.9 to 3.2 fields a second on the Xiaomi | With the Adreno 840 driver of 30 July 2026 [device creation fails with `VK_INCOMPLETE`](https://github.com/andrewnakas/gtav-recomp/issues/110) in another recomp; the driver of 3 February worked | driver date, `[gpu] device:` and `no device on Vulkan`; the game stops with a message |
+| **The driver loses the device or stalls** in compute work, which is all our drawing | Adreno 830 with wgpu: [device lost in a compute pass](https://github.com/CyberTimon/RapidRAW/issues/2564), [stalls of 10 to 13 seconds](https://github.com/bevyengine/bevy/issues/26691) (there with indirect draws, which we do not use) | `[gpu] error`, longest field, the last exit |
+| **Wrong results from the shader compiler** | [Wrong integer results on the Adreno 840](https://github.com/ggml-org/llama.cpp/issues/30654) where the same shader is right on Intel | only the player's eyes: is the picture right? |
+| **An old build.** The one of 23 December drew every picture on fewer threads | On our own phone it reached 79 % in TOCA 3 with 3,363 sound gaps in a minute | the version |
+| **Low clocks or slow cores** for the game thread | Not tested on this chip. On the Xiaomi performance hints gained nothing in TOCA 2 and were not kept | cores and clocks of the three threads, processor time per field |
+| Power saving, a game mode of the phone, a lower refresh rate, heat | common | options line, battery, heat, refresh rate |
+| Sound buffers | a device with a smaller buffer starts with less than 80 ms | sound line |
+
+Ruled out by reading: **page size** (all load segments are aligned to 16 KiB, and nothing in the Android build maps or protects memory by 4 KiB pages) and
+**fixed core numbers** (only the test builds can pin threads).
+
+**How to read two reports**, one normal and one with "Half the pictures" changed:
+
+- No `on Vulkan` line, or a device error: the driver.
+- Many pictures left out, low processor time, and half the pictures brings 100 %: the graphics chip or its driver is too slow.
+- Processor time of one thread near a whole field (16.7 or 20 ms): the clocks and cores say whether the phone holds it back.
+- 100 % and no gaps: it was the old build.
+
+## The acceptance races
+
+The owner decided on 26 December 2026 that the autopilot drives all four 20-minute races. They look at both games themselves after that and before any release.
+
+One visit per game, 45 to 60 minutes, between the turns of the GRID project:
+
+| Minutes | What | Which APK |
+|---|---|---|
+| 0–8 | install, start screen, icon, a file that is no disc, quit and start again | candidate |
+| 8–28 | 20 minutes of a race from a cold phone (34 °C or less) | TEST app with the autopilot |
+| 28–48 | 20 more at once, warm | TEST app with the autopilot |
+| 48–60 | a race minute with real touches, save, restart, update in place, virtual controller in both layouts | candidate |
+
+**The TEST app holds the same `libdriver.so`, byte for byte.** [pilot/build.py](interactive/pilot/build.py) takes it out of the candidate, compares it again in the finished
+app and prints the hash. The differences are the package ID, name, icon, version and signature, an automatic start with its own disc, and
+[libpilot.so](interactive/pilot/pilot.cpp). That library is loaded first, so two calls of `libdriver.so` pass through it: `set_pad_connected`, where it loads the saved race, and
+`latch_pads_now`, where it sets the pad in every field. Nothing in it draws, plays sound or keeps time. It proves nothing about touch or controllers.
+
+[report-check.py](interactive/report-check.py) checks each report against the limits.
+
+Built around the APKs of 25 December for a rehearsal, and **not run on a phone yet**. Open: TOCA 2 needs a longer race than the recorded 9 minutes. A state for 16 laps exists,
+but earlier attempts to start from it failed.
