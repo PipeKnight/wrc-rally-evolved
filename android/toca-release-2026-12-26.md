@@ -69,5 +69,21 @@ app and prints the hash. The differences are the package ID, name, icon, version
 
 [report-check.py](interactive/report-check.py) checks each report against the limits.
 
-Built around the APKs of 25 December for a rehearsal, and **not run on a phone yet**. Open: TOCA 2 needs a longer race than the recorded 9 minutes. A state for 16 laps exists,
+### Rehearsal, 26 December
+
+TEST apps around the unchanged libraries of 25 December (`4d45ff6b…`, `0c203452…`), sound on, the player's default settings, freshly installed:
+
+| | Driven by itself | Speed after the start | Sound gaps | Battery |
+|---|---|---|---|---|
+| TOCA 2, fields 8000–14500 | yes | 50.0 fields/s from field 8500 on | 196, all before field 8500 | not read separately |
+| TOCA 3, fields 7100–15100 | 2.7 km | 60.0 fields/s from field 8000 on, short dips near 9750 and 11500 | 792 before field 8000, then 104 | 30.3 to 32.5 °C |
+
+**The start of the TOCA 3 race is too slow: 46 to 55 fields/s up to field 8000.** It came back in two more starts of one installation (796 and 780 gaps), so it is probably not the
+first compilation of the shaders. On 24 December the TEST app of that day drove the same fields without a gap, but with other settings: every picture, 50 unheard fields before the
+start, Android before its update. Which of them matters is open. With this start the first minute misses the limit of 99 %, so the acceptance race would fail.
+
+A virtual controller (Android's `hid` command) works with the app's own code in both layouts: a quarter, half and full pressure, release, both pedals together, and
+buttons at the same time, 20 of 20 steps.
+
+Still open: TOCA 2 needs a longer race than the recorded 9 minutes. A state for 16 laps exists,
 but earlier attempts to start from it failed.

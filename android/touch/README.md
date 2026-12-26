@@ -23,9 +23,12 @@ The other files are ours:
 
 Behaviour added to upstream's: a tap under 0.2 s on a pedal gives full force for 0.15 s; everything is released on cancel,
 pause, lost focus and when a controller takes over; a small button wins over the steering area; pause brings up the menu
-buttons. The look is upstream's. `TouchView.glass` turns on a second one, translucent buttons with a light
-edge, which is our own drawing. The owner looked at it on 24 December 2026 and kept
-upstream's look for both TOCA games, so no game uses it.
+buttons.
+
+The player chooses between two looks on the start screen, **Buttons: outlines / icons**, and the app keeps the choice. *Outlines* is
+upstream's look and the default. *Icons* (`TouchView.icons`) has translucent panes with a light edge, pedals that fill with their pressure, and icons
+for gas, brake, handbrake, camera, look back and pause. Everything in it is drawn by our own code in `TouchView.java`: it follows the idea of the
+touch buttons in DRIG, whose GPL code and icon files were not used. Places and sizes are the same in both looks, so the native code does not know of the choice.
 
 `TouchView.clear` moves the buttons that cover a game's own instruments (`clear_places` in `host.hpp`). For TOCA 2 look back goes left of
 the pause button and the handbrake up beside the brake. The owner chose it on 24 December 2026, so it is on;

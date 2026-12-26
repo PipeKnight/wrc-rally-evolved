@@ -227,18 +227,20 @@ In another set of three pairs the whole program had the profile (`PROFILE=file.p
 
 ### The corrected late drawing on the phone
 
-26 December, 11:35 to 11:54 and 12:43 to 12:53.
+26 December, 11:35 to 11:54, 12:43 to 12:53 and 14:07 to 14:12.
 
 | Drive | Battery at the start | Speed | Gaps | RAM and cycles | Late drawings | Interpreted, unknown commands |
 |---|---|---:|---:|---|---:|---|
 | Whole stage, "Half the pictures" | 38.0 °C | 99.86 % | 202 | as on Linux | 3 | none |
 | Whole stage, "Half the pictures", second drive | 34.0 to 39.3 °C | **100.0 %** | **9** | as on Linux | 3 | none |
+| Whole stage, normal | 32.9 to 37.3 °C | 99.92 % | 42 | as on Linux | 1 | none |
 | Saved state, "Half the pictures" | 37.9 °C | 100.0 % | 0 | as on Linux | 0 | none |
 | Saved state, normal | 37.6 °C | 100.0 % | 0 | as on Linux | 0 | none |
 
 - The two short drives were meant to show the finish. They do not, see above.
 - In the second whole stage the result table, the prize screen and the save screen were looked at on the phone. They match the fully drawn run on Linux. The single picture at field 28702 itself was not caught; on Linux it matches.
 - From a cool start "Half the pictures" meets the target, with 24.8 instead of about 30 pictures per second. That is one drive.
+- The normal setting drew 29.6 pictures per second over the same stage. It was a little slow in several places (99.5 to 99.9 % in seven of 14 blocks of 1000 fields), so its sound had 42 gaps. It started 1.1 °C cooler than the drive it is compared with. One drive each.
 - The player's app was then updated in place. It still offers the disc. Its card lies where adb cannot read it, so the saves were not looked at.
 
 ### TOCA 2 and TOCA 3 on Android 16

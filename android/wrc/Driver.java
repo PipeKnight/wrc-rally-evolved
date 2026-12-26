@@ -152,6 +152,26 @@ public final class Driver extends Activity implements SurfaceHolder.Callback {
         skip = option("Skip pictures to keep speed", true);
         options.addView(vulkan);
         options.addView(racing);
+        TextView look = new TextView(this);
+        look.setText("Buttons:");
+        look.setPadding(dp(16), 0, 0, 0);
+        RadioGroup looks = new RadioGroup(this);
+        looks.setOrientation(LinearLayout.HORIZONTAL);
+        controls.icons = getPreferences(MODE_PRIVATE).getBoolean("icons", false);
+        for (int i = 0; i < 2; i++) {
+            RadioButton choice = new RadioButton(this);
+            choice.setId(i + 1);
+            choice.setText(i == 0 ? "outlines" : "icons");
+            choice.setChecked(controls.icons == (i == 1));
+            looks.addView(choice);
+        }
+        looks.setOnCheckedChangeListener((g, id) -> {
+            controls.icons = id == 2;
+            getPreferences(MODE_PRIVATE).edit().putBoolean("icons", controls.icons).apply();
+        });
+        options.setGravity(Gravity.CENTER_VERTICAL);
+        options.addView(look);
+        options.addView(looks);
         pictures.addView(skip);
         half = option("Half the pictures (cooler phone)", getPreferences(MODE_PRIVATE).getBoolean("half", BuildDisc.HALF));
         half.setOnCheckedChangeListener((b, on) -> getPreferences(MODE_PRIVATE).edit().putBoolean("half", on).apply());

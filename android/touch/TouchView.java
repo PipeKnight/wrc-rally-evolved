@@ -30,8 +30,8 @@ final class TouchView extends View implements SensorEventListener {
             new int[] {0xffffffff, 0x70ffffff, 0xb0ffffff}, new float[] {0, .6f, 1}, Shader.TileMode.CLAMP);
     private final Matrix fit = new Matrix();
     private final Path pane = new Path();
-    /** Translucent buttons with a light edge instead of upstream's look. */
-    boolean glass;
+    /** The player's other look: panes of glass with icons, all drawn here. Places and sizes are the same in both looks. */
+    boolean icons;
     /** The game's places that keep its instruments free, see clear_places in host.hpp. */
     boolean clear = true;
     private boolean tilting;
@@ -117,6 +117,13 @@ final class TouchView extends View implements SensorEventListener {
             c.clipRect(-1e4f, bottom - (bottom - top) * level, 1e5f, bottom);
             c.drawPath(pane, fill(tint, .62f));
             c.restore();
+            if (level < .98f) {
+                c.save();
+                c.clipPath(pane);
+                float at = bottom - (bottom - top) * level;
+                c.drawRect(-1e4f, at - .6f * unit, 1e5f, at + .6f * unit, fill(0xffffff, .9f));
+                c.restore();
+            }
         }
         fill(0xffffff, clear).setShader(SHEEN);
         c.drawPath(pane, paint);
@@ -159,6 +166,73 @@ final class TouchView extends View implements SensorEventListener {
             case 12: triangle(c, x, y + s * .1f, 0, -1, s, line(0x50d6ac, alpha, t)); break;
         }
     }
+    /** A plate with sides that lean by `lean` (above 0: wider at the top), and `bars` lines across it. */
+    private void plate(Canvas c, float x, float top, float bottom, float half, float lean, int bars, float t, float alpha) {
+        float r = t * 1.3f;
+        path.rewind();
+        path.moveTo(x - half - lean + r, top);
+        path.lineTo(x + half + lean - r, top);
+        path.quadTo(x + half + lean, top, x + half + lean, top + r);
+        path.lineTo(x + half - lean, bottom - r);
+        path.quadTo(x + half - lean, bottom, x + half - lean - r, bottom);
+        path.lineTo(x - half + lean + r, bottom);
+        path.quadTo(x - half + lean, bottom, x - half + lean, bottom - r);
+        path.lineTo(x - half - lean, top + r);
+        path.quadTo(x - half - lean, top, x - half - lean + r, top);
+        path.close();
+        c.drawPath(path, line(INK, alpha, t));
+        for (int i = 1; i <= bars; i++) {
+            float y = top + (bottom - top) * i / (bars + 1), reach = (half - Math.abs(lean)) * .62f;
+            c.drawLine(x - reach, y, x + reach, y, paint);
+        }
+    }
+    /** The icon for a label; s is half its size. False if there is none. Drawn for these games, no icon files. */
+    private boolean icon(Canvas c, String what, float x, float y, float s, float alpha) {
+        float t = s * .17f;
+        switch (what) {
+            case "GAS": plate(c, x, y - 1.7f * s, y + 1.7f * s, .72f * s, -.17f * s, 5, t, alpha); return true;
+            case "BRAKE":
+                plate(c, x, y - 1.4f * s, y + .5f * s, .9f * s, .1f * s, 3, t, alpha);
+                c.drawLine(x, y + .6f * s, x, y + 1.6f * s, line(INK, alpha, t * 2));
+                return true;
+            case "||":
+                line(INK, alpha, s * .3f);
+                c.drawLine(x - .3f * s, y - .5f * s, x - .3f * s, y + .5f * s, paint);
+                c.drawLine(x + .3f * s, y - .5f * s, x + .3f * s, y + .5f * s, paint);
+                return true;
+            case "HB":
+                line(INK, alpha, t);
+                c.drawCircle(x, y, .72f * s, paint);
+                for (int side = 0; side < 2; side++) c.drawArc(x - 1.1f * s, y - 1.1f * s, x + 1.1f * s, y + 1.1f * s, 180 * side - 42, 84, false, paint);
+                path.rewind();
+                path.moveTo(x - .2f * s, y + .38f * s);
+                path.lineTo(x - .2f * s, y - .36f * s);
+                path.lineTo(x + .04f * s, y - .36f * s);
+                path.arcTo(x - .18f * s, y - .36f * s, x + .26f * s, y + .08f * s, -90, 180, false);
+                path.lineTo(x - .2f * s, y + .08f * s);
+                c.drawPath(path, paint);
+                return true;
+            case "CAM":
+                path.rewind();
+                path.setFillType(Path.FillType.EVEN_ODD);
+                path.addRoundRect(x - s, y - .55f * s, x + s, y + .75f * s, .18f * s, .18f * s, Path.Direction.CW);
+                path.addCircle(x, y + .1f * s, .4f * s, Path.Direction.CW);
+                path.addCircle(x, y + .1f * s, .2f * s, Path.Direction.CW);
+                c.drawPath(path, fill(INK, alpha));
+                path.setFillType(Path.FillType.WINDING);
+                c.drawRoundRect(x - .42f * s, y - .8f * s, x + .42f * s, y - .45f * s, .12f * s, .12f * s, paint);
+                return true;
+            case "REAR":
+                // A mirror on its stalk, with the road behind.
+                plate(c, x, y - .5f * s, y + .55f * s, .95f * s, .1f * s, 0, t, alpha);
+                c.drawLine(x, y - .5f * s, x, y - .95f * s, paint);
+                c.drawLine(x, y - .2f * s, x, y + .25f * s, paint);
+                c.drawLine(x - .22f * s, y + .04f * s, x, y + .25f * s, paint);
+                c.drawLine(x + .22f * s, y + .04f * s, x, y + .25f * s, paint);
+                return true;
+        }
+        return false;
+    }
     protected void onDraw(Canvas canvas) {
         String[] labels = widgets(rows).split("\n", -1);
         float unit = getHeight() / 360f;
@@ -168,7 +242,7 @@ final class TouchView extends View implements SensorEventListener {
             int at = i * ROW, kind = (int)rows[at], button = (int)rows[at + 6];
             boolean round = rows[at + 1] == 1, held = rows[at + 7] != 0;
             float x = rows[at + 2], y = rows[at + 3], w = rows[at + 4], h = rows[at + 5], value = rows[at + 8];
-            float alpha = rows[at + 12], ink = Math.min(1, alpha * (glass ? 2 : 1.7f));
+            float alpha = rows[at + 12], ink = Math.min(1, alpha * (icons ? 2 : 1.7f));
             int color = held ? HOT : INK;
             any |= held;
             if (kind == STEERING) {
@@ -176,7 +250,7 @@ final class TouchView extends View implements SensorEventListener {
                 if (!held) continue;
                 float ox = rows[at + 9], oy = rows[at + 10], knob = rows[at + 11], range = .14f * 640 * unit;
                 box.set(ox - range, oy - 6 * unit, ox + range, oy + 6 * unit);
-                if (glass) {
+                if (icons) {
                     pane(box, 6 * unit);
                     glass(canvas, box.top, box.bottom, alpha, 0, 0, 0, unit);
                     pane.rewind();
@@ -199,7 +273,7 @@ final class TouchView extends View implements SensorEventListener {
                 Path across = new Path();
                 across.addRoundRect(x, y + arm, x + w, y + 2 * arm, 5 * unit, 5 * unit, Path.Direction.CW);
                 path.op(across, Path.Op.UNION);
-                if (glass) {
+                if (icons) {
                     pane.set(path);
                     glass(canvas, y, y + h, alpha, 0, 0, 0, unit);
                     shade(unit);
@@ -214,7 +288,7 @@ final class TouchView extends View implements SensorEventListener {
                 paint.clearShadowLayer();
                 continue;
             }
-            if (glass) {
+            if (icons) {
                 pane(box, corner);
                 int tint = kind != PEDAL ? HOT : button == 14 ? GAS : BRAKE;
                 glass(canvas, box.top, box.bottom, alpha, tint, kind == PEDAL ? .16f : held ? .45f : 0, kind == PEDAL && held ? value : 0, unit);
@@ -240,6 +314,8 @@ final class TouchView extends View implements SensorEventListener {
                 canvas.drawLine(cx - k, top - d * k * .45f, cx, top + d * k * .45f, paint);
                 canvas.drawLine(cx, top + d * k * .45f, cx + k, top - d * k * .45f, paint);
                 text(canvas, d < 0 ? "+" : "−", cx, cy - d * w * .32f, w * .5f, color, ink);
+            } else if (icons && icon(canvas, labels[i], cx, cy, Math.min(w, round ? w : h) * (round ? .5f : .3f), ink)) {
+                // drawn
             } else if (labels[i].isEmpty()) symbol(canvas, button, cx, cy, w * .42f, ink);
             else text(canvas, labels[i], cx, cy, Math.max(9 * unit, Math.min(13 * unit, round ? w * .55f : 0)), color, ink);
             paint.clearShadowLayer();
