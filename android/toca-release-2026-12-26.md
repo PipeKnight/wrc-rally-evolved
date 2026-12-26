@@ -5,8 +5,8 @@ is open for both games, and neither is published before both pass.
 
 ## Candidates
 
-**Packaged again on 26 December, 16:51, and not final.** The owner chose the icons as the default look of the touch buttons; the signing key is still open, and no acceptance race has been driven.
-Against the packages of 15:10 (`da0ae1ce…`, `7a79efca…`) only `classes.dex` differs. The new packages have not run on a phone yet.
+**Packaged again on 26 December, 16:51, and not final.** The owner chose the icons as the default look of the touch buttons. The signing key and [acceptance](#the-acceptance-races) remain open.
+Against the packages of 15:10 (`da0ae1ce…`, `7a79efca…`) only `classes.dex` differs.
 
 | | TOCA Race Driver 2 | TOCA Race Driver 3 |
 |---|---|---|
@@ -63,6 +63,8 @@ Ruled out by reading: **page size** (all load segments are aligned to 16 KiB, an
 - 100 % and no gaps: it was the old build.
 
 ## The acceptance races
+
+**TOCA 2, 26 December:** [The converted 16-lap grid started on Android](#toca-2-the-16-lap-grid). The recording run covered 944 m and does not count towards acceptance.
 
 **TOCA 3, 26 December:** [The cold log is incomplete and the warm run had 18 AAudio underruns](interactive/pilot/toca3-audio-2026-12-26.md). Both drives covered 25.835 km. Neither counts as a pass.
 
@@ -158,5 +160,22 @@ clang++-18 -std=c++20 -O2 -I"$runtime/include" "$pilot/test_dtm_grid.cpp" \
 For the [autopilot](interactive/pilot/pilot.cpp), use that copy, neutral input until field
 8470, the 314-point DTM road with its original speed limits, `player 0x005B2CE0`,
 `rate 50`, `drive 8470` and `last 68700`. The intended window is `[8700,68700)`.
-The Linux check stops at restore. Verify the 16-lap HUD, sustained movement, sound and
-timing on Android before counting a race.
+
+**Android restore check, 18:13, Xiaomi 13 Ultra, Android 16.** The TEST app restored
+field 8000, booted `SLES_526.38` with Vulkan and sound, and stopped at the requested
+field 10950 after 944 m. Both captures show lap 1/16 at position 21/21. The race
+clock advanced from 00:17.26 to 00:40.39 and the speedometer read 86 and 79 km/h.
+All 11 logged audio samples (fields 8250–10750) matched 960 frames per field
+with zero missed writes and zero xruns. Those 2,500 fields took 50.002 s.
+
+The readable report covers five complete ten-second rows. The first includes a
+220 ms field at startup (96.75% speed); the next four show 100.00–100.01%,
+20 ms worst field and 37.0 °C. This was a short VU1 recording run (`record 1`),
+with only 45 seconds after field 8700. It proves neither a qualifying minute
+nor clock drift or audible continuity. Keep the captures and traces private.
+
+| Local evidence | SHA-256 |
+|---|---|
+| TEST APK, same `libdriver.so` as the candidate | `7925614db08b763d4c9d213d2bb7e7ae4c46f56b5088f1230b70fca393fbba3b` |
+| Stream from launch | `3a4f356c5ca09a9828fc613e3d8c8f05ebf48df18841842aa57d927d0466ac67` |
+| Test report | `ca6b04f66910ba67b5d3706a54cc0256076c2c27517a0740d5feba0e585af922` |
