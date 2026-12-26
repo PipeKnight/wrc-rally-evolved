@@ -1,0 +1,117 @@
+"""Cross-check a 20-minute TEST drive. This does not certify the game clock or audible output.
+
+Usage: python audit_race.py 2|3 RUN.log RUN-report.txt
+Keep both inputs private. The log is from logcat -d -s Pilot Driver.
+"""
+import argparse
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+import runpy
+
+
+REPORT = runpy.run_path(str(Path(__file__).resolve().parents[1] / "report-check.py"))
+GRIDS = {"2": ("SLES_526.38", 8000, 50, 2), "3": ("SLUS_211.82", 7100, 60, 1)}
+MOTION = re.compile(r"Pilot\s*: field (\d+), (\d+) m, [\d.]+ m/s")
+SOUND = re.compile(r"Driver\s*: Field (\d+) audio=(\d+) missed=(\d+) xruns=(-?\d+)")
+
+
+def trace_summary(log, rate):
+    """Measure only consecutive logcat samples. The buffer may have lost the start."""
+    stamps = []
+    for line in log.splitlines():
+        match = SOUND.search(line)
+        if not match:
+            continue
+        try:
+            # logcat omits the year. Use a leap year so 29 February parses too.
+            at = datetime.strptime("2000-" + line[:18], "%Y-%m-%d %H:%M:%S.%f")
+        except ValueError:
+            return None
+        stamps.append((at, *map(int, match.groups())))
+    if len(stamps) < 2 or any(b[1] != a[1] + 250 or b[0] <= a[0] for a, b in zip(stamps, stamps[1:])):
+        return None
+    start, end = stamps[0], stamps[-1]
+    duration = (end[0] - start[0]).total_seconds()
+    return {"first": start[1], "last": end[1], "samples": len(stamps),
+            "wall_s": duration, "speed_pct": round(100 * (end[1] - start[1]) / (duration * rate), 5),
+            "missed_delta": end[3] - start[3], "xruns_delta": end[4] - start[4] if min(r[4] for r in stamps) >= 0 else None}
+
+
+def audit(game, log, report):
+    serial, checkpoint, rate, lead = GRIDS[game]
+    # Each complete row measures ten seconds of guest fields, even if the wall
+    # clock runs more slowly. Fix the window before looking at performance.
+    first = checkpoint + lead * 10 * rate
+    last = first + 1200 * rate
+    issues = []
+    result = {"fields": [first, last], "issues": issues, "available_log": trace_summary(log, rate)}
+    if re.findall(r"Pilot\s*: state at field (\d+)", log) != [str(checkpoint)]:
+        issues.append("missing or wrong checkpoint")
+    if f"Boot {serial} Vulkan=1 audio=1" not in log:
+        issues.append("missing Vulkan and audio boot")
+    ends = re.findall(r"Pilot\s*: end at field (\d+) after (\d+) m", log)
+    if len(ends) != 1 or int(ends[0][0]) < last:
+        issues.append("missing or early stop")
+    else:
+        result.update(end_field=int(ends[0][0]), distance_m=int(ends[0][1]))
+
+    # The nearest log samples enclose the entire window. A gap in logcat is
+    # missing evidence, not proof that the car stopped or sound broke up.
+    low, high = first // 250 * 250, (last + 249) // 250 * 250
+    expected = list(range(low, high + 1, 250))
+    for kind, pattern in (("motion", MOTION), ("audio", SOUND)):
+        samples = [tuple(map(int, row)) for row in pattern.findall(log) if low <= int(row[0]) <= high]
+        result[kind + "_samples"] = len(samples)
+        if [row[0] for row in samples] != expected:
+            issues.append(f"incomplete {kind} trace")
+            continue
+        if kind == "motion":
+            result["minimum_travel_m"] = min(b[1] - a[1] for a, b in zip(samples, samples[1:]))
+            if result["minimum_travel_m"] <= 0:
+                issues.append("check for a stationary car")
+        else:
+            result["audio_trace_fields"] = [low, high]
+            result["audio_frames"] = samples[-1][1] - samples[0][1]
+            if any(row[2:] != samples[0][2:] or row[3] < 0 for row in samples):
+                issues.append("lost audio, xruns or unavailable xrun counter")
+            if result["audio_frames"] != (high - low) * 48000 // rate:
+                issues.append("unexpected audio frame count")
+
+    rows = [m for line in report.splitlines() if (m := REPORT["ROW"].match(line))]
+    result["full_rows"] = len(rows)
+    if len(rows) < lead + 120:
+        issues.append("short report")
+    else:
+        rows = rows[:lead + 120]
+        times = [0] + [int(row[1]) for row in rows]
+        # Wall times are printed to the nearest second, row speeds to 0.01%.
+        elapsed = 0.0
+        for row in rows:
+            speed = float(row[2])
+            if speed <= 0:
+                issues.append("invalid row speed")
+                break
+            elapsed += 1000 / speed
+            if abs(elapsed - int(row[1])) > .5 + elapsed * .0001:
+                issues.append("wall times disagree with row speeds")
+                break
+        else:
+            summary = REPORT["check"]("\n".join(row[0] for row in rows), times[lead], times[-1])
+            result["window"] = summary
+            if not summary["passes"] or summary["longest field ms"] > 100:
+                issues.append("report outside performance or audio limits")
+    result["complete_and_within_limits"] = not issues
+    return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("game", choices=GRIDS)
+    parser.add_argument("log", type=Path)
+    parser.add_argument("report", type=Path)
+    args = parser.parse_args()
+    result = audit(args.game, args.log.read_text(encoding="utf-8"), args.report.read_text(encoding="utf-8"))
+    print(json.dumps(result, indent=2))
+    raise SystemExit(int(bool(result["issues"])))
