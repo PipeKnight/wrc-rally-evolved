@@ -232,7 +232,7 @@ In another set of three pairs the whole program had the profile (`PROFILE=file.p
 | Drive | Battery at the start | Speed | Gaps | RAM and cycles | Late drawings | Interpreted, unknown commands |
 |---|---|---:|---:|---|---:|---|
 | Whole stage, "Half the pictures" | 38.0 °C | 99.86 % | 202 | as on Linux | 3 | none |
-| Whole stage, "Half the pictures", scrcpy open on the PC | 34.0 to 39.3 °C | **100.0 %** | **9** | as on Linux | 3 | none |
+| Whole stage, "Half the pictures", second drive | 34.0 to 39.3 °C | **100.0 %** | **9** | as on Linux | 3 | none |
 | Saved state, "Half the pictures" | 37.9 °C | 100.0 % | 0 | as on Linux | 0 | none |
 | Saved state, normal | 37.6 °C | 100.0 % | 0 | as on Linux | 0 | none |
 
