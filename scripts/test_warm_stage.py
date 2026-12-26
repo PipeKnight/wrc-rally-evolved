@@ -4,7 +4,9 @@ import io
 import os
 import re
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -242,6 +244,32 @@ class StageTests(unittest.TestCase):
             with self.assertRaises(subprocess.TimeoutExpired):
                 stage.warm(self.args)
         self.assertFalse(list(self.root.glob(".easy-setup-*")))
+
+
+class Ending(unittest.TestCase):
+    def test_the_hidden_game_ends_with_the_setup(self):
+        part = "import time;print('up',flush=True);time.sleep(60)"
+        setup = f"""import importlib.util as u, sys
+from pathlib import Path
+s = u.spec_from_file_location('stage', {str(Path(__file__).with_name('Warm-Stage.py'))!r}); m = u.module_from_spec(s); s.loader.exec_module(m)
+m.run_bounded([sys.executable, '-c', {part!r}], Path(sys.argv[1]), None, Path(sys.argv[1]) / 'log')"""
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "log"
+            process = subprocess.Popen([sys.executable, "-c", setup, folder], stdin=subprocess.DEVNULL)
+            start = time.monotonic()
+            while not (log.is_file() and b"up" in log.read_bytes()) and time.monotonic() - start < 30:
+                time.sleep(0.1)
+            self.assertIn(b"up", log.read_bytes())
+            process.kill()  # no handler of the script can answer to this
+            process.wait()
+            if os.name == "nt":
+                time.sleep(3)
+                log.unlink()  # works only when the hidden game no longer holds it
+                return
+            start = time.monotonic()
+            while subprocess.run(["pgrep", "-f", "time.sleep.60."], capture_output=True).stdout and time.monotonic() - start < 10:
+                time.sleep(0.2)
+            self.assertLess(time.monotonic() - start, 10)
 
 
 if __name__ == "__main__":

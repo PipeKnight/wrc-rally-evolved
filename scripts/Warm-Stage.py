@@ -81,50 +81,103 @@ def setup_phase(output):
     return "Preparing Monte Carlo caches"
 
 
+# Linux: a small program of its own process group stands between the setup and the hidden game. It ends the whole group when this script is gone.
+WATCH = """import os, signal, subprocess, sys
+parent, part = int(sys.argv[1]), subprocess.Popen(sys.argv[2:])
+while True:
+    try:
+        status = part.wait(0.5)
+        break
+    except subprocess.TimeoutExpired:
+        if os.getppid() != parent:
+            os.killpg(0, signal.SIGKILL)
+sys.exit(status if status >= 0 else 128 - status)"""
+_job = None
+
+
+def windows_job():
+    """Windows ends everything in this job as soon as this process is gone, because nobody else holds the job."""
+    global _job
+    if _job is not None:
+        return
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    _job = ctypes.c_void_p(kernel.CreateJobObjectW(None, None))
+    limits = (ctypes.c_uint32 * 36)()  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 144 bytes in a 64-bit program
+    limits[4] = 0x2000  # LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not (_job and kernel.SetInformationJobObject(_job, 9, limits, ctypes.sizeof(limits)) and
+            kernel.AssignProcessToJobObject(_job, ctypes.c_void_p(kernel.GetCurrentProcess()))):
+        print(f"The parts of the setup are not tied together (Windows error {ctypes.get_last_error()})", file=sys.stderr)
+
+
+def wait_with_shell(process, shell, seconds):
+    """process.wait, but give up at once when AppRun's shell, which waits for this script, was ended."""
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            return process.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            if os.getppid() != shell:
+                raise SystemExit("The setup was closed.") from None
+            if time.monotonic() >= end:
+                raise
+
+
 def run_bounded(command, work, env, log, progress=False):
     windows = os.name == "nt"
+    shell = os.getppid()
+    if windows:
+        windows_job()
+    else:
+        command = [sys.executable, "-I", "-S", "-B", "-c", WATCH, str(os.getpid()), *command]
     with log.open("wb") as output, subprocess.Popen(
         command, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=output,
         stderr=subprocess.STDOUT, start_new_session=not windows,
         creationflags=subprocess.CREATE_NO_WINDOW if windows else 0,
     ) as process:
-        start = time.monotonic()
-        # Bound both stalls and total runtime. A slow but productive compiler
-        # can exceed twenty minutes on the first run. Everything is lost then.
-        last_change = start
-        previous = None
-        while True:
-            try:
-                status = process.wait(timeout=20)
-                break
-            except subprocess.TimeoutExpired:
-                now = time.monotonic()
-                ready, objects = build_counts(work)
-                state = (os.fstat(output.fileno()).st_size, ready, objects)
-                if state != previous:
-                    previous, last_change = state, now
-                report = log.read_bytes()
-                crashed = b"[crash] the program crashed:" in report
-                if not crashed and now - start < 3600 and now - last_change < 240:
-                    prefix = "progress 0.90 " if progress else ""
-                    detail = f", {ready} cache files, {objects} object files"
-                    print(f"{prefix}{setup_phase(report)} ({int(now - start)}s{detail})", flush=True)
-                    continue
-                if windows:
-                    try:
-                        subprocess.run(
-                            [str(Path(os.environ["SystemRoot"]) / "System32" / "taskkill.exe"),
-                             "/PID", str(process.pid), "/T", "/F"],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            creationflags=subprocess.CREATE_NO_WINDOW, check=False, timeout=15,
-                        )
-                    finally:
-                        if process.poll() is None:
-                            process.kill()
-                else:
-                    os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-                raise subprocess.TimeoutExpired(command[0], int(now-start)) from None
+        try:
+            start = time.monotonic()
+            # Bound both stalls and total runtime. A slow but productive compiler
+            # can exceed twenty minutes on the first run. Everything is lost then.
+            last_change = start
+            previous = None
+            while True:
+                try:
+                    status = wait_with_shell(process, shell, 20)
+                    break
+                except subprocess.TimeoutExpired:
+                    now = time.monotonic()
+                    ready, objects = build_counts(work)
+                    state = (os.fstat(output.fileno()).st_size, ready, objects)
+                    if state != previous:
+                        previous, last_change = state, now
+                    report = log.read_bytes()
+                    crashed = b"[crash] the program crashed:" in report
+                    if not crashed and now - start < 3600 and now - last_change < 240:
+                        prefix = "progress 0.90 " if progress else ""
+                        detail = f", {ready} cache files, {objects} object files"
+                        print(f"{prefix}{setup_phase(report)} ({int(now - start)}s{detail})", flush=True)
+                        continue
+                    if windows:
+                        try:
+                            subprocess.run(
+                                [str(Path(os.environ["SystemRoot"]) / "System32" / "taskkill.exe"),
+                                 "/PID", str(process.pid), "/T", "/F"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                creationflags=subprocess.CREATE_NO_WINDOW, check=False, timeout=15,
+                            )
+                        finally:
+                            if process.poll() is None:
+                                process.kill()
+                    else:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+                    raise subprocess.TimeoutExpired(command[0], int(now-start)) from None
+        except BaseException:  # also Ctrl+C: the hidden game must not go on alone
+            if process.poll() is None:
+                process.kill() if windows else os.killpg(process.pid, signal.SIGKILL)
+            raise
         if status:
             raise subprocess.CalledProcessError(status, command[0])
 
