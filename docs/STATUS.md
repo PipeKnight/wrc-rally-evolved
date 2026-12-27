@@ -19,6 +19,10 @@ runs them without a speed limit and without sound. Measured on Linux with an NVI
 19.6 to 19.8 s. A profile was then created on a new memory card: the state of the game and the card were byte for byte the same with and without it, and
 the sound had its usual reserve three frames after the restart. `ps2padtest` checks the line in `keys.ini`. Not tested: Windows, Mac, the disc SCES-53680.
 
+**Wide race camera with 16:9 chosen in the game.** The camera took only the game's value for 4:3. Compared in Spain SS1 at 21:9 and 16:10, drawn in software on
+Linux: the old runner squeezed the picture into 4:3; the new one draws the same picture, byte for byte, whichever format is chosen in the game. `ps2formattest`
+covers four window shapes. In a window as narrow as 4:3 there is nothing to widen. **Request 16:9** (`--widescreen`) alone only stretches the picture.
+
 ## What a release of 0.2.29 still needs
 
 1. The version in `scripts/WrcRecomp.cs`, and the text "Changes in the next version" in the README under the new number.

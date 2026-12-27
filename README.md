@@ -16,6 +16,8 @@ The first start after setup no longer waits for the graphics driver. The driver 
 
 The company logos before the language choice can run by quickly. The game shows them for about 20 seconds and takes no button there. Switch on **F1 → Fast opening**, which counts from the next start, or **Fast opening (logos)** in RecompLauncher, or start with `--fast-opening`. The game then runs as fast as your computer can until the language choice, without sound, and at normal speed from there. Nothing is cut out, and saves are the same. It is off unless you choose it.
 
+**Wide race camera** also works when 16:9 is chosen in the game's own options. On screens that are not 16:9, such as 21:9 and 16:10, it switched itself off then and the picture was squeezed into 4:3.
+
 ## Changes in v0.2.28
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.28)
