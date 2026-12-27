@@ -6,16 +6,19 @@
 // "last FIELD", where the session ends as if the player had left.
 // "record 1" writes every vector program that has no translation into the folder vu1, "check 1" compares
 // the translated ones with the interpreter (stderr.txt), "slow MS" names the
-// threads that were busy in every field longer than that. None of them is for a race that counts.
+// threads that were busy in every field longer than that, "cores MASK" keeps the game's own threads on these cores (0x78: 3 to 6), which the
+// player's app does not do. None of them is for a race that counts.
 #include "../bench/drive.hpp"
 #include <algorithm>
 #include <android/log.h>
 #include <cstdlib>
+#include <cstring>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <jni.h>
 #include <map>
+#include <sched.h>
 #include <sstream>
 #include <sys/stat.h>
 #include <time.h>
@@ -88,6 +91,23 @@ std::string busy(long fields) {
     return out;
 }
 
+// Only the threads that do the work of the game: the ones of Android and of the sound stay where the system wants them.
+void keep_on(unsigned mask) {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    for (int c = 0; c < 32; ++c) if (mask >> c & 1u) CPU_SET(c, &set);
+    if (DIR *dir = opendir("/proc/self/task")) {
+        while (const dirent *e = readdir(dir)) {
+            const int id = std::atoi(e->d_name);
+            char name[32] = {};
+            if (std::FILE *f = id ? std::fopen((std::string("/proc/self/task/") + e->d_name + "/comm").c_str(), "r") : nullptr) (void)!std::fscanf(f, "%31[^\n]", name), std::fclose(f);
+            static std::map<int, bool> done;
+            if ((!std::strncmp(name, "ps2 ", 4) || !std::strcmp(name, "Guest")) && !done[id]) done[id] = true, SAY("cores %#x for %s: %s", mask, name, sched_setaffinity(id, sizeof set, &set) ? "refused" : "set");
+        }
+        closedir(dir);
+    }
+}
+
 void read_plan() {
     char package[200] = {};
     if (std::FILE *f = std::fopen("/proc/self/cmdline", "r")) std::fread(package, 1, sizeof package - 1, f), std::fclose(f);
@@ -150,6 +170,7 @@ namespace ps2 {
         const std::string who = busy(1);
         if (took > double(slow)) SAY("long field %ld, %.0f ms, pictures %llu, ms of the threads:%s", f, took, (unsigned long long)frame_drop::pictures, who.c_str());
     }
+    if (static const unsigned cores = unsigned(number("cores", 0)); cores && f % 50 == 0) keep_on(cores);
     static const long seconds = number("clock", 0);
     if (seconds) trace.observe(f, g_ram);
     if (last && f >= last) {

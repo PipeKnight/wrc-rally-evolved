@@ -68,6 +68,8 @@ Ruled out by reading: **page size** (all load segments are aligned to 16 KiB, an
 
 **TOCA 3, 26 December:** [The cold log is incomplete and the warm run had 18 AAudio underruns](interactive/pilot/toca3-audio-2026-12-26.md). Both drives covered 25.835 km. Neither counts as a pass.
 
+**TOCA 3, 27 December, new library, cold: failed.** 87 underruns in one stretch of about eight seconds, 16.5 minutes into the race. See [the heat](#the-heat-27-december). The warm race was not driven.
+
 The owner decided on 26 December 2026 that the autopilot drives all four 20-minute races. They look at both games themselves after that and before any release.
 
 One visit per game, 45 to 60 minutes, between the turns of the GRID project:
@@ -174,6 +176,33 @@ and what goes to the graphics unit with the interpreter:
 - The test runs the generated C++ on a PC processor, so it does not cover the compiler for ARM. The check on the phone does.
 - A first run reported 285 and 244 programs. It counted two known differences: the interpreter skips the flags when no program in the memory reads them, and for MAX and MINI it puts -0 below +0, where all translations,
   old and new, take the zeros as equal and keep the first operand. The console's rule for that is not known. The test now ignores such flags and gives the interpreter the translations' rule.
+
+### The heat, 27 December
+
+Clio race, 20 minutes from 30.8 °C, TEST app `7f902e98…` with the `libdriver.so` of candidate `35785a94…`, 07:45 to 08:06:
+
+| | Result | Limit |
+|---|---|---|
+| Speed of the 72,000 counted fields | 99.97 % | 99.9 to 100.1 % |
+| Slowest minute (fields 65,300 to 68,900) | 99.3 % | 99 to 101 % |
+| Longest field after the start | 34 ms | 100 ms |
+| Clock against the guest timer | 0.035 % | 0.1 % |
+| Underruns | **87**, all in fields 66,000 to 66,500 | 0 |
+| Battery at the end | 41.1 °C | 44 °C |
+
+It is no standstill like scrcpy's. The game itself ran slower than the console: for 250 fields the vector thread needed 16.9 ms per field of the 16.7 there are. The phone lowers its clocks with heat, and Android's
+thermal status stayed 0 meanwhile:
+
+| Fields from | Highest clock seen, cores 3 to 6 | Core 7 | Vector thread | Game thread |
+|---|---|---|---|---|
+| 12,250 | 2,592 MHz | 2,227 MHz | 9.1 ms | 8.0 ms |
+| 32,250 | 1,920 | 1,843 | 12.3 | 8.8 |
+| 57,250 | 1,651 | 1,593 | 12.7 | 9.4 |
+| 67,250 | 1,401 | 1,363 | 13.5 | 10.4 |
+
+**The phone lost its clocks earlier than the day before.** In the cold race of 26 December with the old library cores 3 to 6 kept 2,592 MHz up to about field 62,000, core 7 idled at 864 MHz for most of the time, and
+the logged part had no underrun. This time core 7 ran fast from the start: the game thread was there in 69 % of the samples of minutes 1 to 7, against 0 to 6 % in the short runs with the old library. Core 7 needs the most power. Whether the new
+library, the phone's state or chance moved the thread is **not known**. `cores 0x78` in the plan of the TEST app keeps the game's threads on cores 3 to 6, so the same library can be driven both ways.
 
 ### The TOCA 3 candidate by touch, 18:04 to 18:09
 
