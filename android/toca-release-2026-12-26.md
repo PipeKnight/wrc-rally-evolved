@@ -5,7 +5,7 @@ is open for both games, and neither is published before both pass.
 
 ## Candidates
 
-**The present candidates are [those of 27 December, 12:34](#the-candidates-of-27-december-1234).** This section describes the packages of the day before.
+**The present candidates are [those of 27 December, 12:34](#the-candidates-of-27-december-1234), and [this is where they stand](#where-the-acceptance-stands-27-december-1646).** This section describes the packages of the day before.
 
 **Packaged again on 26 December, 16:51, and not final.** The owner chose the icons as the default look of the touch buttons. The owner keeps the present signing keys, one per game. [Acceptance](#the-acceptance-races) remains open, and [new libraries](#vector-programs-taken-from-the-disc) make new candidates.
 Against the packages of 15:10 (`da0ae1ce…`, `7a79efca…`) only `classes.dex` differs.
@@ -234,7 +234,7 @@ Tried on the server with TOCA 2: a card with a profile, a second profile being s
 - **Home within a second of the save:** Home was sent for field 4450. The game went on behind the launcher, wrote the card at field 4475 and paused its sound 4 ms later. `am kill`, which ends only apps in the background, then ended it. After the start the profile was there and loaded.
 - A first attempt at 11:54 saved nothing: the tapes pressed Cross without its pressure, so the menus never moved. It says nothing about the game.
 
-Not covered: the real limit of 400 fields, whether the unseen moment is really silent (nobody listened), released input, a pause in the middle of the writes on the phone, and TOCA 3 (same code).
+Not covered: the real limit of 400 fields, whether the unseen moment is really silent (nobody listened) and released input. TOCA 3 was tried [the same afternoon](#both-candidates-by-touch-27-december-1617-to-1646), with one gap on a new card.
 
 ### The candidates of 27 December, 12:34
 
@@ -256,6 +256,90 @@ Only `libdriver.so` differs from the packages before; the signing certificates a
 **So for the race:** speed, heat and sound of the cold race were measured on the same game, vector and drawing code as in the candidate. It is not a race of the candidate itself. The warm race is driven with the final library and covers the changed session code for 20 minutes as well.
 
 The same holds for TOCA 3 between today's ride (`b383bc74…`) and its candidate.
+
+### TOCA 3's two 20-minute races, 27 December: passed
+
+Clio race from a cold start of the game, 20 cars, the autopilot at the wheel. How the phone lay and the room's temperature were not recorded. **Both were driven by the TEST app `747f511f…`, whose `libdriver.so` is byte for byte the candidate's (`d50cd193…`).** 72,000 counted fields each (7,700 to 79,700), the same input in both:
+
+| | Cold, 14:59 to 15:20 | Warm, 15:27 to 15:48 | Limit |
+|---|---|---|---|
+| Battery at the start / end | 33.9 / 41.5 °C | 37.9 / 42.0 °C | start 34 / 38, stop at 44 |
+| Speed | 99.999 % | 100.000 % | 99.9 to 100.1 % |
+| Slowest / fastest minute | 99.988 / 100.010 % | 99.991 / 100.009 % | 99 to 101 % |
+| Sound gaps, lost sound pieces | 0, 0 | 0, 0 | 0 |
+| Longest field in the test report | 36 ms | 27 ms | 100 ms |
+| Longest step of the counted clock | 44 ms | 30 ms | 100 ms |
+| Clock against the guest timer | 0.0008 % | 0.0003 % | 0.1 % |
+| Distance | 25,488 m | 25,488 m | |
+
+**What is left of the 16.7 ms a field has**, processor time per field in means over 250 fields:
+
+| | Vector thread | Game thread |
+|---|---|---|
+| Last three minutes of the warm race, mean | 12.1 ms, 27 % left | 10.4 ms, 38 % left |
+| Heaviest 250 fields of either race (71,500 to 71,750) | 14.9 ms, **11 % left** | 13.3 ms, 20 % left |
+
+The phone was at its lowest clock step of that day by then, 1,401 MHz for cores 3 to 6 and 1,363 for core 7, and Android's thermal status stayed 0. The morning's race broke at the same step with 16.9 ms and the library before.
+No race of the day showed a lower step, so what happens there is not known. **"Half the pictures" is on, as in the app's default; with all pictures these races were not driven.**
+
+### TOCA 2's warm 20-minute race, 27 December: passed
+
+DTM race, 21 cars, 15:56 to 16:17, **driven by the TEST app `c2201cea…`, whose `libdriver.so` is byte for byte the candidate's (`d1734f30…`)**. 60,000 counted fields (8,700 to 68,700), all pictures drawn but 75 of 62,249 (counted from the start of the app):
+
+| | Warm race | Limit |
+|---|---|---|
+| Battery at the start / end | 37.9 / 42.2 °C | start 38, stop at 44 |
+| Speed; slowest / fastest minute | 100.000 %; 99.995 / 100.003 % | 99.9 to 100.1 %; 99 to 101 % |
+| Sound gaps, lost sound pieces | 0, 0 | 0 |
+| Longest field in the test report; longest step of the counted clock | 27 ms; 38 ms | 100 ms |
+| Clock against the guest timer | 0.00005 % | 0.1 % |
+
+**What is left of the 20 ms a field has**, processor time per field in means over 250 fields:
+
+| | Vector thread | Game thread |
+|---|---|---|
+| Last three minutes, mean | 13.3 ms, 34 % left | 8.0 ms, 60 % left |
+| Heaviest 250 fields | 17.9 ms, **11 % left** (37,500 to 37,750) | 10.2 ms, 49 % left |
+
+The cold race was driven in the morning with [another library](#the-candidates-of-27-december-1234), not with the candidate's.
+
+### Both candidates by touch, 27 December, 16:17 to 16:46
+
+The packages themselves, `609e5bf9…` and `febbc2ce…`, freshly installed, one finger at a time through `adb`. The former version is 0.0.9 with the libraries of 26 December (`3e368b4e…`, `757416e7…`) and the same signature.
+
+| | TOCA Race Driver 2 | TOCA Race Driver 3 |
+|---|---|---|
+| A file that is no disc | in the morning, candidate `379e18b4…`: refused with a message | "Cannot read the PS2 boot program." |
+| The other game's disc | the same | "Choose the SLUS_211.82 disc with the RDH archives." |
+| New card | asks twice before formatting, NO selected both times | the same |
+| Save, quit, start again | with the TEST app at noon, same library | the profile is there, "Load Successful" |
+| Race by touch | a minute in the morning, candidate `379e18b4…`, no underrun | fields 5,500 to 9,500, 20 cars: 100 %, no underrun |
+| Home for eight seconds | at a menu message: sound and game stop and go on, no underrun | in the race: the same |
+| 0.0.9 with a profile, then the candidate over it | the profile is listed and loads; the chosen disc is remembered | the same |
+
+**Home half a second after the button that saves, then the app ended in the background (`am kill`)**, TOCA 3:
+
+- On a formatted card: the game finished the save behind the launcher. After the start the profile was there and loaded.
+- **On a new card the profile was missing, twice in two tries.** The card was whole and formatted, and the next start saved without asking again. The game formats first and saves later, and in between it leaves the card alone for longer than the 50 fields after
+  which the runtime writes the file. So the app saw a finished card and stopped. A player loses a profile that is seconds old, and only if Android ends the app before they come back. `save_first.hpp` could wait longer after a formatting; not done.
+
+Seen on the way:
+
+- The first save costs TOCA 3 one to three underruns, in the menu. The races had none.
+- TOCA 3 shows the time of a save in UTC, two hours behind the phone.
+- In TOCA 2's 0.0.9 three short presses on *Choose ISO or CHD* did nothing; a later one worked. The candidate answered 4 of 4, also as the first press after the installation. The cause is not known.
+- TOCA 3: a direction button held for 300 ms moves the YES/NO selection twice, back to where it was; 110 ms moves it once. Whether a console does the same was not compared.
+- The disc image of TOCA 2 on the test phone shows Russian menus. Its boot program is the reference one, because the app refuses any other by its SHA-256. An image with English menus has not been tried on the phone.
+
+### Where the acceptance stands, 27 December, 16:46
+
+| | TOCA Race Driver 2 | TOCA Race Driver 3 |
+|---|---|---|
+| Cold race | passed with `a479e414…`, **not with the candidate's library** | passed |
+| Warm race | passed | passed |
+| Entry point, wrong disc, restart, save, pause, update | passed, parts of it with the packages named above | passed |
+| Both controller layouts | 20 of 20 steps with a virtual controller on 26 December; no real controller | the same |
+| Other phones, other Android versions | none | none |
 
 ### TOCA 3's vector thread, faster
 
