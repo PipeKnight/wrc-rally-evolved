@@ -5,6 +5,8 @@ is open for both games, and neither is published before both pass.
 
 ## Candidates
 
+**The present candidates are [those of 27 December, 12:34](#the-candidates-of-27-december-1234).** This section describes the packages of the day before.
+
 **Packaged again on 26 December, 16:51, and not final.** The owner chose the icons as the default look of the touch buttons. The owner keeps the present signing keys, one per game. [Acceptance](#the-acceptance-races) remains open, and [new libraries](#vector-programs-taken-from-the-disc) make new candidates.
 Against the packages of 15:10 (`da0ae1ce…`, `7a79efca…`) only `classes.dex` differs.
 
