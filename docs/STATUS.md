@@ -1,0 +1,32 @@
+# WRC: Rally Evolved — status
+
+Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slow-stages.md).
+
+## 27 December 2026 · In work for 0.2.29
+
+What is new since v0.2.28, and what it was tested with:
+
+| Change | Tested | Not tested |
+| --- | --- | --- |
+| Unknown controllers, the community's list of layouts, several controllers of one model | `ps2padtest` on Linux with virtual controllers, in three layouts and with every 8BitDo entry of the list | Real controllers |
+| A controller that comes back gets its old port | The same test. In Spain SS1 the game stops with its own message when the controller is pulled out, and goes on afterwards | Real controllers |
+| Full screen on Linux without a window manager | `ps2fullscreentest` | |
+| Source folders named after their patches | Linux: setup with the disc over the folder of v0.2.28, two direct starts, a second setup. Windows PowerShell 5.1: `scripts/Test-WindowsUpdate.ps1`, without a disc | A whole update on Windows; a setup on a Mac |
+| Setup fills the graphics driver's shader cache | Linux, NVIDIA card: first picture after 2.2 to 2.7 s instead of 17 s or more; the setup goes on without a card | Windows, Mac, AMD, Intel; an update of the driver |
+
+## What a release of 0.2.29 still needs
+
+1. The version in `scripts/WrcRecomp.cs`, and the text "Changes in the next version" in the README under the new number.
+2. Packages for Windows, Linux and macOS from GitHub, all of one commit, with their checksums checked.
+3. **The full update on Windows over v0.2.28 with the disc**, under Wine as far as it goes: set up v0.2.28, put a memory card, changed keys and a quick
+   save there, then run the setup of the new version. It passes when
+   - the new source folder is built and the old one is gone,
+   - the memory card, keys and settings are byte for byte the same, and the quick save still loads,
+   - the game starts, also with `--direct`, and a second setup builds nothing again.
+
+   Under Wine this shows nothing about real Windows drivers. If a part cannot run there, the release text says so.
+4. **The finished EXE with the right disc and with a wrong one.** With the right disc it sets up and starts the game. A wrong or damaged image gets a clear
+   message and leaves neither a half-built folder nor a changed card.
+5. The new setup step on Windows: `easy-setup-card.log` says that a card drew the two pictures, or the setup goes on without it.
+6. The finished AppImage on Linux: setup, start in a window, direct start, and the update over v0.2.28 once more with this very file.
+7. After publishing: download the files again, compare the checksums, and check the page in RecompLauncher.
