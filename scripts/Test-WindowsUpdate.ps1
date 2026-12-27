@@ -1,88 +1,102 @@
-# Updates the patched sources that Windows keeps, as a player's setup does: the patch step of the last release on a clean backend, then the patch step
-# of this version over it. Each step is taken out of its own Run-Windows.ps1 and run as it is. No disc, no game data, no compiler.
-# Needs Windows PowerShell 5.1 and Git. Run it in a checkout of this repository; tags are fetched when they are missing.
-param(
-    [Parameter(Mandatory = $true)][string]$BackendArchive,  # the pinned backend as a ZIP
-    [string]$Released,    # tag of the version before; empty: the newest one that is not this version
-    [string]$Candidate    # commit to update to; empty: the files of this checkout
-)
+# The sources that Windows keeps, as a player's setup treats them: a folder of the last release is there, this version makes its own beside it, and the
+# old one goes when the new one is ready. The step is taken out of Run-Windows.ps1 and run as it is, only the download of the tools is left out.
+# No disc, no game data, no compiler. Needs Windows PowerShell 5.1, Git for Windows and Python.
+param([Parameter(Mandatory = $true)][string]$BackendArchive)  # the pinned backend as a ZIP
 $ErrorActionPreference = 'Stop'
 $checkout = Split-Path -Parent $PSScriptRoot
-$git = (Get-Command git.exe -ErrorAction Stop | Select-Object -First 1).Source
+$python = (Get-Command python.exe -ErrorAction Stop | Select-Object -First 1).Source
 $archive = (Resolve-Path -LiteralPath $BackendArchive).Path
-$tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+$script = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Run-Windows.ps1'))
+$from = $script.IndexOf("    `$helperPath = Join-Path `$PSScriptRoot 'Backend.ps1'")
+$to = $script.IndexOf('    $python = Join-Path $toolchain')
+if ($from -lt 0 -or $to -lt $from) { throw 'The step of Run-Windows.ps1 is not where this test looks for it.' }
+# A block made from text has no $PSScriptRoot.
+$step = [scriptblock]::Create($script.Substring($from, $to - $from).Replace('$PSScriptRoot', '$scriptFolder'))
+$constants = foreach ($name in 'backendRevision', 'archiveHash') { [regex]::Match($script, "(?m)^\`$$name = '[0-9A-Fa-f]+'").Value }
 
-function Invoke-Checked([string]$What, [scriptblock]$Command) {
-    & $Command
-    if ($LASTEXITCODE) { throw "$What failed with exit code $LASTEXITCODE." }
-}
-# patches/ and scripts/ of a tag or commit in a folder of its own.
-function Get-VersionFiles([string]$Ref, [string]$Folder) {
-    Invoke-Checked "Fetching $Ref" { & $git -C $checkout fetch --quiet --depth 1 origin $Ref }
-    [void][IO.Directory]::CreateDirectory($Folder)
-    Invoke-Checked "Reading $Ref" { & $git -C $checkout archive --format=tar -o "$Folder.tar" FETCH_HEAD patches scripts }
-    Invoke-Checked "Unpacking $Ref" { & $tar -xf "$Folder.tar" -C $Folder }
-}
-function New-Backend([string]$Folder) {
-    [void][IO.Directory]::CreateDirectory($Folder)
-    Invoke-Checked 'Unpacking the backend' { & $tar -xmf $archive -C $Folder }
-    return @([IO.Directory]::GetDirectories($Folder))[0]
-}
-# The lines of Run-Windows.ps1 from the migration of old sources to the last patch, with the variables that they use.
-function Invoke-PatchStep([string]$root, [string]$backend) {
-    $script = [IO.File]::ReadAllText((Join-Path $root 'scripts/Run-Windows.ps1'))
-    $from = $script.IndexOf('$migration = Join-Path $root')
-    $to = $script.IndexOf('$runnerDirectory = Join-Path $backend')
-    if ($from -lt 0 -or $to -lt $from) { throw 'The patch step of Run-Windows.ps1 is not where this test looks for it.' }
-    $Direct = $false
-    $ErrorActionPreference = 'Stop'
-    . ([scriptblock]::Create($script.Substring($from, $to - $from)))
-    Write-Host "  $($patches.Count) patches in the list, all in place"
+function Assert([bool]$Condition, [string]$What) {
+    if (!$Condition) { throw "FAILED: $What" }
+    Write-Host "ok: $What"
 }
 function Get-Contents([string]$Folder) {
-    foreach ($file in [IO.Directory]::GetFiles($Folder, '*', 'AllDirectories')) {
+    @(foreach ($file in [IO.Directory]::GetFiles($Folder, '*', 'AllDirectories')) {
         "$($file.Substring($Folder.Length)) $((Get-FileHash -LiteralPath $file).Hash)"
-    }
+    }) -join "`n"
 }
-function Assert-Same([string]$Left, [string]$Right, [string]$What) {
-    $different = @(Compare-Object @(Get-Contents $Left) @(Get-Contents $Right))
-    if ($different.Count) { throw "$What gives other sources: $(($different | Select-Object -First 5 | ForEach-Object { $_.InputObject }) -join '; ')" }
+# The step with the variables that it uses. Returns the folder of the sources.
+function Invoke-Step([string]$setup, [string]$root) {
+    foreach ($constant in $constants) { . ([scriptblock]::Create($constant)) }
+    $scriptFolder = Join-Path $root 'scripts'
+    $toolchain = Join-Path $setup 'portable'
+    $Direct = $false
+    $LauncherAssembly = $null
+    $backendStage = $null
+    # The step loads the real function, which would download the tools. An alias goes before a function.
+    Set-Alias -Name Initialize-VerifiedTools -Value Skip-Tools -Scope Local
+    try { . $step }
+    finally { if ($backendStage -and [IO.Directory]::Exists($backendStage)) { [IO.Directory]::Delete($backendStage, $true) } }
+    return $backend
 }
+function Skip-Tools { if (![IO.File]::Exists($args[1])) { throw 'The installer of the tools is not in the sources.' } }
 
-if (!$Released) {
-    $own = 'v' + [regex]::Match([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'WrcRecomp.cs')), 'Version = "([0-9.]+)"').Groups[1].Value
-    $tags = @(& $git -C $checkout ls-remote --tags --refs origin 'v*')
-    if ($LASTEXITCODE) { throw 'Could not read the released versions.' }
-    $Released = $tags | ForEach-Object { $_ -replace '.*refs/tags/', '' } | Where-Object { $_ -match '^v[0-9]+\.[0-9]+\.[0-9]+$' -and $_ -ne $own } |
-        Sort-Object { [version]$_.Substring(1) } | Select-Object -Last 1
-    if (!$Released) { throw 'There is no released version to update from.' }
-}
 $work = Join-Path ([IO.Path]::GetTempPath()) ('update-' + [Guid]::NewGuid().ToString('N'))
-$prior = @{ TEMP = $env:TEMP; TMP = $env:TMP; GIT_CEILING_DIRECTORIES = $env:GIT_CEILING_DIRECTORIES }
+$prior = $env:GIT_CEILING_DIRECTORIES
+$links = @()
 [void][IO.Directory]::CreateDirectory($work)
 try {
-    $old = Join-Path $work 'old'
-    Get-VersionFiles $Released $old
-    $new = $checkout
-    if ($Candidate) { $new = Join-Path $work 'new'; Get-VersionFiles $Candidate $new }
-    $env:TEMP = $env:TMP = [IO.Directory]::CreateDirectory((Join-Path $work 'temp')).FullName
-    $env:GIT_CEILING_DIRECTORIES = $work
+    # Two setup folders: a new player's and one with files of v0.2.28. Git for Windows stands in for the portable one.
+    $git = Split-Path -Parent (Split-Path -Parent (Get-Command git.exe -ErrorAction Stop | Select-Object -First 1).Source)
+    $setups = foreach ($name in 'new player', 'update') {
+        $folder = Join-Path $work $name
+        [void][IO.Directory]::CreateDirectory((Join-Path $folder 'portable'))
+        $links += Join-Path $folder 'portable\mingit'
+        [void](New-Item -ItemType Junction -Path $links[-1] -Target $git)
+        $folder
+    }
+    $old = Join-Path $setups[1] 'ps2-native-recomp-157e1781de61c1b338986a8f6350024838c048f1'
+    [void][IO.Directory]::CreateDirectory((Join-Path $old 'build'))
+    foreach ($file in 'CMakeLists.txt', 'build\ps2run.exe') { [IO.File]::WriteAllText((Join-Path $old $file), 'of the version before') }
+    $before = Get-Contents $old
 
-    Write-Host "Clean setup of this version"
-    $clean = New-Backend (Join-Path $work 'clean')
-    Invoke-PatchStep $new $clean
-    Write-Host "Clean setup of $Released"
-    $player = New-Backend (Join-Path $work 'player')
-    Invoke-PatchStep $old $player
-    Write-Host "Update of it to this version"
-    Invoke-PatchStep $new $player
-    Assert-Same $clean $player "The update from $Released"
-    Write-Host "Setup of this version once more"
-    Invoke-PatchStep $new $player
-    Assert-Same $clean $player 'A second setup'
-    Write-Host "PASSED: the update from $Released gives the same sources as a clean setup."
+    $clean = Invoke-Step $setups[0] $checkout
+    $updated = Invoke-Step $setups[1] $checkout
+    $expected = & $python -B -c "import runpy, sys; print(runpy.run_path(sys.argv[1])['backend_name']())" (Join-Path $PSScriptRoot 'Run-PreparedWindows.py')
+    Assert ([IO.Path]::GetFileName($clean) -ceq $expected) "setup and the start with --direct use the same folder, $expected"
+    Assert ((Get-Contents $clean) -ceq (Get-Contents $updated)) 'an update gives the same sources as a clean setup'
+    Assert ([IO.File]::ReadAllText((Join-Path $clean 'host/window.cpp')).Contains('PS2_PAD_LIST')) 'the last patch is in them'
+    Assert ((Get-Contents $old) -ceq $before) 'the folder of the version before is untouched'
+
+    [IO.File]::WriteAllText((Join-Path $updated 'built.txt'), 'by the first setup')
+    [void](Invoke-Step $setups[1] $checkout)
+    Assert ([IO.File]::Exists((Join-Path $updated 'built.txt'))) 'a second setup keeps the folder and what was built in it'
+
+    # A patch that does not fit: a message, and no folder that a later start would take for a good one.
+    $broken = Join-Path $work 'broken'
+    foreach ($folder in 'patches', 'scripts') { Copy-Item -LiteralPath (Join-Path $checkout $folder) -Destination (Join-Path $broken $folder) -Recurse }
+    [IO.File]::WriteAllText((Join-Path $broken 'patches/zz-broken.patch'), "--- a/CMakeLists.txt`n+++ b/CMakeLists.txt`n@@ -1 +1 @@`n-not in the file`n+anything`n")
+    $folders = [IO.Directory]::GetDirectories($setups[1]).Count
+    $seen = ''
+    try { [void](Invoke-Step $setups[1] $broken) } catch { $seen = $_.Exception.Message }
+    Assert ($seen -ceq 'Could not apply zz-broken.patch to the pinned backend.') 'a patch that does not fit stops the setup'
+    Assert ([IO.Directory]::GetDirectories($setups[1]).Count -eq $folders) 'and leaves no folder behind'
+
+    # What goes and what stays.
+    . (Join-Path $PSScriptRoot 'Backend.ps1')
+    $others = Join-Path $work 'elsewhere'
+    [void][IO.Directory]::CreateDirectory($others)
+    [IO.File]::WriteAllText((Join-Path $others 'mine.txt'), 'not ours')
+    $links += Join-Path $setups[1] 'backend-000000000000'
+    [void](New-Item -ItemType Junction -Path $links[-1] -Target $others)
+    foreach ($name in 'backend-0123456789ab', '.stage-abcdefgh.ijk', 'backend-notes', 'downloads') { [void][IO.Directory]::CreateDirectory((Join-Path $setups[1] $name)) }
+    Remove-OldBackends $setups[1] $updated
+    $left = @([IO.Directory]::GetDirectories($setups[1]) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ' '
+    $right = @('backend-000000000000', [IO.Path]::GetFileName($updated), 'backend-notes', 'downloads', 'portable' | Sort-Object) -join ' '
+    Assert ($left -ceq $right) "only our own old folders go: $left"
+    Assert ([IO.File]::Exists((Join-Path $others 'mine.txt'))) 'nothing behind a link is touched'
+    Write-Host 'PASSED'
     $global:LASTEXITCODE = 0
 } finally {
-    foreach ($name in $prior.Keys) { [Environment]::SetEnvironmentVariable($name, $prior[$name]) }
+    $env:GIT_CEILING_DIRECTORIES = $prior
+    foreach ($link in $links) { if ([IO.Directory]::Exists($link)) { [IO.Directory]::Delete($link) } }  # the link alone
     [IO.Directory]::Delete($work, $true)
 }

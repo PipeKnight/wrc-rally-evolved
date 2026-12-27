@@ -96,7 +96,16 @@ mkdir -p -- "$setup"
 setup=$(realpath -- "$setup")
 # Patch sets change independently of the upstream revision. A second disc
 # can reuse the sources, but must never reapply overlapping patches.
-backend="$setup/linux-ps2-native-recomp-$revision-$runner_revision"
+# The patched sources lie in a folder named after the pinned archive and all patches: other patches get a folder of their own.
+# Run-PreparedWindows.py and Backend.ps1 form the name in the same way.
+backend_name() {
+    (
+        export LC_ALL=C
+        cd -- "$support/patches"
+        { echo 4548f2b3354bb7cd10a42e93b1769ac4d21f69a1f22037f41a8b12a3c146dc4e; sha256sum -- *.patch; } | sha256sum | cut -c1-12
+    )
+}
+backend="$setup/linux-backend-$(backend_name)"
 
 exec 9>"$setup/.wrc-linux.lock"
 flock 9
@@ -117,10 +126,6 @@ if [[ ! -x "$backend/scripts/port.sh" ]]; then
         export GIT_CEILING_DIRECTORIES="$staging"
         unzip -q "$support/backend.zip" -d "$staging"
         cd -- "$staging/ps2-native-recomp-$revision"
-        migration="$support/patches/vu1-migration.diff"
-        if git apply --check --no-index "$migration" 2>/dev/null; then
-            git apply --no-index "$migration"
-        fi
         for patch in "$support"/patches/*.patch; do
             git apply --no-index "$patch"
         done
@@ -170,6 +175,12 @@ if (( ! direct )); then
     python3 -B -I "$support/Warm-Stage.py" --disc "$disc" --runner "$runner" --compiler "$CXX" \
         --cache "$cache" --serial "$serial" --version "$disc_version" "${warm_options[@]}" ||
         ready_message='progress 1.0 Setup complete. Cache preparation failed. First launch will compile during play.'
+    # This version is ready. Remove the sources and builds of other versions, only under our own names and never through a link.
+    for old in "$setup"/linux-ps2-native-recomp-* "$setup"/linux-backend-*; do
+        [[ -d $old && ! -L $old && $old != "$backend" ]] || continue
+        [[ ${old##*/} =~ ^(linux-ps2-native-recomp-[0-9a-f]{40}(-[a-z0-9-]+)?|linux-backend-[0-9a-f]{12})$ ]] || continue
+        rm -rf -- "$old" || echo 'Some files of an older version could not be removed.' >&2
+    done
 fi
 printf '%s\n' "$disc" >"$data/disc.txt"
 exec 9>&-

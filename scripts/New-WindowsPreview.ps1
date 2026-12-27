@@ -21,6 +21,7 @@ $stage = [IO.Directory]::CreateDirectory((Join-Path $output ('.wrc-build-' + [Gu
 $candidate = Join-Path $stage $exeName
 $response = Join-Path $stage 'compile.rsp'
 $resources = [ordered]@{
+    'support/scripts/Backend.ps1' = (Join-Path $PSScriptRoot 'Backend.ps1')
     'support/scripts/VerifiedTools.ps1' = (Join-Path $PSScriptRoot 'VerifiedTools.ps1')
     'support/scripts/Run-Windows.ps1' = (Join-Path $PSScriptRoot 'Run-Windows.ps1')
     'support/scripts/Inspect-Disc.py' = (Join-Path $PSScriptRoot 'Inspect-Disc.py')

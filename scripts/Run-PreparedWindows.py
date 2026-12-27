@@ -1,6 +1,7 @@
 """Launch the native Windows runner after Easy Setup has prepared the disc."""
 
 import argparse
+import hashlib
 import os
 import re
 import statistics
@@ -17,6 +18,8 @@ from pathlib import Path
 
 BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
 RUNNER_REVISION = "gs-native32-43"
+BACKEND_ARCHIVE = "4548f2b3354bb7cd10a42e93b1769ac4d21f69a1f22037f41a8b12a3c146dc4e"  # SHA-256 of the pinned sources
+PATCHES = Path(__file__).resolve().parents[1] / "patches"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
 INSPECTOR = Path(__file__).with_name("Inspect-Disc.py")
 
@@ -47,6 +50,14 @@ def stage_pthread_runtime(compiler, runner):
         staged = Path(tmp) / source.name
         shutil.copyfile(source, staged)
         staged.replace(target)
+
+
+def backend_name():
+    """The folder of the patched sources, named as Get-BackendName in Backend.ps1 does it."""
+    lines = [BACKEND_ARCHIVE + "\n"]
+    for patch in sorted(PATCHES.glob("*.patch"), key=lambda path: path.name):
+        lines.append(f"{hashlib.sha256(patch.read_bytes()).hexdigest()}  {patch.name}\n")
+    return "backend-" + hashlib.sha256("".join(lines).encode()).hexdigest()[:12]
 
 
 def identify(backend, disc):
@@ -323,7 +334,7 @@ def main():
     if not 0 <= args.FrameLimit <= 100000:
         parser.error("Frame limit must be between 0 and 100000.")
 
-    backend = args.SetupDirectory / f"ps2-native-recomp-{BACKEND_REVISION}"
+    backend = args.SetupDirectory / backend_name()
     disc = args.Disc.resolve()
     if not backend.is_dir():
         parser.exit(3, PREPARE_FIRST + "\n")

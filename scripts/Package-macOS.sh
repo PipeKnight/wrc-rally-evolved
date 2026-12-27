@@ -19,7 +19,7 @@ rm -f "$res"/{.DirIcon,*.desktop,*.svg,*.png} "$res/support"/{LinuxCompiler.sh,L
 cp store-art/icon.icns "$res/AppIcon.icns"
 iconutil -c iconset -o "$stage/AppIcon.iconset" "$res/AppIcon.icns"  # fails if macOS cannot read the icon
 sed -i '' -e '/source .*LinuxPortableTools.sh/d' -e 's/^[ ]*select_linux_tools$/    :/' \
-    -e 's/linux-ps2-native-recomp/mac-ps2-native-recomp/g' -e 's/linux-runtime/mac-runtime/g' "$res/AppRun"
+    -e 's/linux-ps2-native-recomp/mac-ps2-native-recomp/g' -e 's/linux-backend/mac-backend/g' -e 's/linux-runtime/mac-runtime/g' "$res/AppRun"
 # Use the same inherited descriptor lock on macOS, where flock(1) is absent.
 cat > "$res/tools/flock" <<'PY'
 #!/usr/bin/env python3
@@ -79,14 +79,14 @@ marker = old / "previous"
 marker.write_text("unchanged")
 disc = root / "invalid [disc].iso"
 disc.write_bytes(bytes(2048 * 32))
-current = cache / (prefix + "-" + settings["runner_revision"])
-source = current / "host/window.cpp"
 stamp = None
 for attempt in range(2):
     run = subprocess.run([exe, "--inspect-disc", "--setup-dir", cache, "--data-dir",
                           root / "data", "--disc", disc], capture_output=True, text=True, timeout=120)
     if run.returncode != 1 or "no primary volume descriptor at sector 16" not in run.stderr:
         raise SystemExit(f"Unexpected inspection result {run.returncode} {run.stderr[-800:]}")
+    current, = cache.glob("mac-backend-*")
+    source = current / "host/window.cpp"
     assert "g_audio_start_frames" in source.read_text()
     if "SegaRally" in exe.name:
         assert "const bool stalled = overdue_push" in (current / "host/stretch.cpp").read_text()
