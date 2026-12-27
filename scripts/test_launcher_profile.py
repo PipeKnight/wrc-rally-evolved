@@ -29,6 +29,18 @@ class LauncherProfileTests(unittest.TestCase):
             ("Run-PreparedWindows.py", r'"PS2_OPENING_FRAMES"\] = "(\d+)"'))]
         self.assertEqual(len(set(frames)), 1, frames)
 
+    def test_picture_choices_keep_their_places(self):
+        # RecompLauncher remembers the position of a choice, not its name. A name may change; the order may not, and new ones go to the end.
+        # The EXE writes the argument itself into display.txt.
+        root = Path(__file__).resolve().parents[1]
+        settings = json.loads((root / "recomplauncher.json").read_text(encoding="utf-8"))["settings"]
+        picture = next(setting for setting in settings if setting["id"] == "aspect")
+        self.assertEqual([choice["args"] for choice in picture["choices"]][:3], [[], ["--widescreen"], ["--wide-camera"]])
+        exe = (root / "scripts/WrcRecomp.cs").read_text(encoding="utf-8-sig")
+        self.assertIn('Pictures = { "--wide-camera", "--widescreen", "--original-aspect" };', exe)
+        names = re.search(r"pictures\.Items\.AddRange\(new\[\] \{(.*?)\}\);", exe, re.S).group(1)
+        self.assertEqual([word in name for word, name in zip(("Wide race camera", "16:9", "4:3"), re.findall(r'"([^"]+)"', names))], [True] * 3)
+
     def test_settings_of_the_exe_arrive(self):
         # Run-Windows.ps1 clears the environment before it starts the game. What the EXE sets has to be on its list.
         scripts = Path(__file__).resolve().parent

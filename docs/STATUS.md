@@ -35,6 +35,9 @@ starts of 200 frames on Linux: without a driver, with a software driver, the sam
 told), with `PS2_GPU_SOFTWARE_ADAPTER=1`, and with the NVIDIA card. The note was seen on a screen and was gone after 12 seconds; that is
 Wangan Midnight's correction, the first form of the patch never took it away. The setup says it too. Not tried on Windows with this game.
 
+**Names of the picture formats.** RecompLauncher remembers the position of a choice, not its name (read in its source on 2026-12-27), and the EXE saves the argument. So the names could change;
+the order may not, and new choices go to the end. `scripts/test_launcher_profile.py` checks it. The F1 menu has no picture format. Not looked at in the launcher or on Windows.
+
 ## What a release of 0.2.29 still needs
 
 1. The version in `scripts/WrcRecomp.cs`, and the text "Changes in the next version" in the README under the new number.

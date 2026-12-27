@@ -539,8 +539,8 @@ internal sealed class DiscDisplay
         modes.Items.AddRange(new[] { "Display: Fullscreen", "Display: Windowed" });
         modes.SelectedIndex = Array.IndexOf(Modes, Mode);
         pictures = new ComboBox { Width = 340, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = !fixedPicture };
-        pictures.Items.AddRange(new[] { "Picture: Fit race camera to screen (up to 32:9)",
-                                        "Picture: Request 16:9", "Picture: Original 4:3" });
+        pictures.Items.AddRange(new[] { "Picture: Wide race camera, shows more of the road",
+                                        "Picture: 16:9, stretched", "Picture: Original 4:3" });
         pictures.SelectedIndex = Array.IndexOf(Pictures, Picture);
         panel.Controls.Add(modes);
         panel.Controls.Add(pictures);

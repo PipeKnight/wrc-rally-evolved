@@ -16,7 +16,7 @@ The first start after setup no longer waits for the graphics driver. The driver 
 
 The company logos before the language choice can run by quickly. The game shows them for about 20 seconds and takes no button there. Switch on **F1 → Fast opening**, which counts from the next start, or **Fast opening (logos)** in RecompLauncher, or start with `--fast-opening`. The game then runs as fast as your computer can until the language choice, without sound, and at normal speed from there. Nothing is cut out, and saves are the same. It is off unless you choose it.
 
-**Wide race camera** also works when 16:9 is chosen in the game's own options. On screens that are not 16:9, such as 21:9 and 16:10, it switched itself off then and the picture was squeezed into 4:3.
+**Wide race camera** also works when 16:9 is chosen in the game's own options. On screens that are not 16:9, such as 21:9 and 16:10, it switched itself off then and the picture was squeezed into 4:3. The choice now says what it does: it shows more of the road, and the speedometer and the other displays keep their shape. 16:9 in the game's own options stretches them, and so does the old choice **Request 16:9**, now called **16:9, stretched**. What you had chosen stays.
 
 On Windows, **2x + edge smoothing** and **3x + edge smoothing** in the start window, and `--edge-aa`, had no effect: the setting was lost before the game started. That is fixed.
 
@@ -202,7 +202,7 @@ and end are read. Missing samples do not imply a zero frame rate.
 
 ## Wide race camera
 
-Choose **Picture format → Wide race camera (fit window)** in RecompLauncher or run the EXE with `--wide-camera --fullscreen`. For a window try `--wide-camera --window-size 1680x720`. Run setup again before using `--direct`.
+Choose **Picture format → Wide race camera: more road, nothing stretched** in RecompLauncher or run the EXE with `--wide-camera --fullscreen`. For a window try `--wide-camera --window-size 1680x720`. Run setup again before using `--direct`.
 
 This option expands the horizontal field of view to fit the window up to 32:9. The original vertical framing is preserved. The HUD stays near the center. Render scale and frame timing are independent. The default 4:3 mode and the old `--widescreen` request are still available.
 
