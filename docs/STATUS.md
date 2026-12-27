@@ -26,6 +26,10 @@ covers four window shapes. In a window as narrow as 4:3 there is nothing to wide
 **Edge smoothing chosen in the EXE.** `Run-Windows.ps1` clears the environment and dropped `PS2_LOOK`. `scripts/test_launcher_profile.py` now compares what the
 EXE sets with what the script keeps; without the fix it fails. Not started on Windows.
 
+**New default keys.** The game's page for player 1 (options, controls, configurations) names throttle and brake on the right stick as well. Tried in the game: right
+stick up speeds the car up and does nothing in a menu; Start and Triangle together pause, go on, and go back one page. `ps2padtest` presses the new keys and checks
+that only untouched old defaults in `keys.ini` are replaced. Nobody has driven with them by hand yet.
+
 ## What a release of 0.2.29 still needs
 
 1. The version in `scripts/WrcRecomp.cs`, and the text "Changes in the next version" in the README under the new number.

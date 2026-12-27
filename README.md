@@ -20,6 +20,21 @@ The company logos before the language choice can run by quickly. The game shows 
 
 On Windows, **2x + edge smoothing** and **3x + edge smoothing** in the start window, and `--edge-aa`, had no effect: the setting was lost before the game started. That is fixed.
 
+The keyboard has new default keys, made for driving. The brake is no longer on the mouse.
+
+| Keys | In a race | In the menus |
+| --- | --- | --- |
+| Arrow keys or W A S D | Throttle, brake, steering | Move |
+| Space | Handbrake | |
+| Q, E | Gear down, gear up | |
+| C | Change view | Back |
+| B | Look back | |
+| R or Tab | Back to the road | |
+| Enter | Throttle | Choose |
+| Esc | Pause and go on | Back |
+
+If you have changed keys, your `keys.ini` stays as it is. Otherwise the new keys replace the old ones at the next start. **F1 → Change keys** changes them. They expect the standard layout in the game's own controller menu.
+
 ## Changes in v0.2.28
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.28)
