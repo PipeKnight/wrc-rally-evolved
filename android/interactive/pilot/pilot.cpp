@@ -7,9 +7,11 @@
 // "record 1" writes every vector program that has no translation into the folder vu1, "check 1" compares
 // the translated ones with the interpreter (stderr.txt), "slow MS" names the
 // threads that were busy in every field longer than that, "cores MASK" keeps the game's own threads on these cores (0x78: 3 to 6), which the
-// player's app does not do. None of them is for a race that counts.
+// player's app does not do, "profile FIELDS" samples the vector thread from the field "drive" on and writes where it was, as offsets into
+// libdriver.so, to profile.bin. None of them is for a race that counts.
 #include "../bench/drive.hpp"
 #include <algorithm>
+#include <atomic>
 #include <android/log.h>
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +21,9 @@
 #include <jni.h>
 #include <map>
 #include <sched.h>
+#include <signal.h>
+#include <sys/syscall.h>
+#include <ucontext.h>
 #include <sstream>
 #include <sys/stat.h>
 #include <time.h>
@@ -108,6 +113,52 @@ void keep_on(unsigned mask) {
     }
 }
 
+// Where a thread spends its time: a timer that runs on the thread's own processor time interrupts it, and the handler notes the address.
+// The kernel looks at such timers at its tick, so there is about one sample per tick, whatever the timer asks for.
+struct Profile {
+    static constexpr unsigned kMost = 1u << 18;
+    static inline std::atomic<unsigned> count{0};
+    static inline std::uintptr_t at[kMost], from[kMost];                             // the address, and the link register for time in a library's leaf
+    timer_t timer{};
+    bool on = false;
+    static void note(int, siginfo_t *, void *context) {
+        const auto &m = static_cast<ucontext_t *>(context)->uc_mcontext;
+        if (const unsigned i = count.fetch_add(1, std::memory_order_relaxed); i < kMost) at[i] = m.pc, from[i] = m.regs[30];
+    }
+    void start(const char *thread) {
+        int id = 0;
+        if (DIR *dir = opendir("/proc/self/task")) {
+            while (const dirent *e = readdir(dir)) {
+                char name[32] = {};
+                if (std::FILE *f = std::fopen((std::string("/proc/self/task/") + e->d_name + "/comm").c_str(), "r")) (void)!std::fscanf(f, "%31[^\n]", name), std::fclose(f);
+                if (!std::strcmp(name, thread)) id = std::atoi(e->d_name);
+            }
+            closedir(dir);
+        }
+        struct sigaction act{};
+        act.sa_sigaction = note, act.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK;
+        sigaction(SIGPROF, &act, nullptr);
+        sigevent event{};
+        event.sigev_notify = SIGEV_THREAD_ID, event.sigev_signo = SIGPROF, event.sigev_notify_thread_id = id;
+        const clockid_t clock = clockid_t(~unsigned(id) << 3 | 6u);                  // the processor time of that thread, as pthread_getcpuclockid makes it
+        const itimerspec every{{0, 1'000'000}, {0, 1'000'000}};
+        on = id && !timer_create(clock, &event, &timer) && !timer_settime(timer, 0, &every, nullptr);
+        SAY("profile of %s:%d %s", thread, id, on ? "started" : "refused");
+    }
+    void finish(const std::string &file) {
+        if (!std::exchange(on, false)) return;
+        timer_delete(timer);
+        Dl_info driver{};
+        dladdr(real<void *>("_ZN3ps214latch_pads_nowEv"), &driver);
+        const auto base = reinterpret_cast<std::uintptr_t>(driver.dli_fbase);
+        const unsigned n = std::min<unsigned>(count, kMost);
+        std::ofstream out(file, std::ios::binary);
+        for (unsigned i = 0; i < n; ++i) { const std::int64_t pair[2] = {std::int64_t(at[i] - base), std::int64_t(from[i] - base)}; out.write(reinterpret_cast<const char *>(pair), 16); }
+        SAY("profile: %u samples of %u", n, count.load());
+    }
+};
+Profile profile;
+
 void read_plan() {
     char package[200] = {};
     if (std::FILE *f = std::fopen("/proc/self/cmdline", "r")) std::fread(package, 1, sizeof package - 1, f), std::fclose(f);
@@ -171,6 +222,10 @@ namespace ps2 {
         if (took > double(slow)) SAY("long field %ld, %.0f ms, pictures %llu, ms of the threads:%s", f, took, (unsigned long long)frame_drop::pictures, who.c_str());
     }
     if (static const unsigned cores = unsigned(number("cores", 0)); cores && f % 50 == 0) keep_on(cores);
+    if (static const long fields = number("profile", 0); fields) {
+        if (f == from + 300) profile.start("ps2 vu1");
+        if (f == from + 300 + fields) profile.finish(folder + "profile.bin");
+    }
     static const long seconds = number("clock", 0);
     if (seconds) trace.observe(f, g_ram);
     if (last && f >= last) {

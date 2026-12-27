@@ -9,7 +9,7 @@ and captures out of Git.
 
 Use the converted [16-lap DTM checkpoint](../../toca-release-2026-12-26.md#toca-2-the-16-lap-grid)
 or the original 20-lap Clio checkpoint. Add `clock 60` or `clock 1200` to
-`pilot.txt`. Leave out `record`, `check`, `slow`, `cores` and overrides of the candidate's
+`pilot.txt`. Leave out `record`, `check`, `slow`, `cores`, `profile` and overrides of the candidate's
 graphics settings. The clock reads three copies of the game timer and the car's
 position at each pad latch. The TEST app stores them in RAM along with the
 monotonic timestamp and stick and throttle input. It writes `race-clock.bin` at

@@ -201,8 +201,33 @@ thermal status stayed 0 meanwhile:
 | 67,250 | 1,401 | 1,363 | 13.5 | 10.4 |
 
 **The phone lost its clocks earlier than the day before.** In the cold race of 26 December with the old library cores 3 to 6 kept 2,592 MHz up to about field 62,000, core 7 idled at 864 MHz for most of the time, and
-the logged part had no underrun. This time core 7 ran fast from the start: the game thread was there in 69 % of the samples of minutes 1 to 7, against 0 to 6 % in the short runs with the old library. Core 7 needs the most power. Whether the new
-library, the phone's state or chance moved the thread is **not known**. `cores 0x78` in the plan of the TEST app keeps the game's threads on cores 3 to 6, so the same library can be driven both ways.
+the logged part had no underrun. Why the game thread went to core 7 this time is **not known**.
+
+**The new library is not slower.** Both drives and the warm one of 26 December run the same fields, so they can be compared at the same clock limit of cores 3 to 6, vector thread, ms per field:
+
+| Limit | Old library, mean / longest 250 fields | New library | Budget |
+|---|---|---|---|
+| 1,920 MHz | 12.4 / 14.3 | 11.7 / 14.5 | 16.7 |
+| 1,651 | 13.0 / 15.6 | 12.6 / 14.9 | 16.7 |
+| 1,401 | 13.8 / 16.3 | 13.7 / **16.9** | 16.7 |
+
+Only the last step breaks the race. Around field 66,500 the thread needed 12.8 ms at 1,920 MHz and 16.9 at 1,401.
+
+**Core 7 gets crowded.** The report notes once a second where each thread runs:
+
+| Minute | Game thread on core 7 | Vector thread on core 7 | Both together, ms per field | Underruns |
+|---|---|---|---|---|
+| 1 to 6 | 50 to 76 % | 3 to 16 % | 17 to 18 | 0 |
+| 13 to 16 | 80 to 85 % | 20 to 43 % | 21 to 23 | 0 |
+| 17 | 81 % | 83 % | 25 | 87 |
+| 18 to 21 | 81 to 91 % | 95 to 98 % | 23 to 25 | 0 |
+
+One core has 16.7 ms per field, so the two get in each other's way and the system has to move them. That this caused the underruns is likely, not proved. Next: ten minutes each from 34 °C with the same library, once as it is and once with
+the game's threads off core 7 (`cores 0x7f` in the plan of the TEST app). [`cool_cores.hpp`](interactive/cool_cores.hpp) holds that as a setting for the app, off by default and not in any candidate. It judges the cores by
+Linux's `cpu_capacity`; its [test](interactive/test_cool_cores.cpp) covers the choice, not the phone.
+
+**Masked UNPACKs are no large saving here.** A NEON form of the faster loop from Rumble Racing would touch 13.6 % of TOCA 2's and 15.5 % of TOCA 3's UNPACKs ([counts](stage-6-2026-12-22.md)), against two thirds in that game. In a TOCA 2 profile of
+22 December the general loop had 183 of 15,493 samples, 1.2 % of the emulation thread. Where the vector thread spends its time in these libraries has to be measured on the phone first (`profile FIELDS`).
 
 ### The TOCA 3 candidate by touch, 18:04 to 18:09
 
