@@ -38,6 +38,10 @@ Wangan Midnight's correction, the first form of the patch never took it away. Th
 **Names of the picture formats.** RecompLauncher remembers the position of a choice, not its name (read in its source on 2026-12-27), and the EXE saves the argument. So the names could change;
 the order may not, and new choices go to the end. `scripts/test_launcher_profile.py` checks it. The F1 menu has no picture format. Not looked at in the launcher or on Windows.
 
+**How to leave the game.** `patches/speed-47-start-hint.patch` shows "F1: menu and quit" once per start, for five seconds after about a second of pictures. Seen on a virtual screen at 1280x720
+and 640x480: it stands above the text of the logos, and without a usable graphics card it comes after that note. It does not come when the menu was opened before.
+`PS2_START_HINT=0` leaves it out. `ps2padtest` covers the rules.
+
 ## What a release of 0.2.29 still needs
 
 1. The version in `scripts/WrcRecomp.cs`, and the text "Changes in the next version" in the README under the new number.

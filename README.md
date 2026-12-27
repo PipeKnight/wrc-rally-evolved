@@ -37,6 +37,8 @@ If you have changed keys, your `keys.ini` stays as it is. Otherwise the new keys
 
 The game needs a graphics card with Direct3D 12 or Vulkan (on a Mac: Metal). Without one, Windows offers a stand-in called Microsoft Basic Render Driver, and the game could crash with it at the start. Now it starts there, says so for a few seconds, and lets the processor draw the picture. That is usually too slow to play. Intel graphics of the 4th Core generation (2013) and older are such a case on Windows.
 
+At the start the game says for five seconds how to leave it: **F1: menu and quit**.
+
 ## Changes in v0.2.28
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.28)
