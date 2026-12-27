@@ -251,6 +251,8 @@ Only `libdriver.so` differs from the packages before; the signing certificates a
 - 64 loads at the start of a memory page go through a copy in one library and not in the other. The linker does that against a fault of the Cortex-A53, and it depends on the addresses.
 - All other code is the same: the game, the vector programs, the renderer. The read-only data has new texts in it, so the bytes behind them moved; they were not compared one by one.
 
+**So for the race:** speed, heat and sound of the cold race were measured on the same game, vector and drawing code as in the candidate. It is not a race of the candidate itself. The warm race is driven with the final library and covers the changed session code for 20 minutes as well.
+
 The same holds for TOCA 3 between today's ride (`b383bc74…`) and its candidate.
 
 ### TOCA 3's vector thread, faster
@@ -330,6 +332,18 @@ the game's threads off core 7 (`cores 0x7f` in the plan of the TEST app). [`cool
 Linux's `cpu_capacity`; its [test](interactive/test_cool_cores.cpp) covers the choice, not the phone.
 
 ### Where the vector thread spends its time
+
+TOCA 3, Clio race, 4,500 fields, 27 December, 13:01, from 37.8 °C, 10,516 samples, library `b383bc74…`. The names come from its exported functions, so the places in between are grouped by address:
+
+| Part | Share |
+|---|---|
+| Vector programs, three of them alone 36.1 % | 56 % |
+| Reading the VIF stream and unpacking | 20 % |
+| Outside the library, mostly copying in the C library | 10 % |
+| EFU, interpreted steps and other helpers | 6 % |
+| Rest of the library, mostly passing work to the renderer | 8 % |
+
+There is no profile of TOCA 3 from before the three changes, so this shows what is left, not what they saved.
 
 TOCA 2, DTM race, 4,000 fields, 27 December, 09:48, the thread's own processor time sampled on the phone (`profile 4000`, 8,522 samples). The names come from a second link of the same objects; all 7,131 exported functions
 of the candidate lie at the same addresses.
