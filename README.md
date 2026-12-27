@@ -12,6 +12,8 @@ On Linux without a window manager, full screen now fills the screen.
 
 Setup builds each version in a folder of its own and removes the ones of older versions when the new one is ready. Updates no longer pile up on the disk, and an update can no longer fail over the files of the version before. If the new build fails, the old files are still there. Your disc and saves are not in these folders.
 
+The first start after setup no longer waits for the graphics driver. The driver compiles the game's shaders once and keeps them; setup now lets it do that, so the first picture comes after about 2 seconds instead of 17 or more (measured on Linux with an NVIDIA card). Setup takes about 20 seconds longer for this, and goes on without it if no graphics card can be used. After an update of the graphics driver the driver may compile them again at the next start.
+
 ## Changes in v0.2.28
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.28)

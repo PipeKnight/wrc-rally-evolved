@@ -1,0 +1,17 @@
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1526,6 +1526,13 @@ void poll() {
+ }
+ 
+ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
++    // PS2_NO_SDL_PICTURE=1 (a test aid): a machine without a screen draws every picture with SDL's software renderer. This leaves that
++    // step out, so a timing run shows what the game itself costs.
++    static const bool skip = std::getenv("PS2_NO_SDL_PICTURE") != nullptr;
++    if (skip) {
++        ps2::startup::presented("SDL");
++        return;
++    }
+     if (w != g_tex_w || h != g_tex_h) {
+         if (g_texture) SDL_DestroyTexture(g_texture);
+         g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, static_cast<int>(w), static_cast<int>(h));

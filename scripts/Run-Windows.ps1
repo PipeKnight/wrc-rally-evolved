@@ -184,6 +184,12 @@ try {
             $readyMessage = 'progress 1.0 Setup complete. Cache preparation failed. First launch will compile during play.'
             Write-Warning 'WRC warm-up did not finish. Live compilation remains available.'
         }
+        # The graphics driver compiles the shaders now and not behind a black window. Its result never stops the setup.
+        $cardOptions = @('--disc', $discPath, '--runner', $runner, '--compiler', $compiler, '--cache', $runtime,
+            '--revision', $runnerRevision, '--version', $identity.version, '--video', $identity.video)
+        if ($Mode -eq 'Prepare') { $cardOptions += '--progress' }
+        & $python -B -I (Join-Path $PSScriptRoot 'Warm-Card.py') @cardOptions
+        $global:LASTEXITCODE = 0
         Remove-OldBackends $setup $backend
     }
     if ($Mode -eq 'Prepare') {

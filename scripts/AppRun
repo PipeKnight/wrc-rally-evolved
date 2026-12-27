@@ -175,6 +175,8 @@ if (( ! direct )); then
     python3 -B -I "$support/Warm-Stage.py" --disc "$disc" --runner "$runner" --compiler "$CXX" \
         --cache "$cache" --serial "$serial" --version "$disc_version" "${warm_options[@]}" ||
         ready_message='progress 1.0 Setup complete. Cache preparation failed. First launch will compile during play.'
+    python3 -B -I "$support/Warm-Card.py" --disc "$disc" --runner "$runner" --compiler "$CXX" --cache "$cache" \
+        --revision "$runner_revision" --version "$disc_version" --video "$video" "${warm_options[@]}" || true
     # This version is ready. Remove the sources and builds of other versions, only under our own names and never through a link.
     for old in "$setup"/linux-ps2-native-recomp-* "$setup"/linux-backend-*; do
         [[ -d $old && ! -L $old && $old != "$backend" ]] || continue
