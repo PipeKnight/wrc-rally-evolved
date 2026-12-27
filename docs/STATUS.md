@@ -30,6 +30,11 @@ EXE sets with what the script keeps; without the fix it fails. Not started on Wi
 stick up speeds the car up and does nothing in a menu; Start and Triangle together pause, go on, and go back one page. `ps2padtest` presses the new keys and checks
 that only untouched old defaults in `keys.ini` are replaced. Nobody has driven with them by hand yet.
 
+**No usable graphics card.** `patches/speed-46-no-software-card.patch`, from the Enthusia port, where a player's computer crashed in the Basic Render Driver. Five
+starts of 200 frames on Linux: without a driver, with a software driver, the same asked for by name (each time the software renderer draws and the player is
+told), with `PS2_GPU_SOFTWARE_ADAPTER=1`, and with the NVIDIA card. The note was seen on a screen and was gone after 12 seconds; that is
+Wangan Midnight's correction, the first form of the patch never took it away. The setup says it too. Not tried on Windows with this game.
+
 ## What a release of 0.2.29 still needs
 
 1. The version in `scripts/WrcRecomp.cs`, and the text "Changes in the next version" in the README under the new number.

@@ -48,6 +48,13 @@ class WarmCardTests(unittest.TestCase):
         self.assertFalse(self.warm(sys.executable, "-c", "print('[gpu] no adapter for the best API')"))
         self.assertFalse(self.warm(sys.executable, "-c", GAME + ";sys.exit(3)"))
 
+    def test_only_a_card_that_a_program_plays(self):
+        text = "[gpu] Vulkan has only a software adapter (llvmpipe): not used\\n[gs] WebGPU unavailable, using the software renderer"
+        self.assertIsNone(self.warm(sys.executable, "-c", f"print('{text}')"))
+        self.assertFalse(self.warm(sys.executable, "-c", GAME + ";print('[gpu] pipeline FAILED')"))
+        with mock.patch.object(card, "warm", return_value=None):
+            self.assertIn("The processor will draw the picture", self.main("--progress"))
+
     def test_a_driver_that_never_ends(self):
         start = time.monotonic()
         self.assertFalse(self.warm(sys.executable, "-c", GAME + ";sys.stdout.flush();import time;time.sleep(60)", limit=2))

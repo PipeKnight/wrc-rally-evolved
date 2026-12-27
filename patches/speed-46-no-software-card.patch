@@ -1,0 +1,176 @@
+Never draw with a graphics card that a program only plays (Microsoft Basic Render Driver, lavapipe): use the software renderer and say so
+
+On a computer whose graphics chip has no Direct3D 12 driver, Windows offers only the Basic Render Driver there. The program took it as a last
+resort, and it crashed inside d3d10warp.dll while the draw programs were built, before the game started. Now such an adapter is passed over like
+a missing one, also when an API is asked for with PS2_GPU_BACKEND. The software renderer draws, and a note over the picture names the cause for 12 s.
+PS2_GPU_SOFTWARE_ADAPTER=1 or PS2_GPU_FALLBACK takes a software adapter again, for tests.
+
+diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
+--- a/host/quickmenu.cpp
++++ b/host/quickmenu.cpp
+@@ -417,7 +417,14 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
+ 
+ void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out) {
+     const int pad = 5;
+-    const int units_w = 2 * pad + static_cast<int>(text.size()) * 6, units_h = 2 * pad + 8;
++    std::vector<std::string> lines(1);  // a line break starts a new line
++    for (const char ch : text) {
++        if (ch == '\n') lines.emplace_back();
++        else lines.back() += ch;
++    }
++    std::size_t longest = 0;
++    for (const auto &line : lines) longest = std::max(longest, line.size());
++    const int units_w = 2 * pad + static_cast<int>(longest) * 6, units_h = 2 * pad + 8 + 11 * static_cast<int>(lines.size() - 1);
+     const int s = std::clamp(std::min(window_height / 240, window_width * 9 / 10 / units_w), 1, 6);
+     out.width = units_w * s;
+     out.height = units_h * s;
+@@ -430,7 +437,7 @@ void Menu::draw_note(int window_width, int window_height, const std::string &tex
+     c.fill(0, out.height - frame, out.width, frame, kFrame);
+     c.fill(0, 0, frame, out.height, kFrame);
+     c.fill(out.width - frame, 0, frame, out.height, kFrame);
+-    c.text(pad * s, pad * s, s, text, kTitle);
++    for (std::size_t i = 0; i < lines.size(); ++i) c.text(pad * s, (pad + 11 * static_cast<int>(i)) * s, s, lines[i], kTitle);
+ }
+ 
+ }  // namespace quickmenu
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -63,6 +63,7 @@
+ #include "ps2/video.hpp"
+ #include "stretch.hpp"
+ #ifdef PS2_GPU
++#include "../runtime/src/gs/gpu/gpu.hpp"
+ #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
+ #endif
+ 
+@@ -1553,6 +1554,32 @@ void show_notice() {
+         g_note_text.clear();
+         if (!g_menu.is_open()) menu_paint(false);
+     }
++#ifdef PS2_GPU
++    // No usable graphics card: say so for 12 s in all. Another note may stand in between; then this one comes back.
++    // Its last moment counts too, although the note is already cleared above: otherwise some time is always left and it never goes.
++    static Uint32 card_shown = 0, card_seen = 0;
++    static bool card_up = false;
++    if (card_shown < 12000 && ps2::gs::gpu::g_no_card.load() && g_window) {
++#if defined(_WIN32)
++        static const std::string card_note = "No graphics card with Direct3D 12 or Vulkan could be used.\nThe processor draws the picture. That is usually too slow to play.";
++#elif defined(__APPLE__)
++        static const std::string card_note = "No graphics card with Metal could be used.\nThe processor draws the picture. That is usually too slow to play.";
++#else
++        static const std::string card_note = "No graphics card with Vulkan could be used.\nThe processor draws the picture. That is usually too slow to play.";
++#endif
++        const Uint32 now = SDL_GetTicks();
++        if (card_up) card_shown += now - card_seen;
++        card_seen = now;
++        card_up = g_note_text == card_note;
++        if (g_note_text.empty() && card_shown < 12000 && !g_menu.is_open()) {
++            if (!card_shown) std::fprintf(stderr, "[window] the player is told that no graphics card could be used\n");
++            g_note_text = card_note;
++            g_note_until = now + 12000 - card_shown;
++            card_up = true;
++            menu_paint(false);
++        }
++    }
++#endif
+ }
+ 
+ // PS2_HITCH_LOG=<ms>: SDL_PollEvent also pumps the system's messages and looks for controllers; say when it, or the handling of
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -5161,11 +5161,21 @@ static std::string find_dxc() {
+     return {};
+ }
+ 
++// Is a graphics card that a program only plays welcome? No: Microsoft's stand-in (the Basic Render Driver, all that Windows offers where the
++// chip has no Direct3D 12) crashed while it built our draw programs, and the software renderer needs no such detour. For tests:
++// PS2_GPU_SOFTWARE_ADAPTER=1, or PS2_GPU_FALLBACK, which asks for one.
++static bool software_adapters() {
++#ifdef __EMSCRIPTEN__
++    return true;
++#else
++    return os::env("PS2_GPU_SOFTWARE_ADAPTER") == "1" || std::getenv("PS2_GPU_FALLBACK") != nullptr;
++#endif
++}
++
+ static const char *g_dx12_compiler = nullptr;  // "DXC" or "FXC" once Direct3D 12 is open
+ 
+ // One try at starting a graphics API: an instance, an adapter and a device. On failure everything made is released again and false comes
+-// back, so the next API can be tried. A software adapter (Direct3D's WARP) is only taken when software_ok: a real graphics chip on
+-// another API is better.
++// back, so the next API can be tried. A software adapter (Direct3D's WARP, lavapipe) is only taken when software_ok: see software_adapters().
+ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *name, bool software_ok, [[maybe_unused]] const std::string &dxc_dll) {
+ #ifdef __EMSCRIPTEN__
+     g_instance = wgpuCreateInstance(nullptr);
+@@ -5241,7 +5251,7 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
+                            os::env("PS2_GPU_LIMIT_READBACK") != "0";
+ #endif
+         if (software && !software_ok)
+-            std::fprintf(stderr, "[gpu] %s has only a software adapter (%.*s): looking for a real graphics chip on another API first\n", name, static_cast<int>(info.device.length), info.device.data);
++            std::fprintf(stderr, "[gpu] %s has only a software adapter (%.*s): not used (PS2_GPU_SOFTWARE_ADAPTER=1 allows it)\n", name, static_cast<int>(info.device.length), info.device.data);
+         else
+             std::fprintf(stderr, "[gpu] %.*s (%.*s) on %s\n", static_cast<int>(info.device.length), info.device.data, static_cast<int>(info.description.length), info.description.data, api);
+         wgpuAdapterInfoFreeMembers(info);
+@@ -5484,10 +5494,11 @@ bool init(Mode m) {
+ #endif
+     }
+ #endif
+-    // First round: real graphics chips only; second round (when there is more than one API to try): software adapters too.
++    // First round: real graphics chips only; second round, only where software adapters are welcome: those too.
++    const bool software_ok = software_adapters();
+     const Try *chosen = nullptr;
+     const std::string dxc = find_dxc();
+-    for (int round = 0; round < 2 && !chosen; ++round) {
++    for (int round = 0; round < (software_ok ? 2 : 1) && !chosen; ++round) {
+         for (const Try &t : order) {
+ #ifdef __EMSCRIPTEN__
+             const bool dx12 = false;  // the browser picks the graphics API; the web build has no WGPUInstanceBackend flags
+@@ -5495,10 +5506,10 @@ bool init(Mode m) {
+             const bool dx12 = (t.backends & WGPUInstanceBackend_DX12) != 0;
+ #endif
+             // DXC where Direct3D 12 may run; if that cannot start with it, the same API is tried again with FXC before the next API.
+-            bool opened = dx12 && !dxc.empty() && open_backend(t.backends, t.name, round == 1 || order.size() == 1, dxc);
++            bool opened = dx12 && !dxc.empty() && open_backend(t.backends, t.name, software_ok && (round == 1 || order.size() == 1), dxc);
+             if (!opened) {
+                 if (dx12 && !dxc.empty()) std::fprintf(stderr, "[gpu] Direct3D 12 could not start with DXC: trying FXC\n");
+-                opened = open_backend(t.backends, t.name, round == 1 || order.size() == 1, std::string());
++                opened = open_backend(t.backends, t.name, software_ok && (round == 1 || order.size() == 1), std::string());
+             }
+             if (opened) {
+                 chosen = &t;
+diff --git a/runtime/src/gs/gpu/gpu.hpp b/runtime/src/gs/gpu/gpu.hpp
+--- a/runtime/src/gs/gpu/gpu.hpp
++++ b/runtime/src/gs/gpu/gpu.hpp
+@@ -2,6 +2,7 @@
+ 
+ #include "../gs.hpp"
+ 
++#include <atomic>
+ #include <cstdint>
+ #include <vector>
+ 
+@@ -26,6 +27,7 @@ struct SurfaceTarget {
+ 
+ extern Mode g_current_mode;  // set by init(); read through mode() on every shape, so it is not a call
+ inline Mode mode() { return g_current_mode; }
++inline std::atomic<bool> g_no_card{false};  // a card was wanted and none could be used: the software renderer draws, and the window says so
+ bool init(Mode m);
+ void draw(const State &s, const Vertex *v, int count);
+ // A block of a triangle strip at once (strips.hpp): the same records in the same order as draw() for each of its triangles. False: nothing
+diff --git a/runtime/src/gs/gs.cpp b/runtime/src/gs/gs.cpp
+--- a/runtime/src/gs/gs.cpp
++++ b/runtime/src/gs/gs.cpp
+@@ -573,7 +573,10 @@ void init() {
+ #ifdef PS2_GPU
+     const char *backend = std::getenv("PS2_GS");
+     const gpu::Mode wanted = !backend || std::strcmp(backend, "gpu") == 0 ? gpu::Mode::primary : std::strcmp(backend, "both") == 0 ? gpu::Mode::mirror : gpu::Mode::off;
+-    if (wanted != gpu::Mode::off && !gpu::init(wanted)) std::fprintf(stderr, "[gs] WebGPU unavailable, using the software renderer\n");
++    if (wanted != gpu::Mode::off && !gpu::init(wanted)) {
++        std::fprintf(stderr, "[gs] WebGPU unavailable, using the software renderer\n");
++        gpu::g_no_card.store(true);
++    }
+ #endif
+ }
+ 

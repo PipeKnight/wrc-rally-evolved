@@ -35,6 +35,8 @@ The keyboard has new default keys, made for driving. The brake is no longer on t
 
 If you have changed keys, your `keys.ini` stays as it is. Otherwise the new keys replace the old ones at the next start. **F1 → Change keys** changes them. They expect the standard layout in the game's own controller menu.
 
+The game needs a graphics card with Direct3D 12 or Vulkan (on a Mac: Metal). Without one, Windows offers a stand-in called Microsoft Basic Render Driver, and the game could crash with it at the start. Now it starts there, says so for a few seconds, and lets the processor draw the picture. That is usually too slow to play. Intel graphics of the 4th Core generation (2013) and older are such a case on Windows.
+
 ## Changes in v0.2.28
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.28)

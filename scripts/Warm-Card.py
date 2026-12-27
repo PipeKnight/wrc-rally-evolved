@@ -28,6 +28,8 @@ def environment(cache, compiler, version):
     env.update(PS2_EE_LIVE=str(cache / "ee"), PS2_VU_LIVE=str(cache / "vu"), PS2_EE_CXX=str(compiler), PS2_VU_CXX=str(compiler),
                PS2_VU_DEFER_XGKICK="1", PS2_EE_LIVE_REPEATED_INTERPRET="1", PS2_LANGUAGE="1",
                SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy", PS2_NO_SDL_PICTURE="1")  # no window, but the card draws
+    if sys.platform == "darwin":
+        env["PS2_SDL_RENDERER"] = "1"  # SDL has no Metal window without a screen; the card's programs are made all the same
     if (cache / f".easy-setup-monte-carlo-v2-{version}").is_file():
         env["PS2_EE_INTERACTIVE"] = "1"
     return env
@@ -52,13 +54,17 @@ def run_bounded(command, limit, **options):
 
 
 def warm(command, cache, compiler, version, limit=LIMIT):
-    """True when the card drew the game's first two pictures."""
+    """True when the card drew the game's first two pictures, None when there is no card that the game can use."""
     cache.mkdir(parents=True, exist_ok=True)
     log = cache / "easy-setup-card.log"
     with tempfile.TemporaryDirectory(prefix="card-", dir=cache, ignore_cleanup_errors=True) as folder, log.open("wb") as output:
         status = run_bounded([*command, "--game-dir", folder, "--no-record", "--window", "--frames", "2"], limit, cwd=folder,
                              env=environment(cache, compiler, version), stdout=output)
-    return status == 0 and bool(re.search(rb"(?m)^\[gpu\] .+ on \w", log.read_bytes()))  # "[gpu] <card> (<driver>) on Vulkan"
+    text = log.read_text(encoding="utf-8", errors="replace")
+    if "using the software renderer" in text:
+        return None
+    # "[gpu] <card> (<driver>) on Vulkan"
+    return status == 0 and "FAILED" not in text and bool(re.search(r"^\[gpu\] .+ on (Vulkan|Direct3D 12|Metal)\s*$", text, re.M))
 
 
 def main():
@@ -83,6 +89,10 @@ def main():
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"Preparing the graphics card: {type(error).__name__}", file=sys.stderr)
         ready = False
+    if ready is None:
+        api = {"darwin": "Metal", "win32": "Direct3D 12 or Vulkan"}.get(sys.platform, "Vulkan")
+        print(f"No graphics card with {api} could be used. The processor will draw the picture, which is usually too slow to play.", flush=True)
+        return
     print("Graphics card ready" if ready else "The graphics card was not prepared, so the first start can show a black window for longer.", flush=True)
 
 
