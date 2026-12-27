@@ -85,14 +85,14 @@ The same visit, 09:42 to 09:57:
 
 - The new library against the interpreter on the phone: 434,600 sampled calls, 0 differences.
 - Candidate `379e18b4…` by touch: start screen, a file that is no disc, the other game's disc, the menus, a race minute without an underrun, quit, start again.
-- **Open: saves.** After that restart all three profile slots were empty. The menus had made a profile, and on the PC the game writes it at that moment. The app's report leaves out the runtime's lines about the memory card, so the cause is not known.
+- **Saves, settled the same day** ([below](#leaving-the-app-during-a-save-27-december)). After that restart all three profile slots were empty. The menus had made a profile, and on the PC the game writes it at that moment. The app's report leaves out the runtime's lines about the memory card, so the cause is not known.
   The next visit repeats it. The TEST autopilot now logs every write of the card (field, size, sum, saves in it, duration, result) and what the card holds at the start and at the end.
   - The app was ended normally: Back twice at field 9482, about 5,000 fields after the menu steps that make the profile, then the last flush of the card. It was not installed again in between and no data was cleared.
   - The Android libraries of both games hold the plain card writing of the backend, on the game's thread 50 fields after the last change, not the desktop's `z-card-write` patch: `prepare.py` does not list it.
   - **Cause found the same day, on the server: the test had told the game not to save.** The Android sources with the desktop's main program, an empty card and the same presses: 1 page read, 0 page writes, no card file.
     The game asks whether to format the new card, with NO selected; the test pressed Cross. Later it chose YES at "switch autosave off? The profile will not be saved". The desktop session found the same in the published 1.0.23.
   - With YES at "format it?" and again at "are you sure?" (NO is selected there too) the game formats, saves and says so. The program was then killed with `kill -9` about 1,900 fields after the last write. A cold start showed the profile and loaded it.
-    This ran the software renderer on a PC processor. The phone still has to show the same: `phone-visit-27.sh save`.
+    This ran the software renderer on a PC processor. The phone showed the same later that day.
   - A player with a new card who only presses Cross loses the profile in the same way. That is how the original game behaves with an unformatted card.
 - **A save could be lost when the app was paused; corrected in both games** (see [below](#leaving-the-app-during-a-save-27-december)). The game thread then waited before the place that writes the card. If the game had saved less than 50 fields earlier and Android ended the paused app, the file never got that save.
   Quitting with Back writes the card. The file on the storage is always a whole card, the old or the new one.
@@ -226,9 +226,32 @@ Tried on the server with TOCA 2: a card with a profile, a second profile being s
 | Limit reached (two fields in the test) | as before the save; when closing, the unfinished card lies beside it |
 | Back in the app after ten fields | the whole new save; the five pictures compared are the same as without leaving |
 
-Not covered: the real limit of 400 fields, silence and released input (read and compiled only), TOCA 3 (same code), and the phone.
+**On the phone, TOCA 2, 12:37 to 12:46**, TEST app `c2201cea…` with the `libdriver.so` of candidate `609e5bf9…`, an empty card each time, both format questions answered with YES:
 
-The libraries with this rule are being built. **What this morning's cold race of TOCA 2 still says** has to be checked against the final one with [`lib-diff.py`](interactive/lib-diff.py).
+- **Saved, ended, started again:** the card was written at fields 4300 (formatted) and 4475 (with the save), 49 ms each, as on the server. After the start the profile was there and loaded.
+- **Home within a second of the save:** Home was sent for field 4450. The game went on behind the launcher, wrote the card at field 4475 and paused its sound 4 ms later. `am kill`, which ends only apps in the background, then ended it. After the start the profile was there and loaded.
+- A first attempt at 11:54 saved nothing: the tapes pressed Cross without its pressure, so the menus never moved. It says nothing about the game.
+
+Not covered: the real limit of 400 fields, whether the unseen moment is really silent (nobody listened), released input, a pause in the middle of the writes on the phone, and TOCA 3 (same code).
+
+### The candidates of 27 December, 12:34
+
+| | TOCA Race Driver 2 | TOCA Race Driver 3 |
+|---|---|---|
+| Source | `f286204` | `1fbdbfc`, with [`vector-thread.patch`](interactive/vector-thread.patch) |
+| APK | `609e5bf9438a625f5462db962a7bea4bb433fe5c59141743dde58fabbc6fe024` | `febbc2ce410b628ea50c9d26dfe15935abac0414e71936d3d5e32dac9fc8f072` |
+| `libdriver.so` | `d1734f30afad28843e0e7fb081040a39abaec70716e8502f7fd4a80a6b085961` | `d50cd193750739d1141772a2992ed3f7de65a4a44df0115c6806f7ed279a505d` |
+| TEST app for the races | `c2201cea…` | `747f511f…` |
+
+Only `libdriver.so` differs from the packages before; the signing certificates are the same.
+
+**What this morning's cold race of TOCA 2 still says.** It ran with `a479e414…`. [`lib-diff.py`](interactive/lib-diff.py) compares the 13.6 million instructions of both libraries by exported function, leaving out addresses that moved:
+
+- Different are the app's own session code (start, field loop, sound, end) and the two small functions of the card rule. In a race this means one more question per field, whether the player has left, and one per sound packet.
+- 64 loads at the start of a memory page go through a copy in one library and not in the other. The linker does that against a fault of the Cortex-A53, and it depends on the addresses.
+- All other code is the same: the game, the vector programs, the renderer. The read-only data has new texts in it, so the bytes behind them moved; they were not compared one by one.
+
+The same holds for TOCA 3 between today's ride (`b383bc74…`) and its candidate.
 
 ### TOCA 3's vector thread, faster
 
