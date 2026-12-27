@@ -4,6 +4,7 @@
 // The plan is pilot.txt beside the TEST app's disc: "state FILE", "tape FILE", "road FILE", "player ADDRESS", "drive FIELD", "grip", "top",
 // "brakes" (see ../bench/README.md), "wait SECONDS" before the race is loaded, "half true|false" for the checkbox (read by Pilot.java) and
 // "last FIELD", where the session ends as if the player had left.
+// Every write of the memory card is logged, and what the card holds at the start and at the end.
 // "record 1" writes every vector program that has no translation into the folder vu1, "check 1" compares
 // the translated ones with the interpreter (stderr.txt), "slow MS" names the
 // threads that were busy in every field longer than that, "cores MASK" keeps the game's own threads on these cores (0x78: 3 to 6), which the
@@ -160,6 +161,32 @@ struct Profile {
 };
 Profile profile;
 
+// What a card holds, in one line: FNV-1a of all bytes, the pages in use and the names of the saves.
+std::string card_words(const std::uint8_t *data, std::size_t size) {
+    std::uint32_t hash = 2166136261u, used = 0;
+    for (std::size_t i = 0; i < size; ++i) hash = (hash ^ data[i]) * 16777619u;
+    for (std::size_t page = 0; page + 512 <= size; page += 528) used += !std::all_of(data + page, data + page + 512, [](std::uint8_t b) { return b == 0xFF; });
+    std::map<std::string, int> names;
+    for (std::size_t i = 0; i + 32 < size; ++i) {                                    // BESLES-52638..., a directory entry's name
+        const auto *t = reinterpret_cast<const char *>(data + i);
+        if (t[0] != 'B' || t[2] != 'S' || (t[3] != 'L' && t[3] != 'C') || t[6] != '-') continue;
+        std::string name;
+        while (name.size() < 32 && t[name.size()] > ' ' && t[name.size()] < 127) name += t[name.size()];
+        if (name.size() >= 12) ++names[name];
+    }
+    char text[80];
+    std::snprintf(text, sizeof text, "%zu bytes, sum %08X, %u pages in use, saves:", size, hash, used);
+    std::string out = text;
+    for (const auto &[name, times] : names) out += " " + name;
+    return out + (names.empty() ? " none" : "");
+}
+void card_now(const char *when) {
+    std::vector<std::uint8_t> image;
+    if (real<bool (*)(std::vector<std::uint8_t> &, bool)>("_ZN3ps217memory_card_imageERNSt6__ndk16vectorIhNS0_9allocatorIhEEEEb")(image, true))
+        SAY("card %s: %s", when, card_words(image.data(), image.size()).c_str());
+    else SAY("card %s: none in slot 1", when);
+}
+
 void read_plan() {
     char package[200] = {};
     if (std::FILE *f = std::fopen("/proc/self/cmdline", "r")) std::fread(package, 1, sizeof package - 1, f), std::fclose(f);
@@ -190,6 +217,7 @@ namespace ps2 {
 [[gnu::visibility("default")]] void set_pad_connected(int port, bool on) {
     real<void (*)(int, bool)>("_ZN3ps217set_pad_connectedEib")(port, on);
     read_plan();
+    card_now("at the start");
     if (plan.count("skip")) frame_drop::limit = unsigned(number("skip", 0)), frame_drop::active = true;      // for a build that forgot to
     sleep(unsigned(number("wait", 0)));
     if (plan.count("record")) mkdir((folder + "vu1").c_str(), 0770), setenv("PS2_VU_RECORD", (folder + "vu1").c_str(), 1);   // vector programs without a translation
@@ -208,6 +236,27 @@ namespace ps2 {
         SAY("invalid race clock plan");
         std::abort();
     }
+}
+// Every file the runtime replaces: the memory card and the copies of it.
+namespace os {
+[[gnu::visibility("default")]] bool replace_file(const std::string &target, const void *data, std::size_t size, std::string *why) {
+    static const auto replace = real<bool (*)(const std::string &, const void *, std::size_t, std::string *)>(
+        "_ZN3ps22os12replace_fileERKNSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEEPKvmPS7_");
+    static std::atomic<unsigned> count{0};
+    const unsigned n = ++count;
+    const std::string name = target.substr(target.rfind('/') + 1);
+    SAY("write %u starts at field %llu: %s, %s", n, (unsigned long long)frames_run(), name.c_str(), card_words(static_cast<const std::uint8_t *>(data), size).c_str());
+    timespec a{}, b{};
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    std::string own;
+    const bool ok = replace(target, data, size, why ? why : &own);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    struct stat file{};
+    const long long there = stat(target.c_str(), &file) ? -1 : (long long)file.st_size;
+    SAY("write %u ends at field %llu: %s after %.0f ms, %lld bytes in the file%s%s", n, (unsigned long long)frames_run(), ok ? "ok" : "FAILED",
+        double(b.tv_sec - a.tv_sec) * 1e3 + double(b.tv_nsec - a.tv_nsec) / 1e6, there, ok ? "" : ", ", ok ? "" : (why ? *why : own).c_str());
+    return ok;
+}
 }
 // The app calls this in every field, after it has passed on the touches and the controller.
 [[gnu::visibility("default")]] void latch_pads_now() {
@@ -233,6 +282,7 @@ namespace ps2 {
     if (last && f >= last) {
         static bool told = false;
         if (!told && seconds) SAY("race clock %ld s: end ns %lld", seconds, trace.finish(folder + "race-clock.bin"));
+        if (!told) card_now("at the end");
         if (!told) told = true, SAY("end at field %ld after %.0f m", f, drive.moved()), Java_org_pipeknight_mobile_Driver_state(nullptr, nullptr, 2);
     } else if (f >= from && drive.ready() || size_t(f) < tape.size()) {
         const bench::Row r = f >= from && drive.ready() ? drive() : tape[size_t(f)];

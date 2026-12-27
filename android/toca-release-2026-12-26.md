@@ -86,7 +86,11 @@ The same visit, 09:42 to 09:57:
 - The new library against the interpreter on the phone: 434,600 sampled calls, 0 differences.
 - Candidate `379e18b4…` by touch: start screen, a file that is no disc, the other game's disc, the menus, a race minute without an underrun, quit, start again.
 - **Open: saves.** After that restart all three profile slots were empty. The menus had made a profile, and on the PC the game writes it at that moment. The app's report leaves out the runtime's lines about the memory card, so the cause is not known.
-  The next visit repeats it with `log 1`.
+  The next visit repeats it. The TEST autopilot now logs every write of the card (field, size, sum, saves in it, duration, result) and what the card holds at the start and at the end.
+  - The app was ended normally: Back twice at field 9482, about 5,000 fields after the menu steps that make the profile, then the last flush of the card. It was not installed again in between and no data was cleared.
+  - The Android libraries of both games hold the plain card writing of the backend, on the game's thread 50 fields after the last change, not the desktop's `z-card-write` patch: `prepare.py` does not list it.
+- **A save can be lost when the app is paused.** The game thread then waits before the place that writes the card. If the game saved less than 50 fields earlier and Android ends the paused app, the file never gets that save. Read from the source, not tried.
+  Quitting with Back writes the card. The file on the storage is always a whole card, the old or the new one.
 
 **TOCA 3, 26 December:** [The cold log is incomplete and the warm run had 18 AAudio underruns](interactive/pilot/toca3-audio-2026-12-26.md). Both drives covered 25.835 km. Neither counts as a pass.
 
