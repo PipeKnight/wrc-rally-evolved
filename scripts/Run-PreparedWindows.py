@@ -251,6 +251,9 @@ def launch(args, disc, backend, identity, slot):
         env["PS2_INTERP_RANGE"] = "00257220,00257600"
     if not env.get("PS2_LANGUAGE"):
         env["PS2_LANGUAGE"] = "1"
+    # The game shows its logos for this many frames before the language choice (--fast-opening, F1).
+    if not env.get("PS2_OPENING_FRAMES"):
+        env["PS2_OPENING_FRAMES"] = "985"
     presentation = getattr(args, "Presentation", None)
     if not args.Headless and presentation == "sdl":
         env["PS2_SDL_RENDERER"] = "1"

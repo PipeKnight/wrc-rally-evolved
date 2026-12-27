@@ -179,6 +179,15 @@
       ]
     },
     {
+      "id": "opening",
+      "label": "Fast opening (logos)",
+      "in": "args",
+      "choices": [
+        { "label": "Off, unless set under F1", "args": [] },
+        { "label": "On", "args": ["--fast-opening"] }
+      ]
+    },
+    {
       "id": "controller-layout",
       "label": "Controller layout",
       "in": "args",

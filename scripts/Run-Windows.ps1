@@ -113,7 +113,7 @@ try {
     $env:PS2_JOBS = [string]$Jobs
     & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_EE_INTERACTIVE', 'PS2_VU_LIVE_DRAIN', 'PS2_LANGUAGE',
         'PS2_SCALE', 'PS2_ROAD_AF', 'PS2_ROAD_COVERAGE', 'PS2_ROAD_MIPS', 'PS2_MIP_FILTER', 'PS2_PREWARM_ULTRA', 'PS2_INTERP_RANGE', 'PS2_TILE_THREAD', 'PS2_GPU_SUBMIT_THREAD', 'PS2_GPU_LOW_POWER', 'PS2_PAD_PROFILE',
-        'PS2_WHEEL_FFB', 'PS2_WHEEL_FFB_INVERT',
+        'PS2_WHEEL_FFB', 'PS2_WHEEL_FFB_INVERT', 'PS2_FAST_OPENING', 'PS2_OPENING_FRAMES',
         'PS2_GS_NATIVE32', 'PS2_GS_NATIVE_TRIANGLES', 'PS2_GS_DECODE_SPRITE', 'PS2_GS_TILE_BOUNDS'
     $runnerDirectory = Join-Path $backend "build/native-$game"
     $runner = Join-Path $runnerDirectory 'ps2run.exe'
@@ -225,6 +225,8 @@ try {
         $env:PS2_INTERP_RANGE = '00257220,00257600'
     }
     if (!$env:PS2_LANGUAGE) { $env:PS2_LANGUAGE = '1' }
+    # The game shows its logos for this many frames before the language choice (--fast-opening, F1).
+    if (!$env:PS2_OPENING_FRAMES) { $env:PS2_OPENING_FRAMES = '985' }
     if (!$Headless -and $Presentation -eq 'SDL') {
         $env:PS2_SDL_RENDERER = '1'
         if ($VSync -ne 'Auto') {

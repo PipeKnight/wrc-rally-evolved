@@ -14,6 +14,8 @@ Setup builds each version in a folder of its own and removes the ones of older v
 
 The first start after setup no longer waits for the graphics driver. The driver compiles the game's shaders once and keeps them; setup now lets it do that, so the first picture comes after about 2 seconds instead of 17 or more (measured on Linux with an NVIDIA card). Setup takes about 20 seconds longer for this, and goes on without it if no graphics card can be used. After an update of the graphics driver the driver may compile them again at the next start.
 
+The company logos before the language choice can run by quickly. The game shows them for about 20 seconds and takes no button there. Switch on **F1 → Fast opening**, which counts from the next start, or **Fast opening (logos)** in RecompLauncher, or start with `--fast-opening`. The game then runs as fast as your computer can until the language choice, without sound, and at normal speed from there. Nothing is cut out, and saves are the same. It is off unless you choose it.
+
 ## Changes in v0.2.28
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.28)

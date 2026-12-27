@@ -14,6 +14,11 @@ What is new since v0.2.28, and what it was tested with:
 | Source folders named after their patches | Linux: setup with the disc over the folder of v0.2.28, two direct starts, a second setup. Windows PowerShell 5.1: `scripts/Test-WindowsUpdate.ps1`, without a disc | A whole update on Windows; a setup on a Mac |
 | Setup fills the graphics driver's shader cache | Linux, NVIDIA card: first picture after 2.2 to 2.7 s instead of 17 s or more; the setup goes on without a card | Windows, Mac, AMD, Intel; an update of the driver |
 
+**Fast opening** (F1, RecompLauncher, `--fast-opening`; off by default). The game shows logos for 985 frames and takes no button there. With the setting it
+runs them without a speed limit and without sound. Measured on Linux with an NVIDIA card, four starts each: 3.3 to 4.7 s to the language choice instead of
+19.6 to 19.8 s. A profile was then created on a new memory card: the state of the game and the card were byte for byte the same with and without it, and
+the sound had its usual reserve three frames after the restart. `ps2padtest` checks the line in `keys.ini`. Not tested: Windows, Mac, the disc SCES-53680.
+
 ## What a release of 0.2.29 still needs
 
 1. The version in `scripts/WrcRecomp.cs`, and the text "Changes in the next version" in the README under the new number.

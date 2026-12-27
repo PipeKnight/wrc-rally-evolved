@@ -19,6 +19,7 @@ AppRun --disc PATH [--data-dir PATH] [--setup-dir PATH]
               [--presentation standard|sdl] [--vsync auto|on|off]
        [--road-filter off|2|4|quality] [--mip-filter guest|base|blend]
        [--window-size WIDTHxHEIGHT] [--render-scale 1..4|6|8|auto|low-spec|low-spec-single]
+       [--fast-opening]
        [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]
 
 Supply a retail PlayStation 2 DVD ISO. The launcher builds the runner locally.
@@ -49,6 +50,7 @@ while (($#)); do
         --fullscreen) fullscreen=1 ;; --windowed) fullscreen=0 ;; --widescreen) widescreen=1 ;;
         --wide-camera) wide_camera=1; widescreen=1 ;;
         --headless) headless=1 ;; --no-save) save=0 ;;
+        --fast-opening) export PS2_FAST_OPENING=1 ;;
         -*) fail 2 "Unknown option $1." ;;
         *) [[ -z "$disc" ]] || fail 2 "Unexpected argument $1."; disc=$1 ;;
     esac
@@ -191,6 +193,8 @@ if [[ $mode == prepare ]]; then echo "$ready_message"; exit; fi
 mkdir -p -- "$data/logs"
 export PS2_EE_LIVE="$cache/ee" PS2_VU_LIVE="$cache/vu"
 export PS2_VU_DEFER_XGKICK=1 PS2_EE_LIVE_REPEATED_INTERPRET=1 PS2_LANGUAGE=${PS2_LANGUAGE:-1}
+# The game shows its logos for this many frames before the language choice (--fast-opening, F1).
+export PS2_OPENING_FRAMES=${PS2_OPENING_FRAMES:-985}
 if [[ $serial == SCES-53247 && -f "$cache/.easy-setup-monte-carlo-v2-$disc_version" ]]; then
     export PS2_EE_INTERACTIVE="${PS2_EE_INTERACTIVE:-1}"
     if (( headless )); then export PS2_VU_LIVE_DRAIN="${PS2_VU_LIVE_DRAIN:-1}"; fi
