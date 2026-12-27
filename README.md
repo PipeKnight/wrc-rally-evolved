@@ -18,6 +18,8 @@ The company logos before the language choice can run by quickly. The game shows 
 
 **Wide race camera** also works when 16:9 is chosen in the game's own options. On screens that are not 16:9, such as 21:9 and 16:10, it switched itself off then and the picture was squeezed into 4:3.
 
+On Windows, **2x + edge smoothing** and **3x + edge smoothing** in the start window, and `--edge-aa`, had no effect: the setting was lost before the game started. That is fixed.
+
 ## Changes in v0.2.28
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.28)

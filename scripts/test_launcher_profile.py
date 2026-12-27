@@ -29,6 +29,16 @@ class LauncherProfileTests(unittest.TestCase):
             ("Run-PreparedWindows.py", r'"PS2_OPENING_FRAMES"\] = "(\d+)"'))]
         self.assertEqual(len(set(frames)), 1, frames)
 
+    def test_settings_of_the_exe_arrive(self):
+        # Run-Windows.ps1 clears the environment before it starts the game. What the EXE sets has to be on its list.
+        scripts = Path(__file__).resolve().parent
+        exe = (scripts / "WrcRecomp.cs").read_text(encoding="utf-8-sig")
+        script = (scripts / "Run-Windows.ps1").read_text(encoding="utf-8-sig")
+        kept = set(re.findall(r"'(\w+)'", re.search(r"-Quiet -Keep (.*?)\n\s+\$", script, re.S).group(1)))
+        sent = set(re.findall(r'SetEnvironmentVariable\("(PS2_\w+)"', exe))
+        self.assertTrue(sent)
+        self.assertEqual(sent - kept, set())
+
 
 if __name__ == "__main__":
     unittest.main()

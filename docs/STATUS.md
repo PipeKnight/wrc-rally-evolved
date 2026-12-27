@@ -23,6 +23,9 @@ the sound had its usual reserve three frames after the restart. `ps2padtest` che
 Linux: the old runner squeezed the picture into 4:3; the new one draws the same picture, byte for byte, whichever format is chosen in the game. `ps2formattest`
 covers four window shapes. In a window as narrow as 4:3 there is nothing to widen. **Request 16:9** (`--widescreen`) alone only stretches the picture.
 
+**Edge smoothing chosen in the EXE.** `Run-Windows.ps1` clears the environment and dropped `PS2_LOOK`. `scripts/test_launcher_profile.py` now compares what the
+EXE sets with what the script keeps; without the fix it fails. Not started on Windows.
+
 ## What a release of 0.2.29 still needs
 
 1. The version in `scripts/WrcRecomp.cs`, and the text "Changes in the next version" in the README under the new number.
