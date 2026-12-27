@@ -35,7 +35,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-42'
+$runnerRevision = 'gs-native32-43'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -264,7 +264,11 @@ try {
         'speed-33-light-receiver-depth.patch',
         'speed-34-vu-program-order.patch',
         'speed-35-game-format.patch',
-        'speed-36-card-snapshot.patch')
+        'speed-36-card-snapshot.patch',
+        'speed-37-full-screen-guard.patch',
+        'speed-38-pad-layout.patch',
+        'speed-39-pad-ports.patch',
+        'speed-40-pad-list.patch')
 
     # Later patches edit lines added by earlier ones. Check the stack in reverse
     # on private copies, leaving the installed sources intact even on failure.
@@ -546,6 +550,8 @@ try {
     if ($RoadFilter) { $env:PS2_ROAD_AF = if ($RoadFilter -eq 'off') { '0' } else { $RoadFilter } }
     if ($MipFilter) { $env:PS2_MIP_FILTER = $MipFilter.ToLowerInvariant() }
     if ($ControllerLayout) { $env:PS2_PAD_PROFILE = $ControllerLayout }
+    # button layouts of controllers that SDL does not know
+    if (!$env:PS2_PAD_LIST) { $env:PS2_PAD_LIST = Join-Path $root 'third_party/gamecontrollerdb/gamecontrollerdb.txt' }
     if (!$Headless -and $RenderScale -in @('3', '4', '6', '8')) {
         if ($null -eq $env:PS2_TILE_THREAD) { $env:PS2_TILE_THREAD = '1' }
         if ($null -eq $env:PS2_GPU_SUBMIT_THREAD) { $env:PS2_GPU_SUBMIT_THREAD = '1' }

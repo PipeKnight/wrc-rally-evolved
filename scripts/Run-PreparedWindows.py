@@ -16,7 +16,7 @@ from pathlib import Path
 
 
 BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
-RUNNER_REVISION = "gs-native32-42"
+RUNNER_REVISION = "gs-native32-43"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
 INSPECTOR = Path(__file__).with_name("Inspect-Disc.py")
 
@@ -263,6 +263,8 @@ def launch(args, disc, backend, identity, slot):
         env["PS2_MIP_FILTER"] = args.MipFilter
     if args.ControllerLayout:
         env["PS2_PAD_PROFILE"] = args.ControllerLayout
+    # button layouts of controllers that SDL does not know
+    env.setdefault("PS2_PAD_LIST", str(Path(__file__).resolve().parents[1] / "third_party/gamecontrollerdb/gamecontrollerdb.txt"))
     if not args.Headless and presentation == "sdl" and getattr(args, "VSync", "auto") != "auto":
         env["SDL_RENDER_VSYNC"] = "1" if args.VSync == "on" else "0"
     if not args.Headless and args.RenderScale in ("3", "4", "6", "8"):

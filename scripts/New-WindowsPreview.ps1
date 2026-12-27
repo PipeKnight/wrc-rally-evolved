@@ -35,6 +35,9 @@ $resources = [ordered]@{
 foreach ($patch in Get-ChildItem -LiteralPath (Join-Path $root 'patches') -File) {
     $resources["support/patches/$($patch.Name)"] = $patch.FullName
 }
+foreach ($name in 'gamecontrollerdb.txt', 'LICENSE', 'COMMIT') {
+    $resources["support/third_party/gamecontrollerdb/$name"] = Join-Path $root "third_party/gamecontrollerdb/$name"
+}
 $options = @('/nologo', '/optimize+', '/target:exe', '/platform:x64', '/reference:System.Windows.Forms.dll', "/out:`"$candidate`"", "/win32icon:`"$(Join-Path $root 'store-art/icon.ico')`"")
 foreach ($resource in $resources.GetEnumerator()) {
     $options += "/resource:`"$($resource.Value)`",$($resource.Key),private"
