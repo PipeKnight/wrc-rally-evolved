@@ -20,7 +20,9 @@ for d in (A, B):
     k = sorted(d[4]); cuts.append([('start', 0, k[0] - d[2])] + [(d[4][x], x - d[2], (k[i + 1] if i + 1 < len(k) else d[2] + len(d[3])) - d[2]) for i, x in enumerate(k)])
 print('exported functions', len(cuts[0]), len(cuts[1]), 'same order:', [c[0] for c in cuts[0]] == [c[0] for c in cuts[1]])
 same = moved = 0
-for (n, s, e), (m, t, f) in zip(*cuts):
+other = {c[0]: c for c in cuts[1]}      # by name: a new function shifts the order
+print('only in one:', sorted({c[0] for c in cuts[0]} ^ set(other)))
+for (n, s, e), (m, t, f) in ((c, other[c[0]]) for c in cuts[0] if c[0] in other):
     x, y = ([plain(w) for w, in struct.iter_unpack('<I', c[i:j])] for c, i, j in ((A[3], s, e), (B[3], t, f)))
     if x == y: same += len(x)
     elif len(x) == len(y) and (odd := [i for i in range(len(x)) if x[i] != y[i]]) and all((x[i] == 0x14000000) != (y[i] == 0x14000000) and ((y if x[i] == 0x14000000 else x)[i] & 0x3B000000) == 0x39000000
