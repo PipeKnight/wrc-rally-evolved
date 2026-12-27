@@ -121,6 +121,8 @@ def prepare(work, archive, translations):
     shader = base / "gpu/gs.wgsl"
     shader.write_text(shader.read_text())
     patches = ["renderer.patch"]
+    if archive == "RDH":
+        patches.append("vector-thread.patch")
     if translations:
         files = TRANSLATIONS[archive] or json.loads((translations / "manifest.json").read_text())
         for name, digest in files.items():

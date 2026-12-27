@@ -1,0 +1,284 @@
+Less work on the vector-unit thread, TOCA Race Driver 3 only so far
+
+Three costs seen in the phone's profile of 27 December 2026 (android/toca-release-2026-12-26.md):
+- PATH3 data held behind the mask was erased from the front of its list after every packet, which moved all the packets behind it.
+  Now a position moves on. Test: test_path3_held.cpp, the old and the new gif.cpp give the same messages.
+- UNPACK had vector forms only for SSE4.1 and, with the write mask, none at all. Now the compiler's own vectors do both. The masked form
+  follows Rumble Racing's patches/masked-unpack.patch (commit 914d1c3, MIT). Test: the backend's ps2vifunpacktest, built without SSE4.1.
+- Before Android 10 a thread_local is looked up by a call. The vector thread asks for its role several times a packet and is now known by
+  its thread register.
+
+--- a/src/vif.cpp
++++ b/src/vif.cpp
+@@ -14,6 +14,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <type_traits>
+ #include <vector>
+ 
+ #if defined(__SSE4_1__)
+@@ -323,50 +324,124 @@ void unpack_fast(std::uint8_t *mem, std::uint32_t mask, std::uint32_t addr, std:
+     if constexpr (Mode >= 2) _mm_storeu_si128(reinterpret_cast<__m128i *>(row_regs), row);
+ }
+ #else
++// The same with the compiler's own vectors, for processors without SSE4.1 (ARM: every one of these is an instruction or two).
++using V4 = std::uint32_t __attribute__((vector_size(16)));
++
++template <class T>
++__attribute__((always_inline)) inline T load(const void *p) {
++    T v;
++    std::memcpy(&v, p, sizeof v);
++    return v;
++}
++__attribute__((always_inline)) inline V4 splat(std::uint32_t v) { return V4{v, v, v, v}; }
++
++// One element of the data as four lanes: one component is repeated, two as x y x y, three with w = 0. Reads only the element's own bytes.
++template <std::uint32_t Bits, std::uint32_t Components, bool Usn>
++__attribute__((always_inline)) inline V4 unpack_element(const std::uint8_t *p) {
++    if constexpr (Bits == 32) {
++        if constexpr (Components == 4) return load<V4>(p);
++        else if constexpr (Components == 3) return V4{load<std::uint32_t>(p), load<std::uint32_t>(p + 4), load<std::uint32_t>(p + 8), 0};
++        else if constexpr (Components == 2) return V4{load<std::uint32_t>(p), load<std::uint32_t>(p + 4), load<std::uint32_t>(p), load<std::uint32_t>(p + 4)};
++        else return splat(load<std::uint32_t>(p));
++    } else if constexpr (Components == 1) {
++        if constexpr (Bits == 16) return splat(Usn ? load<std::uint16_t>(p) : static_cast<std::uint32_t>(static_cast<std::int32_t>(load<std::int16_t>(p))));
++        else return splat(Usn ? p[0] : static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int8_t>(p[0]))));
++    } else {
++        using Lane = std::conditional_t<Bits == 16, std::conditional_t<Usn, std::uint16_t, std::int16_t>, std::conditional_t<Usn, std::uint8_t, std::int8_t>>;
++        using Half = std::conditional_t<Usn, std::uint16_t, std::int16_t>;
++        using Half4 = Half __attribute__((vector_size(8)));
++        using Wide = std::conditional_t<Usn, std::uint32_t, std::int32_t>;
++        using Wide4 = Wide __attribute__((vector_size(16)));
++        std::uint64_t raw = 0;
++        std::memcpy(&raw, p, Components * sizeof(Lane));
++        Half4 half;
++        if constexpr (Bits == 16) {
++            half = load<Half4>(&raw);
++        } else {
++            using Byte8 = Lane __attribute__((vector_size(8)));
++            using Half8 = Half __attribute__((vector_size(16)));
++            const Half8 all = __builtin_convertvector(load<Byte8>(&raw), Half8);
++            half = __builtin_shufflevector(all, all, 0, 1, 2, 3);
++        }
++        const V4 wide = (V4)__builtin_convertvector(half, Wide4);
++        if constexpr (Components == 2) return __builtin_shufflevector(wide, wide, 0, 1, 0, 1);
++        else return wide;
++    }
++}
++
++template <std::uint32_t Mode>
++__attribute__((always_inline)) inline V4 apply_mode(V4 v, V4 &row) {
++    if constexpr (Mode == 1) return v + row;
++    if constexpr (Mode == 2) return row = v + row;
++    if constexpr (Mode == 3) row = v;
++    return v;
++}
++
+ template <std::uint32_t Bits, std::uint32_t Components, bool Usn, std::uint32_t Mode>
+-void unpack_fast(std::uint8_t *mem, std::uint32_t mask, std::uint32_t addr, std::uint32_t wl, std::uint32_t skip, const std::uint8_t *bytes, std::uint32_t num, std::uint32_t *row) {
++void unpack_fast(std::uint8_t *mem, std::uint32_t mask, std::uint32_t addr, std::uint32_t wl, std::uint32_t skip, const std::uint8_t *bytes, std::uint32_t num, std::uint32_t *row_regs) {
++    constexpr std::size_t stride = static_cast<std::size_t>(Components) * Bits / 8;
++    V4 row = load<V4>(row_regs);
+     std::uint32_t cycle = 0;
+     for (std::uint32_t n = 0; n < num; ++n) {
+-        std::uint32_t value[4];
+-        for (std::uint32_t j = 0; j < Components; ++j) {
+-            const std::size_t at = static_cast<std::size_t>(n) * Components + j;
+-            if constexpr (Bits == 32) {
+-                std::memcpy(&value[j], bytes + at * 4, 4);
+-            } else if constexpr (Bits == 16) {
+-                std::uint16_t h;
+-                std::memcpy(&h, bytes + at * 2, 2);
+-                value[j] = Usn ? h : static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int16_t>(h)));
+-            } else {
+-                value[j] = Usn ? bytes[at] : static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int8_t>(bytes[at])));
+-            }
+-        }
+-        if constexpr (Components == 1) {
+-            value[1] = value[2] = value[3] = value[0];
+-        } else if constexpr (Components == 2) {
+-            value[2] = value[0];
+-            value[3] = value[1];
+-        } else if constexpr (Components == 3) {
+-            value[3] = 0;
++        const V4 value = apply_mode<Mode>(unpack_element<Bits, Components, Usn>(bytes + n * stride), row);
++        std::memcpy(mem + static_cast<std::size_t>(addr & mask) * 16, &value, 16);
++        ++addr;
++        if (++cycle >= wl) {
++            addr += skip;
++            cycle = 0;
+         }
+-        for (std::uint32_t j = 0; j < 4; ++j) {
+-            if constexpr (Mode == 1) {
+-                value[j] += row[j];
+-            } else if constexpr (Mode == 2) {
+-                value[j] += row[j];
+-                row[j] = value[j];
+-            } else if constexpr (Mode == 3) {
+-                row[j] = value[j];
+-            }
++    }
++    if constexpr (Mode >= 2) std::memcpy(row_regs, &row, 16);
++}
++
++// What STMASK selects for the four lanes of each of the four write cycles, as whole-register masks. After Rumble Racing's
++// masked-unpack.patch, which does it for SSE4.1.
++struct LaneMasks {
++    V4 data[4], row[4], keep[4], col[4];  // col holds the values, not a mask: the one column register of that cycle in its lanes
++    LaneMasks(std::uint32_t mask, const std::uint32_t *col_regs, std::uint32_t cycles) {
++        for (std::uint32_t r = 0; r < 4 && r < cycles; ++r) {  // two bits a lane: 0 data, 1 row, 2 column, 3 keep
++            const V4 bits = (splat(mask >> (r * 8)) >> V4{0, 2, 4, 6}) & splat(3);
++            data[r] = (V4)(bits == splat(0));
++            row[r] = (V4)(bits == splat(1));
++            col[r] = (V4)(bits == splat(2)) & splat(col_regs[r]);
++            keep[r] = (V4)(bits == splat(3));
+         }
+-        std::memcpy(mem + (addr & mask) * 16, value, 16);
++    }
++};
++
++// UNPACK with the write mask, normal or skipping write cycles: the same as the loop at the end of unpack(), an element instead of a lane at
++// a time. Only lanes that take the data see STMOD and change the row registers.
++template <std::uint32_t Bits, std::uint32_t Components, bool Usn, std::uint32_t Mode>
++void unpack_masked(std::uint8_t *mem, std::uint32_t mask, std::uint32_t addr, std::uint32_t wl, std::uint32_t skip, const std::uint8_t *bytes, std::uint32_t num, std::uint32_t *row_regs,
++                   const LaneMasks &lanes) {
++    constexpr std::size_t stride = static_cast<std::size_t>(Components) * Bits / 8;
++    V4 row = load<V4>(row_regs);
++    std::uint32_t cycle = 0;
++    for (std::uint32_t n = 0; n < num; ++n) {
++        const std::uint32_t r = cycle < 3 ? cycle : 3u;
++        std::uint8_t *q = mem + static_cast<std::size_t>(addr & mask) * 16;
++        const V4 before = row, value = apply_mode<Mode>(unpack_element<Bits, Components, Usn>(bytes + n * stride), row);
++        if constexpr (Mode >= 2) row = (row & lanes.data[r]) | (before & ~lanes.data[r]);
++        const V4 out = (value & lanes.data[r]) | (before & lanes.row[r]) | lanes.col[r] | (load<V4>(q) & lanes.keep[r]);
++        std::memcpy(q, &out, 16);
+         ++addr;
+         if (++cycle >= wl) {
+             addr += skip;
+             cycle = 0;
+         }
+     }
++    if constexpr (Mode >= 2) std::memcpy(row_regs, &row, 16);
+ }
+ 
++using MaskedUnpack = void (*)(std::uint8_t *, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const std::uint8_t *, std::uint32_t, std::uint32_t *, const LaneMasks &);
++
++template <std::uint32_t Bits, std::uint32_t Mode>
++constexpr MaskedUnpack kMaskedForm[4][2] = {{unpack_masked<Bits, 1, false, Mode>, unpack_masked<Bits, 1, true, Mode>}, {unpack_masked<Bits, 2, false, Mode>, unpack_masked<Bits, 2, true, Mode>},
++                                            {unpack_masked<Bits, 3, false, Mode>, unpack_masked<Bits, 3, true, Mode>}, {unpack_masked<Bits, 4, false, Mode>, unpack_masked<Bits, 4, true, Mode>}};
++
++// [STMOD][VL]: then [VN][USN]
++constexpr const MaskedUnpack (*kMaskedUnpack[4][3])[2] = {{kMaskedForm<32, 0>, kMaskedForm<16, 0>, kMaskedForm<8, 0>}, {kMaskedForm<32, 1>, kMaskedForm<16, 1>, kMaskedForm<8, 1>},
++                                                          {kMaskedForm<32, 2>, kMaskedForm<16, 2>, kMaskedForm<8, 2>}, {kMaskedForm<32, 3>, kMaskedForm<16, 3>, kMaskedForm<8, 3>}};
+ #endif
+ 
+ using FastUnpack = void (*)(std::uint8_t *, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const std::uint8_t *, std::uint32_t, std::uint32_t *);
+@@ -427,6 +502,13 @@ void unpack(int unit, std::uint32_t cmd, const std::uint32_t *data, const Ctx &c
+         u.num = 0;
+         return;
+     }
++#if !defined(__SSE4_1__)
++    if (masked && !(wl > cl) && vl != 3) {
++        kMaskedUnpack[u.mode][vl][vn][usn ? 1 : 0](mem, wrap - 1, addr, wl, cl - wl, reinterpret_cast<const std::uint8_t *>(data), num, u.row, LaneMasks(u.mask, u.col, wl));
++        u.num = 0;
++        return;
++    }
++#endif
+     for (std::uint32_t n = 0; n < num; ++n) {
+         const bool fill = wl > cl && cycle >= cl;
+         std::uint32_t value[4] = {0, 0, 0, 0};
+--- a/src/gs/gif.cpp
++++ b/src/gs/gif.cpp
+@@ -287,6 +287,7 @@ struct Held {
+     std::uint64_t left = 0;
+     bool eop = false;
+     std::vector<std::uint8_t> data;
++    std::size_t start = 0;  // data before this has been let out; when nothing is left, both are cleared, so data.empty() still says so
+ } g_held;
+ 
+ bool hold_here() { return !gs::queue::vu_active() || gs::queue::role() == gs::queue::Role::Vu; }
+@@ -358,15 +359,20 @@ std::uint32_t packet_length(const std::uint8_t *data, std::uint32_t qwc) {
+ void release(bool only_one) {
+     Held &h = g_held;
+     std::size_t done = 0;
+-    const std::uint32_t total = static_cast<std::uint32_t>(h.data.size() / 16);
++    const std::uint32_t total = static_cast<std::uint32_t>((h.data.size() - h.start) / 16);
+     while (done < total && (!h.masked || h.mid_packet)) {
+-        const std::uint8_t *at = h.data.data() + done * 16;
++        const std::uint8_t *at = h.data.data() + h.start + done * 16;
+         const std::uint32_t n = packet_length(at, static_cast<std::uint32_t>(total - done));
+         out(3, at, n);
+         done += n;
+         if (only_one && !h.mid_packet) break;
+     }
+-    h.data.erase(h.data.begin(), h.data.begin() + static_cast<std::ptrdiff_t>(done * 16));
++    // A list that lets one packet through before each draw would move all the packets behind it every time.
++    h.start += done * 16;
++    if (h.start == h.data.size()) {
++        h.data.clear();
++        h.start = 0;
++    }
+ }
+ 
+ }
+@@ -487,6 +493,10 @@ void transfer(int path, const std::uint8_t *data, std::uint32_t qwc) {
+         data += static_cast<std::size_t>(done) * 16;
+         qwc -= done;
+     }
++    if (h.start > h.data.size() / 2) {  // at most as many bytes are moved as were let out
++        h.data.erase(h.data.begin(), h.data.begin() + static_cast<std::ptrdiff_t>(h.start));
++        h.start = 0;
++    }
+     h.data.insert(h.data.end(), data, data + static_cast<std::size_t>(qwc) * 16);
+ }
+ 
+--- a/src/gs/queue.cpp
++++ b/src/gs/queue.cpp
+@@ -37,6 +37,18 @@ constexpr std::uint64_t align16(std::uint64_t n) { return (n + 15) & ~15ull; }
+ 
+ Ring g_render, g_vu;
+ thread_local Role g_role = Role::Emulation;
++#if defined(__ANDROID__) && defined(__aarch64__)
++// Before Android 10 every read of a thread_local is a call that looks the variable up. The vector-unit thread asks for its role several
++// times a packet, so it is known by its thread register instead. There is one such thread in a process, and it lives as long as the game.
++std::atomic<void *> g_vu_thread{nullptr};
++Role g_vu_role = Role::Vu;
++bool on_vu() { return __builtin_thread_pointer() == g_vu_thread.load(std::memory_order_relaxed); }
++// Its own function: inside role() the compiler makes the call first and picks the answer afterwards.
++[[gnu::noinline]] Role &stored_role() { return g_role; }
++#else
++Role &stored_role() { return g_role; }
++bool on_vu() { return false; }
++#endif
+ 
+ // PS2_QUEUE_STATS=1 prints, every 2 s per ring, how the hand-over behaves.
+ struct QStats {
+@@ -139,10 +151,15 @@ void notify(std::atomic<std::uint32_t> &value) {
+ 
+ Ring &render() { return g_render; }
+ Ring &vu() { return g_vu; }
+-Role &role() { return g_role; }
++Role &role() {
++#if defined(__ANDROID__) && defined(__aarch64__)
++    if (on_vu()) return g_vu_role;
++#endif
++    return stored_role();
++}
+ 
+ Ring &outbox() {
+-    if (g_role == Role::Emulation && g_vu.active()) return g_vu;
++    if (!on_vu() && stored_role() == Role::Emulation && g_vu.active()) return g_vu;
+     return g_render;
+ }
+ 
+@@ -445,6 +462,9 @@ static int spin_us() {
+ }
+ 
+ void Ring::wait_for_work(int timeout_ms) {
++#if defined(__ANDROID__) && defined(__aarch64__)
++    if (this == &g_vu && !on_vu() && g_role == Role::Vu) g_vu_thread.store(__builtin_thread_pointer(), std::memory_order_relaxed);
++#endif
+ #if (defined(__linux__) || defined(_WIN32)) && !defined(__EMSCRIPTEN__)
+     if (const int us = spin_us(); us > 0) {
+         const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(us);
