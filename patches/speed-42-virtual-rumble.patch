@@ -1,0 +1,60 @@
+The virtual controllers answer SDL in its own way when their motors are set
+
+sdl2-compat, the SDL that players get with the tools of the setup, passes the answer on to SDL 3 as a yes or no. The virtual controllers of the test
+and of PS2_PAD_SCRIPT said 0 for "done", which SDL 3 reads as failed, so the check "game stops the motors" failed. Real controllers are not affected.
+
+From the Initial D: Special Stage and WRC 4 ports. Test: ps2padtest with both kinds of SDL.
+
+diff --git a/host/pad_test.cpp b/host/pad_test.cpp
+--- a/host/pad_test.cpp
++++ b/host/pad_test.cpp
+@@ -98,7 +98,7 @@ int SDLCALL on_rumble(void *user, Uint16 low, Uint16 high) {
+     v.low = low;
+     v.high = high;
+     ++v.rumbles;
+-    return 0;
++    return virtual_rumble_success();
+ }
+ 
+ void plug(int n) {
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -66,6 +66,15 @@
+ #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
+ #endif
+ 
++int virtual_rumble_success() {
++    // sdl2-compat through 2.32.76 forwards the SDL2 int to SDL3 as a bool.
++    // Returning 0 there leaves SDL3's cached motor state at zero, so it
++    // suppresses the subsequent stop. Native SDL2 expects 0 on success.
++    SDL_version v{};
++    SDL_GetVersion(&v);
++    return v.major == 2 && v.minor == 32 && v.patch >= 50 && v.patch <= 76 ? 1 : 0;
++}
++
+ namespace {
+ 
+ enum Button : std::uint16_t {
+@@ -488,7 +497,7 @@ int SDLCALL virtual_rumble(void *user, Uint16 low, Uint16 high) {
+         std::fprintf(stderr, "[pad] frame %llu virtual controller %d rumbles: low %u high %u\n", static_cast<unsigned long long>(ps2::frames_run()), n, low, high);
+     v.low = low;
+     v.high = high;
+-    return 0;
++    return virtual_rumble_success();
+ }
+ 
+ Sint16 raw_axis(int control, int value) {
+diff --git a/host/window.hpp b/host/window.hpp
+--- a/host/window.hpp
++++ b/host/window.hpp
+@@ -6,6 +6,9 @@ inline unsigned char tt_test_keys[SDL_NUM_SCANCODES]{};
+ 
+ #include <functional>
+ 
++// Result for SDL_VirtualJoystickDesc::Rumble callbacks only.
++int virtual_rumble_success();
++
+ bool open_window(bool fullscreen);
+ int run_window(const std::function<int()> &emulate);
+ // reads SDL's events, the keyboard and the game controllers into the console's two controller ports (once a frame in a window
