@@ -417,13 +417,14 @@ The change of the buttons is the new default of 26 December; a choice made by ha
 
 **What differs from the packages for players:** the package name, `-personal` in the version name, and the text on the start screen. The owner's says "SLES_526.38 · 1.02 · Offline EE + VU · Ordered Vulkan" (with TOCA 3's own number) and "Experimental build. Slowdowns and audio gaps are expected."; the players' says "Version 1.1.0 · needs your own disc …, version 1.02, as an ISO or CHD". `libdriver.so`, the empty card, the controls and the defaults are the same.
 
-### Where the acceptance stands, 27 December, 21:00
+### Where the acceptance stands, 28 December, 01:00
 
 | | TOCA Race Driver 2 | TOCA Race Driver 3 |
 |---|---|---|
 | Cold race | passed (17:15 to 17:36) | passed |
 | Warm race | passed | passed |
 | Entry point, wrong disc, restart, save, pause, update | passed, parts of it with the packages named above; leaving during the card check loses a new profile | passed |
+| The owner's look, version 1.1.0 | "Both are fine", 28 December | the same |
 | Both controller layouts | 20 of 20 steps with a virtual controller on 26 December; no real controller | the same |
 | Other phones, other Android versions | none | none |
 
