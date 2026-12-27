@@ -2,7 +2,7 @@
 
 Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slow-stages.md).
 
-## 27 December 2026 · In work for 0.2.29
+## 27 December 2026 · Version 1.0.0
 
 What is new since v0.2.28, and what it was tested with:
 
@@ -42,9 +42,13 @@ the order may not, and new choices go to the end. `scripts/test_launcher_profile
 and 640x480: it stands above the text of the logos, and without a usable graphics card it comes after that note. It does not come when the menu was opened before.
 `PS2_START_HINT=0` leaves it out. `ps2padtest` covers the rules.
 
-## What a release of 0.2.29 still needs
+**Slow seconds in the log.** `patches/speed-48-slow-seconds.patch`, made for the Enthusia port, in the form of Kaido Battle 2: one line for each second below 95 % of the speed, at most 600.
 
-1. The version in `scripts/WrcRecomp.cs`, and the text "Changes in the next version" in the README under the new number.
+**The packaging on macOS** names the step that failed and tries the disk image three times. From the Tokyo Xtreme Racer 3 port; `scripts/test_macos_package.py`.
+
+## What the release of 1.0.0 still needs
+
+1. Done: the version in `scripts/WrcRecomp.cs` and the README, and the [release text](RELEASE-1.0.0.md). Nothing in the program or the packages compares versions.
 2. Packages for Windows, Linux and macOS from GitHub, all of one commit, with their checksums checked.
 3. **The full update on Windows over v0.2.28 with the disc**, under Wine as far as it goes: set up v0.2.28, put a memory card, changed keys and a quick
    save there, then run the setup of the new version. It passes when

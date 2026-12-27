@@ -1,24 +1,10 @@
 # WRC: Rally Evolved Recomp
 
-## Changes in the next version
+## Changes in v1.0.0
 
-Not released yet.
-
-Controllers that the game does not know by their model now work. Many get their button layout from the community's list. One that is not on the list joins when you press a button on it. If its buttons are in the wrong places, swap them under **F1 → Change keys → Gamepad buttons**.
-
-A controller that comes back after an empty battery or a loose cable belongs to the same player as before. A message says whose controller is gone or back. The last line under Gamepad buttons, Controllers, lets the players swap.
-
-On Linux without a window manager, full screen now fills the screen.
-
-Setup builds each version in a folder of its own and removes the ones of older versions when the new one is ready. Updates no longer pile up on the disk, and an update can no longer fail over the files of the version before. If the new build fails, the old files are still there. Your disc and saves are not in these folders.
-
-The first start after setup no longer waits for the graphics driver. The driver compiles the game's shaders once and keeps them; setup now lets it do that, so the first picture comes after about 2 seconds instead of 17 or more (measured on Linux with an NVIDIA card). Setup takes about 20 seconds longer for this, and goes on without it if no graphics card can be used. After an update of the graphics driver the driver may compile them again at the next start.
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.0)
 
 The company logos before the language choice can run by quickly. The game shows them for about 20 seconds and takes no button there. Switch on **F1 → Fast opening**, which counts from the next start, or **Fast opening (logos)** in RecompLauncher, or start with `--fast-opening`. The game then runs as fast as your computer can until the language choice, without sound, and at normal speed from there. Nothing is cut out, and saves are the same. It is off unless you choose it.
-
-**Wide race camera** also works when 16:9 is chosen in the game's own options. On screens that are not 16:9, such as 21:9 and 16:10, it switched itself off then and the picture was squeezed into 4:3. The choice now says what it does: it shows more of the road, and the speedometer and the other displays keep their shape. 16:9 in the game's own options stretches them, and so does the old choice **Request 16:9**, now called **16:9, stretched**. What you had chosen stays.
-
-On Windows, **2x + edge smoothing** and **3x + edge smoothing** in the start window, and `--edge-aa`, had no effect: the setting was lost before the game started. That is fixed.
 
 The keyboard has new default keys, made for driving. The brake is no longer on the mouse.
 
@@ -35,9 +21,25 @@ The keyboard has new default keys, made for driving. The brake is no longer on t
 
 If you have changed keys, your `keys.ini` stays as it is. Otherwise the new keys replace the old ones at the next start. **F1 → Change keys** changes them. They expect the standard layout in the game's own controller menu.
 
-The game needs a graphics card with Direct3D 12 or Vulkan (on a Mac: Metal). Without one, Windows offers a stand-in called Microsoft Basic Render Driver, and the game could crash with it at the start. Now it starts there, says so for a few seconds, and lets the processor draw the picture. That is usually too slow to play. Intel graphics of the 4th Core generation (2013) and older are such a case on Windows.
+**Wide race camera** also works when 16:9 is chosen in the game's own options. On screens that are not 16:9, such as 21:9 and 16:10, it switched itself off then and the picture was squeezed into 4:3. The choice now says what it does: it shows more of the road, and the speedometer and the other displays keep their shape. 16:9 in the game's own options stretches them, and so does the old choice **Request 16:9**, now called **16:9, stretched**. What you had chosen stays.
 
 At the start the game says for five seconds how to leave it: **F1: menu and quit**.
+
+The first start after setup no longer waits for the graphics driver. The driver compiles the game's shaders once and keeps them; setup now lets it do that, so the first picture comes after about 2 seconds instead of 17 or more (measured on Linux with an NVIDIA card). Setup takes about 20 seconds longer for this, and goes on without it if no graphics card can be used. After an update of the graphics driver the driver may compile them again at the next start.
+
+The game needs a graphics card with Direct3D 12 or Vulkan (on a Mac: Metal). Without one, Windows offers a stand-in called Microsoft Basic Render Driver, and the game could crash with it at the start. Now it starts there, says so for a few seconds, and lets the processor draw the picture. That is usually too slow to play. Intel graphics of the 4th Core generation (2013) and older are such a case on Windows.
+
+Controllers that the game does not know by their model now work. Many get their button layout from the community's list. One that is not on the list joins when you press a button on it. If its buttons are in the wrong places, swap them under **F1 → Change keys → Gamepad buttons**.
+
+A controller that comes back after an empty battery or a loose cable belongs to the same player as before. A message says whose controller is gone or back. The last line under Gamepad buttons, Controllers, lets the players swap.
+
+On Windows, **2x + edge smoothing** and **3x + edge smoothing** in the start window, and `--edge-aa`, had no effect: the setting was lost before the game started. That is fixed.
+
+On Linux without a window manager, full screen now fills the screen.
+
+Setup builds each version in a folder of its own and removes the ones of older versions when the new one is ready. Updates no longer pile up on the disk, and an update can no longer fail over the files of the version before. If the new build fails, the old files are still there. Your disc and saves are not in these folders.
+
+If a second of the game is too slow, the log says so, with the load of the processor and the waits for the graphics card. That helps me when you send a log about a slow stretch.
 
 ## Changes in v0.2.28
 
