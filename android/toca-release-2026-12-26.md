@@ -377,15 +377,30 @@ By touch on the Xiaomi 13 Ultra, 18:24 to 18:41, 33.8 to 34.6 °C. Pictures of e
 | The same, Home one second later | stopped at field 3860, profile there, loads | not needed |
 | Former candidate 0.1.0 with a profile, 1.1.0 over it | profile there, loads | profile there, loads |
 
-**What TOCA 2 does in between.** After the button it first says that it is checking the memory card, then that it is saving. On the server the app was left 5 to 120 fields after the button: up to 70 fields (1.4 s) nothing had been written and the card stayed empty; from 90 fields (1.8 s) on the save was finished first and was whole.
+**What TOCA 2 does in between.** After the button it first says that it is checking the memory card, then that it is saving. On the server the app was left 5 to 120 fields after the button: up to 70 fields (1.4 s) nothing had been written and the card stayed empty; from 90 fields (1.8 s) on the save was finished first and was whole. Pictures of the same run: "checking" from field 15 to 50, no message at 70, "saving" at 90.
 So the formatted card closes the gap between the formatting and the save, but a player who leaves during the check has no save yet. The game is only paused then: whoever comes back before Android closes the app finds it going on with the save. Ending the app in that moment loses the new profile, and nothing else.
 Closing this gap too would need a change in the library, and the races would have to be driven again.
 
 **Seen on the side.**
-- After a new installation the first tap on **Choose ISO or CHD** did nothing in three of five cases, once for six seconds; the second tap worked each time. The taps came from a script. The cause is not known.
+- After a new installation the first scripted tap on **Choose ISO or CHD** did nothing in three of five cases; the second worked each time. See [below](#the-lost-first-tap-not-the-app).
 - While TOCA 2 finished its save in the background, the sound had 138 underruns. That lasts at most a second or two after leaving.
 
-### Where the acceptance stands, 27 December, 18:45
+### The lost first tap: not the app
+
+Android's event log of the visit, read once at 19:20, names the windows that receive a touch; it writes a line when they change. In all five new installations the app's window got its first touch when the picker opened:
+
+| | App started | First touch at the app's window | Picker requested |
+|---|---|---|---|
+| TOCA 3, first tap lost | 18:25:09.76 | 18:25:21.10, the second tap | 0.12 s later |
+| TOCA 3, first tap lost | 18:27:29.31 | 18:27:41.70, the second tap | 0.12 s later |
+| TOCA 2, first tap lost | 18:30:07.49 | 18:30:22.54, the second tap | 0.14 s later |
+| TOCA 2 | 18:34:00.99 | 18:34:06.72, the first tap | 0.13 s later |
+| TOCA 2 | 18:38:00.91 | 18:38:06.66, the first tap | 0.12 s later |
+
+So the lost taps never reached the app, and every first touch that did opened the picker. Between the start and the touch the log has no restart of the screen and no change of focus. The Java code has no view over the button, no dialog and no permission question there. In the case with pictures the screen had stood complete for about three seconds before the tap, so the tap was not too early.
+Where the taps went is not known. The script reads the screen with `uiautomator` right before it taps, and did not look at the error output of `input`. The log was filtered on the phone, so a window of another app over ours would not show. A finger has not been tried on a new installation.
+
+### Where the acceptance stands, 27 December, 19:30
 
 | | TOCA Race Driver 2 | TOCA Race Driver 3 |
 |---|---|---|
