@@ -63,7 +63,13 @@ try {
     $expected = & $python -B -c "import runpy, sys; print(runpy.run_path(sys.argv[1])['backend_name']())" (Join-Path $PSScriptRoot 'Run-PreparedWindows.py')
     Assert ([IO.Path]::GetFileName($clean) -ceq $expected) "setup and the start with --direct use the same folder, $expected"
     Assert ((Get-Contents $clean) -ceq (Get-Contents $updated)) 'an update gives the same sources as a clean setup'
-    Assert ([IO.File]::ReadAllText((Join-Path $clean 'host/window.cpp')).Contains('PS2_PAD_LIST')) 'the last patch is in them'
+    # The last patch names the file and the line to look for, so this holds for a later last patch too.
+    $names = [string[]]@([IO.Directory]::GetFiles((Join-Path $checkout 'patches'), '*.patch') | ForEach-Object { [IO.Path]::GetFileName($_) })
+    [Array]::Sort($names, [StringComparer]::Ordinal)
+    $patch = [IO.File]::ReadAllText((Join-Path $checkout "patches/$($names[-1])"))
+    $file = [regex]::Match($patch, '(?m)^\+\+\+ b/([^\r\n]+)').Groups[1].Value
+    $line = [regex]::Match($patch, '(?m)^\+(?!\+\+ )([^\r\n]{30,})').Groups[1].Value
+    Assert ($file -and $line -and [IO.File]::ReadAllText((Join-Path $clean $file)).Contains($line)) "the last patch is in them, $($names[-1])"
     Assert ((Get-Contents $old) -ceq $before) 'the folder of the version before is untouched'
 
     [IO.File]::WriteAllText((Join-Path $updated 'built.txt'), 'by the first setup')
