@@ -3,12 +3,12 @@ Button layouts from the community's list of controllers
 SDL_GameControllerDB (https://github.com/mdqinc/SDL_GameControllerDB, zlib licence) names the buttons of about 2,300 controllers. PS2_PAD_LIST
 gives the path of the file. The list is asked only about a device that SDL has no layout for, by vendor and product number; a pad that works
 keeps its layout. An entry for the same connection and version goes first. Buttons that the device does not have are left out of the layout.
+Several pads of one model that are connected together all join, although SDL knows the model as soon as the first one has its layout.
 A pad that is not in the list still gets the usual layout for its shape (pad-layout.patch).
 
 Test: PS2_PAD_LIST=FILE PS2_PAD_LIST_PLATFORM=Windows ps2padtest tries every 8BitDo entry for Windows, each button, stick and trigger alone.
 
 diff --git a/host/pad_guess.hpp b/host/pad_guess.hpp
-index 613162b..8b034fc 100644
 --- a/host/pad_guess.hpp
 +++ b/host/pad_guess.hpp
 @@ -3,7 +3,10 @@
@@ -22,7 +22,7 @@ index 613162b..8b034fc 100644
  #include <string>
  #include <vector>
  
-@@ -85,6 +88,93 @@ inline std::string layout(SDL_Joystick *j) {
+@@ -85,6 +88,93 @@
      return out;
  }
  
@@ -117,10 +117,9 @@ index 613162b..8b034fc 100644
  inline bool offer(int device) {
      const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(device);
 diff --git a/host/pad_test.cpp b/host/pad_test.cpp
-index 235e58d..d730cdc 100644
 --- a/host/pad_test.cpp
 +++ b/host/pad_test.cpp
-@@ -479,6 +479,75 @@ void test_unknown_pads(bool classic) {
+@@ -540,6 +540,88 @@
      unplug_unknown(phantom);
  }
  
@@ -154,6 +153,19 @@ index 235e58d..d730cdc 100644
 +        desc.name = "Controller with some axes, buttons and a hat";
 +        const int device = SDL_JoystickAttachVirtualEx(&desc);
 +        SDL_Joystick *j = device >= 0 ? SDL_JoystickOpen(device) : nullptr;
++        if (entries == 1) {  // two pads of one model at once, as when both are connected before the game starts
++            desc.name = "The same model with another name";
++            const int second = SDL_JoystickAttachVirtualEx(&desc);
++            SDL_Joystick *k = second >= 0 ? SDL_JoystickOpen(second) : nullptr;
++            pump();
++            const std::size_t at = s.find(",a:b");
++            const int cross = at == std::string::npos ? 0 : std::atoi(s.c_str() + at + 4);
++            if (k) SDL_JoystickSetVirtualButton(k, cross, SDL_PRESSED);
++            pump();
++            check(buttons(exchange(0, {0x01, 0x42, 0x00, 0x00, 0x00})) == 0, "two pads of one model: the first one is still");
++            check(buttons(exchange(1, {0x01, 0x42, 0x00, 0x00, 0x00})) == 0x4000, "two pads of one model: the second one joins too and presses cross");
++            if (k) unplug_unknown(k);
++        }
 +        pump();
 +        const std::string name = s.substr(33, s.find(',', 33) - 33);
 +        int right = 0, wrong = 0;
@@ -196,7 +208,7 @@ index 235e58d..d730cdc 100644
  int main() {
      std::setvbuf(stdout, nullptr, _IONBF, 0);
      SDL_SetMainReady();
-@@ -724,6 +793,7 @@ int main() {
+@@ -862,6 +944,7 @@
  
      unplug(0);
      pump();
@@ -205,16 +217,20 @@ index 235e58d..d730cdc 100644
          const std::string profile = ps2::os::env("PS2_PAD_PROFILE");
          test_unknown_pads(profile.empty() || profile == "classic");
 diff --git a/host/window.cpp b/host/window.cpp
-index 679a5de..9306812 100644
 --- a/host/window.cpp
 +++ b/host/window.cpp
-@@ -403,6 +403,11 @@ void offer_pad(int device) {
+@@ -419,6 +419,16 @@
      if (wheel::enabled()) return;
      static const bool on = ps2::os::env("PS2_PAD_GUESS") != "0";
      const std::string name = or_unknown(SDL_JoystickNameForIndex(device));
 +    if (std::string listed; pad_guess::from_list(device, listed)) {
 +        std::fprintf(stderr, "[pad] %s: layout from the list of controllers, as %s\n", name.c_str(), listed.c_str());
 +        open_pad(device);
++        // SDL knows the other pads of this model from now on, so nobody offers them any more: they join here. Not those that wait for a button
++        for (int i = 0; i < SDL_NumJoysticks(); ++i) {
++            const auto waits = [id = SDL_JoystickGetDeviceInstanceID(i)](const auto &w) { return w.id == id; };
++            if (i != device && SDL_IsGameController(i) && std::none_of(pad_guess::waiting.begin(), pad_guess::waiting.end(), waits)) open_pad(i);
++        }
 +        return;
 +    }
      if (on && pad_guess::offer(device)) {
