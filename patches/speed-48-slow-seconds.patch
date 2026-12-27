@@ -1,0 +1,71 @@
+A second below 95 % of the speed writes one more line to the log: the load of the processor and the waits for values read back from the card
+
+So a player's log shows why a stretch was slow: the processor at its limit, processor and card waiting for each other, or, with few waits and little load on the processor, the card at its limit. At most 600 lines.
+
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -2037,8 +2037,24 @@
+                          target_hz, size.c_str(), tenths / 10, tenths % 10);
+         }
+     }
+-    mixed = false;
+     const double cpu = process_cpu_seconds(), gpu = ps2::gpu_busy_ms();
++    // A second that was too slow says so in the log. Many waits: the program and the card waited for each other over values that the game reads
++    // back. Few waits and little load on the processor: the card is at its limit. (The card's load in the title is only an estimate.)
++#ifdef PS2_GPU
++    static std::uint32_t waits_start = 0;
++    static std::uint64_t wait_us_start = 0;
++    const std::uint32_t waits = ps2::gs::gpu::g_card_waits.load();
++    const std::uint64_t wait_us = ps2::gs::gpu::g_card_wait_us.load();
++    static int slow_lines = 0;
++    if (!mixed && frames < 0.95 * target_hz * seconds && slow_lines < 600) {
++        ++slow_lines;
++        std::fprintf(stderr, "[video] slow second at frame %llu: processor %.0f%%, %u waits for values from the card, %.0f ms\n", static_cast<unsigned long long>(ps2::frames_run()),
++                     (cpu - cpu_start) / seconds * 100.0, waits - waits_start, static_cast<double>(wait_us - wait_us_start) / 1000.0);
++    }
++    waits_start = waits;
++    wait_us_start = wait_us;
++#endif
++    mixed = false;
+     char title[192];
+     const double queued = queued_ms();
+     char stretched[40] = "";  // "audio 62 ms" is the game's sound waiting; when it is played slower, by how much
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -4351,7 +4351,16 @@
+     return slow_reads <= 20 || slow_reads % 100 == 0;
+ }
+ 
++struct CountWait {  // counts one wait for the card
++    std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
++    ~CountWait() {
++        ++g_card_waits;
++        g_card_wait_us += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - from).count());
++    }
++};
++
+ void read_back(WGPUBuffer source, std::uint64_t bytes, void *out, std::uint64_t offset = 0) {
++    CountWait count;
+     post::drain();
+     const bool diagnose = readback_log_enabled();
+     const auto started = diagnose ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+@@ -6482,6 +6491,7 @@
+ 
+ bool finish_download(std::uint32_t serial) {
+     if (!g_pending.busy || g_pending.serial != serial) return false;
++    CountWait count;
+     const bool diagnose = readback_log_enabled();
+     const auto started = diagnose ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+     wt::Scope s(wt::kWait);
+--- a/runtime/src/gs/gpu/gpu.hpp
++++ b/runtime/src/gs/gpu/gpu.hpp
+@@ -28,6 +28,9 @@
+ 
+ extern Mode g_current_mode;  // set by init(); read through mode() on every shape, so it is not a call
+ inline Mode mode() { return g_current_mode; }
++// Waits for values that the game reads back from the card: how many and how long, since the start. For the log line of a slow second.
++inline std::atomic<std::uint32_t> g_card_waits{0};
++inline std::atomic<std::uint64_t> g_card_wait_us{0};
+ inline std::atomic<bool> g_no_card{false};  // a card was wanted and none could be used: the software renderer draws, and the window says so
+ bool init(Mode m);
+ void draw(const State &s, const Vertex *v, int count);
