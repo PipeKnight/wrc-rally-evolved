@@ -89,6 +89,11 @@ The same visit, 09:42 to 09:57:
   The next visit repeats it. The TEST autopilot now logs every write of the card (field, size, sum, saves in it, duration, result) and what the card holds at the start and at the end.
   - The app was ended normally: Back twice at field 9482, about 5,000 fields after the menu steps that make the profile, then the last flush of the card. It was not installed again in between and no data was cleared.
   - The Android libraries of both games hold the plain card writing of the backend, on the game's thread 50 fields after the last change, not the desktop's `z-card-write` patch: `prepare.py` does not list it.
+  - **Cause found the same day, on the server: the test had told the game not to save.** The Android sources with the desktop's main program, an empty card and the same presses: 1 page read, 0 page writes, no card file.
+    The game asks whether to format the new card, with NO selected; the test pressed Cross. Later it chose YES at "switch autosave off? The profile will not be saved". The desktop session found the same in the published 1.0.23.
+  - With YES at "format it?" and again at "are you sure?" (NO is selected there too) the game formats, saves and says so. The program was then killed with `kill -9` about 1,900 fields after the last write. A cold start showed the profile and loaded it.
+    This ran the software renderer on a PC processor. The phone still has to show the same: `phone-visit-27.sh save`.
+  - A player with a new card who only presses Cross loses the profile in the same way. That is how the original game behaves with an unformatted card.
 - **A save can be lost when the app is paused.** The game thread then waits before the place that writes the card. If the game saved less than 50 fields earlier and Android ends the paused app, the file never gets that save. Read from the source, not tried.
   Quitting with Back writes the card. The file on the storage is always a whole card, the old or the new one.
 
