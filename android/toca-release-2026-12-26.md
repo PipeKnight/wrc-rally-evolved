@@ -398,9 +398,26 @@ Android's event log of the visit, read once at 19:20, names the windows that rec
 | TOCA 2 | 18:38:00.91 | 18:38:06.66, the first tap | 0.12 s later |
 
 So the lost taps never reached the app, and every first touch that did opened the picker. Between the start and the touch the log has no restart of the screen and no change of focus. The Java code has no view over the button, no dialog and no permission question there. In the case with pictures the screen had stood complete for about three seconds before the tap, so the tap was not too early.
-Where the taps went is not known. The script reads the screen with `uiautomator` right before it taps, and did not look at the error output of `input`. The log was filtered on the phone, so a window of another app over ours would not show. A finger has not been tried on a new installation.
+**The cause, found at 20:58 on the next lost tap:** Android refused the script's touch. For the whole gesture its input system logged `Input event injection from pid … failed`, and the app's window had no other window over it. The refusal concerns touches that `adb shell input` makes; a finger does not take that way. Why Android refuses some of them is not known. It is not tied to a new installation: in the visit below three of five taps on *Play* were lost too. A finger has not been tried on a new installation.
 
-### Where the acceptance stands, 27 December, 19:30
+### The owner's phone: version 1.1.0 for the look, 20:55 to 20:59
+
+The owner looks at packages of their own, `org.pipeknight.toca2.personal` and `org.pipeknight.toca3.personal`, so that one app per game stays on the phone and the saves with it. They were updated in place (`install -r`).
+
+| | TOCA Race Driver 2 | TOCA Race Driver 3 |
+|---|---|---|
+| Package before | 0.1.0-personal, versionCode 1, of 26 December | the same |
+| APK now, 1.1.0-personal, versionCode 10100 | `f5fa8af0c49f7566c36028a39abe5a0851773a35f349f2714ad4d5baf2f63459` | `3ced472713e0b4afe293fc0e367442255b58aa84f97cf2c788a3381bdb227f04` |
+| First installation date, app id, signature | unchanged | unchanged |
+| Chosen disc | remembered | remembered |
+| Options | the same, but the buttons show icons instead of outlines | the same, but the buttons show icons instead of outlines |
+| One start | first pictures, 1,114 fields, closed with Back | first pictures, 1,132 fields, closed with Back |
+
+The change of the buttons is the new default of 26 December; a choice made by hand would have stayed. The memory cards cannot be read from outside, so the profiles themselves were not checked. 0.0.9 was not on the phone; going straight from 0.0.9 to 1.1.0 is untested.
+
+**What differs from the packages for players:** the package name, `-personal` in the version name, and the text on the start screen. The owner's says "SLES_526.38 · 1.02 · Offline EE + VU · Ordered Vulkan" (with TOCA 3's own number) and "Experimental build. Slowdowns and audio gaps are expected."; the players' says "Version 1.1.0 · needs your own disc …, version 1.02, as an ISO or CHD". `libdriver.so`, the empty card, the controls and the defaults are the same.
+
+### Where the acceptance stands, 27 December, 21:00
 
 | | TOCA Race Driver 2 | TOCA Race Driver 3 |
 |---|---|---|
