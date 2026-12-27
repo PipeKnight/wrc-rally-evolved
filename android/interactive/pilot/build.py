@@ -40,12 +40,13 @@ final class BuildDisc {{
     static final boolean BENCH = true, HALF = {game['half']};
 }}''')
     run(java / f"javac{exe}", "-nowarn", "--release", "11", "-encoding", "UTF-8", "-classpath", jar, "-d", "classes", android / "Driver.java",
+        *android.glob("NewCard.java"),       # its packed card is left out here, so a test starts with a blank card unless it brings one
         HERE.parent.parent / "touch/TouchView.java", HERE / "Pilot.java", "BuildDisc.java", cwd=work)
     run(java / f"java{exe}", "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--lib", jar, "--min-api", "28", "--output", "dex",
         *sorted((work / "classes").rglob("*.class")), cwd=work)
     manifest = (android / "package.sh").read_text(encoding="utf-8").replace("\r", "").split("cat >AndroidManifest.xml <<EOF\n", 1)[1].split("\nEOF\n", 1)[0]
     package = game["package"] + ".bench"
-    for name, value in (("$package", package), ("$number", "0-TEST"), ("0.1.0-$flavor", "0-TEST"), ("$label", "TEST " + game["title"])):
+    for name, value in (("$package", package), ("$number", "0-TEST"), ("0.1.0-$flavor", "0-TEST"), ("$code", "1"), ("$label", "TEST " + game["title"])):
         manifest = manifest.replace(name, value)
     manifest = manifest.replace("<application ", '<application android:name="org.pipeknight.mobile.Pilot" ', 1)
     if "$" in manifest: raise ValueError("a value is missing in the manifest")

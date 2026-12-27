@@ -343,10 +343,10 @@ Seen on the way:
 - TOCA 3: a direction button held for 300 ms moves the YES/NO selection twice, back to where it was; 110 ms moves it once. Whether a console does the same was not compared.
 - The disc image of TOCA 2 on the test phone shows Russian menus. Its boot program is the reference one, because the app refuses any other by its SHA-256. An image with English menus has not been tried on the phone.
 
-### A card that is formatted from the start: tried, not built
+### A card that is formatted from the start: tried, then built
 
-The app could put an empty, already formatted card in place when there is none yet, before the game starts. The backend's own `scripts/mcformat.py` (MIT) makes it, 8.8 KB when packed. The game then has nothing to format, asks neither question, and every save is a single step.
-Only the Java part and one small file in the package would change; `libdriver.so` would stay the same, byte for byte. A card that is there already would not be touched.
+The app puts an empty, already formatted card in place when there is none yet, before the game starts. The backend's own `scripts/mcformat.py` (MIT) makes it, 8.8 KB when packed. The game then has nothing to format, asks neither question, and every save is a single step.
+Only the Java part and one small file in the package changed; `libdriver.so` is the same, byte for byte. A card that is there already is not touched.
 
 Tried on the server with TOCA 2, the Android sources, the software renderer and `save_first.hpp`; "left" means the app is left and then killed. After a cold start:
 
@@ -356,15 +356,42 @@ Tried on the server with TOCA 2, the Android sources, the software renderer and 
 | Formatted from the start, saved and ended | written at 3829, no question asked | there, loads |
 | Formatted from the start, left 50 fields before the save is written | written at 3829, stopped at 3830 | there, loads |
 
-Not covered: TOCA 3, because the server has only the European disc, and both games on the phone.
+TOCA 3's European disc did not get far enough on the server: this runner, built for TOCA 2, repeats an unknown system call (0x83) from the start. The phone answered the question instead.
 
-### Where the acceptance stands, 27 December, 17:40
+### The candidates of 27 December, 17:55, version 1.1.0
+
+| | TOCA Race Driver 2 | TOCA Race Driver 3 |
+|---|---|---|
+| APK, SHA-256 | `1373bc702d88589ba36c931e733157b08bf94eedeabc42449c37bcfb47be553f` | `0fa5d042fb005fb139693911670c0d57d7a835d5790738323831b7d9edb3c229` |
+| `libdriver.so`, the one of the races | `d1734f30afad28843e0e7fb081040a39abaec70716e8502f7fd4a80a6b085961` | `d50cd193750739d1141772a2992ed3f7de65a4a44df0115c6806f7ed279a505d` |
+| versionCode | 10100, before 1 | 10100, before 1 |
+
+The library was compared byte for byte with the former candidate and with the TEST app that drove the races. The signing certificates are the same. Only `AndroidManifest.xml`, `classes.dex` and the new `assets/card.bin` differ. Every packaging run tests on the PC that a card with a save, a blank one, a damaged one and an empty file stay as they are.
+
+By touch on the Xiaomi 13 Ultra, 18:24 to 18:41, 33.8 to 34.6 °C. Pictures of every step are kept locally.
+
+| | TOCA Race Driver 2 | TOCA Race Driver 3 |
+|---|---|---|
+| New installation | no question about formatting | no question about formatting |
+| Home about half a second after the button that saves, `am kill`, start again | **profile missing**: the app stopped at field 3721, before the game wrote anything | profile there, loads |
+| The same, Home one second later | stopped at field 3860, profile there, loads | not needed |
+| Former candidate 0.1.0 with a profile, 1.1.0 over it | profile there, loads | profile there, loads |
+
+**What TOCA 2 does in between.** After the button it first says that it is checking the memory card, then that it is saving. On the server the app was left 5 to 120 fields after the button: up to 70 fields (1.4 s) nothing had been written and the card stayed empty; from 90 fields (1.8 s) on the save was finished first and was whole.
+So the formatted card closes the gap between the formatting and the save, but a player who leaves during the check has no save yet. The game is only paused then: whoever comes back before Android closes the app finds it going on with the save. Ending the app in that moment loses the new profile, and nothing else.
+Closing this gap too would need a change in the library, and the races would have to be driven again.
+
+**Seen on the side.**
+- After a new installation the first tap on **Choose ISO or CHD** did nothing in three of five cases, once for six seconds; the second tap worked each time. The taps came from a script. The cause is not known.
+- While TOCA 2 finished its save in the background, the sound had 138 underruns. That lasts at most a second or two after leaving.
+
+### Where the acceptance stands, 27 December, 18:45
 
 | | TOCA Race Driver 2 | TOCA Race Driver 3 |
 |---|---|---|
 | Cold race | passed (17:15 to 17:36) | passed |
 | Warm race | passed | passed |
-| Entry point, wrong disc, restart, save, pause, update | passed, parts of it with the packages named above | passed |
+| Entry point, wrong disc, restart, save, pause, update | passed, parts of it with the packages named above; leaving during the card check loses a new profile | passed |
 | Both controller layouts | 20 of 20 steps with a virtual controller on 26 December; no real controller | the same |
 | Other phones, other Android versions | none | none |
 
