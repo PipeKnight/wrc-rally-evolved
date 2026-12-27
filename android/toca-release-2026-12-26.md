@@ -94,7 +94,7 @@ The same visit, 09:42 to 09:57:
   - With YES at "format it?" and again at "are you sure?" (NO is selected there too) the game formats, saves and says so. The program was then killed with `kill -9` about 1,900 fields after the last write. A cold start showed the profile and loaded it.
     This ran the software renderer on a PC processor. The phone still has to show the same: `phone-visit-27.sh save`.
   - A player with a new card who only presses Cross loses the profile in the same way. That is how the original game behaves with an unformatted card.
-- **A save can be lost when the app is paused.** The game thread then waits before the place that writes the card. If the game saved less than 50 fields earlier and Android ends the paused app, the file never gets that save. Read from the source, not tried.
+- **A save could be lost when the app was paused; corrected in both games** (two lines in `driver.cpp`, see [below](#the-libraries-of-27-december)). The game thread then waited before the place that writes the card. If the game had saved less than 50 fields earlier and Android ended the paused app, the file never got that save.
   Quitting with Back writes the card. The file on the storage is always a whole card, the old or the new one.
 
 **TOCA 3, 26 December:** [The cold log is incomplete and the warm run had 18 AAudio underruns](interactive/pilot/toca3-audio-2026-12-26.md). Both drives covered 25.835 km. Neither counts as a pass.
@@ -207,6 +207,37 @@ and what goes to the graphics unit with the interpreter:
 - The test runs the generated C++ on a PC processor, so it does not cover the compiler for ARM. The check on the phone does.
 - A first run reported 285 and 244 programs. It counted two known differences: the interpreter skips the flags when no program in the memory reads them, and for MAX and MINI it puts -0 below +0, where all translations,
   old and new, take the zeros as equal and keep the first operand. The console's rule for that is not known. The test now ignores such flags and gives the interpreter the translations' rule.
+
+### The libraries of 27 December
+
+Built on the server at 11:07 and 11:10 from the sources and translations of the candidates before, packaged and signed on the owner's PC. **Not final and not run on a phone yet.** Only `libdriver.so` differs from the packages before; the signing certificates are the same.
+
+| | TOCA Race Driver 2 | TOCA Race Driver 3 |
+|---|---|---|
+| New | the card is written when the app is paused | the same, and [`vector-thread.patch`](interactive/vector-thread.patch) |
+| APK | `ae19f30bbb82a06c207e6d4250edca8c83dc416b9d88eb37d3c356c6f2cdef4d` | `eaec0974109901853358d27782d1eba7a90ba5d093868174a79f310ada8b8cb0` |
+| `libdriver.so` | `257c9e0d68863dff51a273e8492b4a3962c3660d28d9749429b62896f66d1014` | `b383bc74356364d38276ab1e5de1c70a256627159ba73258fc1f58b6b1cb030e` |
+| TEST app for the races | `13a3787d…` | `eddecf6a…` |
+
+**The pause, tried on the server.** TOCA 2 with the Android sources, the game held at field 4455, between its last change of the card (4425) and the normal write (4475), at the place where the Android app waits; then `kill -9` and a cold start:
+
+| | Card file | After the cold start |
+|---|---|---|
+| Before | formatted, without the save | three empty slots |
+| With the correction | written at field 4455 | the profile is there and loads |
+
+The test calls the same function at the same place, but it is not the Android app. The phone still has to show it with Home.
+
+**What this morning's cold race of TOCA 2 still says.** It ran with `a479e414…`. [`lib-diff.py`](interactive/lib-diff.py) compares the 13.6 million instructions of both libraries, leaving out addresses that moved:
+
+- The app's field loop has two instructions more: the call that writes the card, made only while the app is paused.
+- 50 loads at the start of a memory page go through a copy in one library and not in the other. The linker does that against a fault of the Cortex-A53, and it depends on the addresses. The copies are the other 18 instructions.
+- The read-only data has the same size. 161,053 of its 5.2 million bytes differ; the order of strings and the distances in jump tables would do that, but it was not proved for each byte.
+
+So nothing that runs during a race was changed on purpose, and the cold race counts for the new library with this remark.
+
+**TOCA 3's vector thread** got three savings. Checked on a PC only: six random runs of masked PATH3 traffic give the same messages with the old and the new code ([test](interactive/test_path3_held.cpp)), and 27,135 UNPACKs follow the
+lane-by-lane rules in the new form without SSE4.1. What they gain on the phone is not measured, and TOCA 3 needs both 20-minute races again.
 
 ### The heat, 27 December
 
