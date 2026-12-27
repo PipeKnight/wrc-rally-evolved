@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Package the same game-free sources and patches as the Linux release.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "Package-macOS.sh: line $LINENO failed with $?: $BASH_COMMAND" >&2' ERR
 [[ $(uname -sm) == 'Darwin arm64' ]]
 archive=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 base=$2
@@ -53,8 +54,14 @@ codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 ln -s /Applications "$stage/distribution/Applications"
 dmg="$PWD/build/mac/$target.dmg"
-hdiutil create -quiet -volname "$base" -srcfolder "$stage/distribution" -format UDZO "$dmg"
-hdiutil attach -quiet -nobrowse -readonly -mountpoint "$stage/mount" "$dmg"
+# The tool fails at times on a busy machine, and a second attempt succeeds. Without -quiet it says why.
+for try in 1 2 3; do
+    if hdiutil create -ov -volname "$base" -srcfolder "$stage/distribution" -format UDZO "$dmg"; then break; fi
+    echo "hdiutil could not create the disk image, attempt $try of 3" >&2
+    if (( try == 3 )); then exit 1; fi
+    sleep 10
+done
+hdiutil attach -nobrowse -readonly -mountpoint "$stage/mount" "$dmg"
 trap 'hdiutil detach -quiet "$stage/mount"' EXIT
 exe="$stage/mount/$base.app/Contents/MacOS/$base"
 lipo "$exe" -verify_arch arm64
