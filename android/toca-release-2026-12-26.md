@@ -5,7 +5,7 @@ is open for both games, and neither is published before both pass.
 
 ## Candidates
 
-**The present candidates are [those of 27 December, 12:34](#the-candidates-of-27-december-1234), and [this is where they stand](#where-the-acceptance-stands-27-december-1646).** This section describes the packages of the day before.
+**The present candidates are [those of 27 December, 12:34](#the-candidates-of-27-december-1234), and [this is where they stand](#where-the-acceptance-stands-27-december-1740).** This section describes the packages of the day before.
 
 **Packaged again on 26 December, 16:51, and not final.** The owner chose the icons as the default look of the touch buttons. The owner keeps the present signing keys, one per game. [Acceptance](#the-acceptance-races) remains open, and [new libraries](#vector-programs-taken-from-the-disc) make new candidates.
 Against the packages of 15:10 (`da0ae1ce…`, `7a79efca…`) only `classes.dex` differs.
@@ -301,7 +301,19 @@ DTM race, 21 cars, 15:56 to 16:17, **driven by the TEST app `c2201cea…`, whose
 | Last three minutes, mean | 13.3 ms, 34 % left | 8.0 ms, 60 % left |
 | Heaviest 250 fields | 17.9 ms, **11 % left** (37,500 to 37,750) | 10.2 ms, 49 % left |
 
-The cold race was driven in the morning with [another library](#the-candidates-of-27-december-1234), not with the candidate's.
+### TOCA 2's cold 20-minute race with the final library, 27 December: passed
+
+The same race, fields and TEST app `c2201cea…` (library `d1734f30…`), 17:15 to 17:36. Nobody had touched the phone for 28 minutes. The [cold race of the morning](#the-acceptance-races) used [the library before](#the-candidates-of-27-december-1234); this one replaces it.
+
+| | Cold race | Limit |
+|---|---|---|
+| Battery at the start / end | 31.7 / 41.5 °C | start 34, stop at 44 |
+| Speed; slowest / fastest minute | 100.000 %; 99.990 / 100.011 % | 99.9 to 100.1 %; 99 to 101 % |
+| Sound gaps, lost sound pieces | 0, 0 | 0 |
+| Longest field in the test report; longest step of the counted clock | 22 ms; 33 ms | 100 ms |
+| Clock against the guest timer | 0.0001 % | 0.1 % |
+| Vector thread, last three minutes / heaviest 250 fields | 13.1 ms, 35 % left / 17.7 ms, 11 % left (60,750 to 61,000) | 20 ms |
+| Game thread, last three minutes / heaviest 250 fields | 7.9 ms, 60 % left / 9.4 ms, 53 % left | 20 ms |
 
 ### Both candidates by touch, 27 December, 16:17 to 16:46
 
@@ -321,7 +333,7 @@ The packages themselves, `609e5bf9…` and `febbc2ce…`, freshly installed, one
 
 - On a formatted card: the game finished the save behind the launcher. After the start the profile was there and loaded.
 - **On a new card the profile was missing, twice in two tries.** The card was whole and formatted, and the next start saved without asking again. The game formats first and saves later, and in between it leaves the card alone for longer than the 50 fields after
-  which the runtime writes the file. So the app saw a finished card and stopped. A player loses a profile that is seconds old, and only if Android ends the app before they come back. `save_first.hpp` could wait longer after a formatting; not done.
+  which the runtime writes the file. So the app saw a finished card and stopped. A player loses a profile that is seconds old, and only if Android ends the app before they come back. See [the correction](#a-card-that-is-formatted-from-the-start-tried-not-built).
 
 Seen on the way:
 
@@ -331,11 +343,26 @@ Seen on the way:
 - TOCA 3: a direction button held for 300 ms moves the YES/NO selection twice, back to where it was; 110 ms moves it once. Whether a console does the same was not compared.
 - The disc image of TOCA 2 on the test phone shows Russian menus. Its boot program is the reference one, because the app refuses any other by its SHA-256. An image with English menus has not been tried on the phone.
 
-### Where the acceptance stands, 27 December, 16:46
+### A card that is formatted from the start: tried, not built
+
+The app could put an empty, already formatted card in place when there is none yet, before the game starts. The backend's own `scripts/mcformat.py` (MIT) makes it, 8.8 KB when packed. The game then has nothing to format, asks neither question, and every save is a single step.
+Only the Java part and one small file in the package would change; `libdriver.so` would stay the same, byte for byte. A card that is there already would not be touched.
+
+Tried on the server with TOCA 2, the Android sources, the software renderer and `save_first.hpp`; "left" means the app is left and then killed. After a cold start:
+
+| Card | | Profile |
+|---|---|---|
+| Blank, both questions YES, left at field 4230 during the formatting | file written at 4300, stopped at 4301 | **missing**, as on the phone with TOCA 3 |
+| Formatted from the start, saved and ended | written at 3829, no question asked | there, loads |
+| Formatted from the start, left 50 fields before the save is written | written at 3829, stopped at 3830 | there, loads |
+
+Not covered: TOCA 3, because the server has only the European disc, and both games on the phone.
+
+### Where the acceptance stands, 27 December, 17:40
 
 | | TOCA Race Driver 2 | TOCA Race Driver 3 |
 |---|---|---|
-| Cold race | passed with `a479e414…`, **not with the candidate's library** | passed |
+| Cold race | passed (17:15 to 17:36) | passed |
 | Warm race | passed | passed |
 | Entry point, wrong disc, restart, save, pause, update | passed, parts of it with the packages named above | passed |
 | Both controller layouts | 20 of 20 steps with a virtual controller on 26 December; no real controller | the same |
