@@ -66,6 +66,28 @@ Ruled out by reading: **page size** (all load segments are aligned to 16 KiB, an
 
 **TOCA 2, 26 December:** [The converted 16-lap grid started on Android](#toca-2-the-16-lap-grid). The recording run covered 944 m and does not count towards acceptance.
 
+**TOCA 2, 27 December, new library, cold: passed.** TEST app `e49bba5a…` with the `libdriver.so` of candidate `379e18b4…`, 09:15 to 09:37, 24.6 km, no picture left out in the counted part:
+
+| | Result | Limit |
+|---|---|---|
+| Speed of the 60,000 counted fields | 99.9999 % | 99.9 to 100.1 % |
+| Slowest and fastest minute | 99.994 and 100.005 % | 99 to 101 % |
+| Longest field | 29 ms | 100 ms |
+| Clock against the guest timer | 0.0001 % | 0.1 % |
+| Underruns, lost sound | 0, 0 | 0 |
+| Battery | 29.9 to 40.7 °C | 44 °C |
+| Vector, drawing and game thread in the last minutes, mean ms per field | 12.3, 10.2, 7.7 | 20 |
+
+The phone lowered its clocks here too, to 1,401 MHz, and the game thread sat on core 7 from minute 9 on (81 to 96 % of the samples). The vector thread was there in at most 65 %, and a field has 20 ms instead of 16.7.
+**The warm race is still to be driven:** five minutes after the first one the battery had 38.2 °C, 0.2 above the limit, and the time agreed for the phone was too short for another start.
+
+The same visit, 09:42 to 09:57:
+
+- The new library against the interpreter on the phone: 434,600 sampled calls, 0 differences.
+- Candidate `379e18b4…` by touch: start screen, a file that is no disc, the other game's disc, the menus, a race minute without an underrun, quit, start again.
+- **Open: saves.** After that restart all three profile slots were empty. The menus had made a profile, and on the PC the game writes it at that moment. The app's report leaves out the runtime's lines about the memory card, so the cause is not known.
+  The next visit repeats it with `log 1`.
+
 **TOCA 3, 26 December:** [The cold log is incomplete and the warm run had 18 AAudio underruns](interactive/pilot/toca3-audio-2026-12-26.md). Both drives covered 25.835 km. Neither counts as a pass.
 
 **TOCA 3, 27 December, new library, cold: failed.** 87 underruns in one stretch of about eight seconds, 16.5 minutes into the race. See [the heat](#the-heat-27-december). The warm race was not driven.
@@ -226,8 +248,20 @@ One core has 16.7 ms per field, so the two get in each other's way and the syste
 the game's threads off core 7 (`cores 0x7f` in the plan of the TEST app). [`cool_cores.hpp`](interactive/cool_cores.hpp) holds that as a setting for the app, off by default and not in any candidate. It judges the cores by
 Linux's `cpu_capacity`; its [test](interactive/test_cool_cores.cpp) covers the choice, not the phone.
 
-**Masked UNPACKs are no large saving here.** A NEON form of the faster loop from Rumble Racing would touch 13.6 % of TOCA 2's and 15.5 % of TOCA 3's UNPACKs ([counts](stage-6-2026-12-22.md)), against two thirds in that game. In a TOCA 2 profile of
-22 December the general loop had 183 of 15,493 samples, 1.2 % of the emulation thread. Where the vector thread spends its time in these libraries has to be measured on the phone first (`profile FIELDS`).
+### Where the vector thread spends its time
+
+TOCA 2, DTM race, 4,000 fields, 27 December, 09:48, the thread's own processor time sampled on the phone (`profile 4000`, 8,522 samples). The names come from a second link of the same objects; all 7,131 exported functions
+of the candidate lie at the same addresses.
+
+| Part | Share |
+|---|---|
+| Vector programs, four of them alone 43.8 % | 51 % |
+| Reading the VIF stream and unpacking | 24 % |
+| of these, the general loop for masked UNPACKs | 6.5 % |
+| Copying in `gif::release` and `Ring::post` | 12 % |
+| Emulated thread-local storage: Android has the real one from API 29 on, the app starts at 28 | about 5 % |
+
+The profile of 22 December had suggested 1.2 % for the masked loop, in another build and for the emulation thread. For this library that is wrong.
 
 ### The TOCA 3 candidate by touch, 18:04 to 18:09
 

@@ -10,7 +10,7 @@ from audit_race import audit
 def clock_plan(route, seconds, plan):
     """Keep diagnostics unchanged. Pad the stop field for report export."""
     explicit = "clock" in plan
-    diagnostic = plan.keys() & {"record", "check", "slow", "skip", "half", "cores", "profile"}
+    diagnostic = plan.keys() & {"record", "check", "slow", "skip", "half", "cores", "profile", "log"}
     if route not in ("2l", "3") or diagnostic:
         if explicit:
             raise ValueError("clock requires 2l or 3 with default settings and no diagnostics")

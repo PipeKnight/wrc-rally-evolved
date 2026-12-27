@@ -8,7 +8,8 @@
 // the translated ones with the interpreter (stderr.txt), "slow MS" names the
 // threads that were busy in every field longer than that, "cores MASK" keeps the game's own threads on these cores (0x78: 3 to 6), which the
 // player's app does not do, "profile FIELDS" samples the vector thread from the field "drive" on and writes where it was, as offsets into
-// libdriver.so, to profile.bin. None of them is for a race that counts.
+// libdriver.so, to profile.bin, "log 1" keeps every word of the runtime in stderr.txt (the
+// app's report leaves out the memory card). None of them is for a race that counts.
 #include "../bench/drive.hpp"
 #include <algorithm>
 #include <atomic>
@@ -192,8 +193,9 @@ namespace ps2 {
     if (plan.count("skip")) frame_drop::limit = unsigned(number("skip", 0)), frame_drop::active = true;      // for a build that forgot to
     sleep(unsigned(number("wait", 0)));
     if (plan.count("record")) mkdir((folder + "vu1").c_str(), 0770), setenv("PS2_VU_RECORD", (folder + "vu1").c_str(), 1);   // vector programs without a translation
-    if (plan.count("check"))        // every 64th call of a translated program is compared with the interpreter; the words go to stderr.txt
-        if (const int f = open((folder + "stderr.txt").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0660); f >= 0) dup2(f, STDERR_FILENO), close(f), setenv("PS2_VU_CHECK", "1", 1);
+    if (plan.count("check") || plan.count("log"))
+        if (const int f = open((folder + "stderr.txt").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0660); f >= 0) dup2(f, STDERR_FILENO), close(f);
+    if (plan.count("check")) setenv("PS2_VU_CHECK", "1", 1);        // every 64th call of a translated program is compared with the interpreter; the words go to stderr.txt
     if (!plan.count("state")) return;
     std::ifstream in(folder + plan["state"], std::ios::binary);
     std::vector<char> bytes((std::istreambuf_iterator<char>(in)), {});
