@@ -46,19 +46,17 @@ and 640x480: it stands above the text of the logos, and without a usable graphic
 
 **The packaging on macOS** names the step that failed and tries the disk image three times. From the Tokyo Xtreme Racer 3 port; `scripts/test_macos_package.py`.
 
-## What the release of 1.0.0 still needs
+## The check of the finished 1.0.0 files, 27 and 28 December 2026
 
-1. Done: the version in `scripts/WrcRecomp.cs` and the README, and the [release text](RELEASE-1.0.0.md). Nothing in the program or the packages compares versions.
-2. Packages for Windows, Linux and macOS from GitHub, all of one commit, with their checksums checked.
-3. **The full update on Windows over v0.2.28 with the disc**, under Wine as far as it goes: set up v0.2.28, put a memory card, changed keys and a quick
-   save there, then run the setup of the new version. It passes when
-   - the new source folder is built and the old one is gone,
-   - the memory card, keys and settings are byte for byte the same, and the quick save still loads,
-   - the game starts, also with `--direct`, and a second setup builds nothing again.
+On Linux, with the files that were published, built from `83f8349`:
 
-   Under Wine this shows nothing about real Windows drivers. If a part cannot run there, the release text says so.
-4. **The finished EXE with the right disc and with a wrong one.** With the right disc it sets up and starts the game. A wrong or damaged image gets a clear
-   message and leaves neither a half-built folder nor a changed card.
-5. The new setup step on Windows: `easy-setup-card.log` says that a card drew the two pictures, or the setup goes on without it.
-6. The finished AppImage on Linux: setup, start in a window, direct start, and the update over v0.2.28 once more with this very file.
-7. After publishing: download the files again, compare the checksums, and check the page in RecompLauncher.
+- **Whole setup** from the tar.gz in an empty folder, 20 minutes on a busy machine; two starts after it translated nothing. The real disc is taken, the disc of WRC 4 refused.
+- **Update** with the AppImage over v0.2.28, 13 minutes: memory card, changed keys, a wheel file, a quick save and the chosen disc were byte for byte the same, and only one build was left.
+  Old keys that nobody had changed became the new ones. The quick save of v0.2.28 loads, and two pictures after it equal those of v0.2.28. The saved profile loads; with an empty card the game asks for a new one.
+- **All 39 choices of the RecompLauncher settings** started. On an empty shader cache "Quality" took 25 to 37 seconds on the busy machine until its programs were compiled; setup prepares only the default.
+- **Spain SS1 on an NVIDIA card,** with the wide camera and in 4:3: pictures looked at.
+- **The files:** the AppImage equals a package built here from the same commit, the tar.gz holds the same. The 143 files in the Windows EXE equal the commit. Under Wine its disc check takes the
+  right disc and refuses a wrong one, an empty file and a missing one. GitHub's Windows run tested the new source folders in Windows PowerShell.
+
+**Not done:** building or starting the game with the Windows EXE of this version, not even under Wine; anything on a Mac beyond GitHub's build; the French edition.
+
