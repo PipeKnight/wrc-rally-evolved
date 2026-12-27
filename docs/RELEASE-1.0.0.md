@@ -1,6 +1,6 @@
 **Happy New Year!** 🎄
 
-This is version 1.0.0 of my independent port of WRC: Rally Evolved, released on the same day as the new versions of all my other racing ports. Thank you to everyone who played, sent logs and told me what was broken. Many of the fixes in these games started with your reports.
+This is version 1.0.0 of my independent port of WRC: Rally Evolved, one of the New Year releases of all my racing ports. Thank you to everyone who played, sent logs and told me what was broken. Many of the fixes in these games started with your reports.
 
 1.0.0 doesn't mean finished. It's a new starting point, and I'll keep improving the games in the new year. Have a great 2027, and drive carefully, at least outside the game!
 
