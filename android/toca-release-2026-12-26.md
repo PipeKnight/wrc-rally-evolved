@@ -266,7 +266,19 @@ On the phone, 27 December, 11:59 to 12:09, TEST app `eddecf6a…`, the first ten
 | 7 to 10 | 1,920 MHz | 11.0 to 12.4 | 9.3 to 10.7 | 6.6 to 7.7, mostly on core 7 | 7.0 to 8.0 |
 
 About 15 % less. The vector thread ran on cores 3 to 6 in both, for 84 % or more of the samples in the morning. The ride had no sound gap, 100.00 % from the second minute on, 32.3 to 38.4 °C.
-The game thread needs 9 to 12 ms there instead of 8 to 9 on core 7. **The second ride, with the cores as the system chooses them, is missing:** the phone left USB at 12:19. So nothing is shown yet for or against keeping the threads off core 7, and both 20-minute races are still to be driven.
+The game thread needs 9 to 12 ms there instead of 8 to 9 on core 7. 
+**With and without core 7.** The second ride, 12:46 to 12:56, same TEST app and fields, cores as the system chooses them: no sound gap, 100.00 % from the second minute on, 33.9 to 39.5 °C. It started 1.6 °C warmer, so the rides are compared at the same battery temperature:
+
+| Battery | Off core 7: game / vector | Free choice: game / vector | Slowest thread, mean: off core 7 / free |
+|---|---|---|---|
+| 36 °C | 10.5 / 9.1 ms | 8.9 / 9.4 ms | 10.5 / 9.6 ms |
+| 37 °C | 11.1 / 9.9 | 8.8 / 10.0 | 11.1 / 10.0 |
+| 38 °C | 11.0 / 9.6 | 8.9 / 10.4 | 11.0 / 10.4 |
+| 39 °C | not reached | 9.2 / 10.8 | – / 10.8 |
+
+Keeping the threads off core 7 gives the vector thread a little and takes more from the game thread, of the 16.7 ms a field has. **The library stays as it is.** One ride each way, 7 to 14 samples per line; whether avoiding core 7 heats the phone more slowly cannot be told from two different starts.
+
+The highest reading of either thread in the second ride was 12.4 ms. That is ten minutes; the 20-minute races are still to be driven, and the morning's failure came in minute 17.
 
 ### The heat, 27 December
 
