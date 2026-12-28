@@ -1,0 +1,218 @@
+Move the textures to ordinary memory as well when uploads are slow (Linux, Vulkan)
+
+speed-29-host-uploads changed over the large uploads only. The textures and other small writes still went through wgpu's own way, so with a lost
+memory type each of them stayed slow, and slow textures alone never led to the changeover. Now both are counted and both change over. The pieces go
+through one buffer in the computer's memory and keep their order. PS2_TEST_SLOW_TEXTURES=N[,K] slows the textures from the N-th on. The log counts the
+textures by themselves. This is the form that Racing Battle and the other racing games already use.
+
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+index 814cbbb..c2eca47 100644
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -963,6 +963,11 @@ struct CacheEntry {
+ };
+ 
+ WGPUBuffer g_cache = nullptr;
++namespace host_uploads {
++bool later(WGPUBuffer to, std::uint64_t offset, const void *from, std::uint64_t size);
++void send();
++void texture_written(double bytes, std::chrono::steady_clock::time_point start);
++}  // namespace host_uploads
+ std::vector<std::uint32_t> g_cache_copy;
+ std::deque<CacheEntry> g_cache_ring;
+ std::unordered_multimap<std::uint64_t, CacheEntry *> g_cache_index;
+@@ -1034,8 +1039,13 @@ bool cache_insert(std::uint64_t key, const std::uint8_t *bytes, std::size_t n, s
+     to[words - 1] = 0;
+     to[words - 2] = 0;
+     std::memcpy(to, bytes, n);
+-    post::drain();
+-    wt::write(g_queue, g_cache, static_cast<std::uint64_t>(offset) * 4, to, static_cast<std::uint64_t>(words) * 4);
++    if (!host_uploads::later(g_cache, static_cast<std::uint64_t>(offset) * 4, to, static_cast<std::uint64_t>(words) * 4)) {
++        post::drain();
++        host_uploads::send();  // earlier bytes for the same place go first
++        const auto start = std::chrono::steady_clock::now();
++        wt::write(g_queue, g_cache, static_cast<std::uint64_t>(offset) * 4, to, static_cast<std::uint64_t>(words) * 4);
++        host_uploads::texture_written(static_cast<double>(words) * 4, start);
++    }
+     g_cache_ring.push_back({key, offset, words, n, g_serial, ++g_cache_uids});
+     g_cache_uid = g_cache_uids;
+     g_cache_index.emplace(key, &g_cache_ring.back());
+@@ -3590,11 +3600,14 @@ struct Piece {
+     std::atomic<bool> pending{false};          // waits for the chip to finish reading, then for the mapping
+ };
+ constexpr std::size_t kPieces = 6;
+-bool g_ready = false;                          // the device can do it (set when it is opened)
++struct Pieces { Piece of[kPieces]; };
++std::atomic<bool> g_ready{false};                        // the device can do it (set when it is opened)
+ std::atomic<bool> g_on{false};                 // uploads go this way
+ std::atomic<std::uint64_t> g_jobs{0}, g_bytes{0}, g_direct{0};  // for stats(): uploads made here, their bytes, and those that took the old way
+-SlowUploads g_slow;                            // of the submit thread
+-Piece *g_pieces = nullptr;                     // never freed: the submit thread may run until the program ends
++SlowUploads g_slow, g_slow_textures;           // of the submit thread and of the drawing thread
++Pieces *g_pieces = nullptr;                    // of the submit thread. Never freed: it may run until the program ends
++Pieces *g_later_pieces = nullptr;              // of the drawing thread, for later()
++std::atomic<std::uint64_t> g_later{0}, g_later_bytes{0}, g_later_direct{0}, g_later_full{0};  // for stats(): the same for later(), and pieces that filled up within a picture
+ 
+ void map(Piece &p) {
+     p.at = nullptr;
+@@ -3611,13 +3624,13 @@ void map(Piece &p) {
+ }
+ 
+ // A mapped piece with room for `size` bytes, or nullptr when there is none (the caller then writes as before).
+-Piece *take(std::uint64_t size) {
++Piece *take(Pieces *&pieces, std::uint64_t size) {
+     if (!g_on) return nullptr;
+-    if (!g_pieces) g_pieces = new Piece[kPieces];
++    if (!pieces) pieces = new Pieces;
+     for (int round = 0; round < 3; ++round) {
+         Piece *idle = nullptr;
+         for (std::size_t i = 0; i < kPieces; ++i) {
+-            Piece &p = g_pieces[i];
++            Piece &p = pieces->of[i];
+             if (p.pending) continue;
+             if (p.at && p.size >= size) return &p;
+             if (!idle || !p.buffer) idle = &p;
+@@ -3639,7 +3652,7 @@ struct Part { WGPUBuffer to; std::uint64_t offset; const void *from; std::uint64
+ WGPUCommandBuffer copy(const Part *parts, std::size_t count, Piece *&piece) {
+     std::uint64_t size = 0;
+     for (std::size_t i = 0; i < count; ++i) size += parts[i].size;
+-    piece = size ? take(size) : nullptr;
++    piece = size ? take(g_pieces, size) : nullptr;
+     if (!piece) {
+         if (size) ++g_direct;
+         return nullptr;
+@@ -3663,6 +3676,83 @@ WGPUCommandBuffer copy(const Part *parts, std::size_t count, Piece *&piece) {
+     wgpuCommandEncoderRelease(enc);
+     return cmd;
+ }
++
++// Times one upload that went the usual way and changes over when they have become too slow. Each thread judges its own: the time
++// one of them loses is only a gap for the other. PS2_TEST_SLOW_UPLOADS=N[,K] (submit thread) and PS2_TEST_SLOW_TEXTURES=N[,K] (drawing thread) slow the
++// uploads from the N-th on (every K-th of them) to the 2.3 MB/s of the fault, to test the change without it.
++struct Watch {
++    SlowUploads &slow;
++    const char *what, *variable;
++    long test = 0, every = 1, count = 0;
++    bool asked = false, first = true;
++    std::chrono::steady_clock::time_point last{};
++
++    void add(double bytes, std::chrono::steady_clock::time_point start) {
++        if (first) {
++            const char *v = std::getenv(variable);
++            asked = v && std::sscanf(v, "%ld,%ld", &test, &every) >= 1 && every > 0;
++            last = start;
++            first = false;
++        }
++        if (asked && ++count >= test && count % every == 0) std::this_thread::sleep_for(std::chrono::duration<double>(bytes / 2.3e6));
++        const auto end = std::chrono::steady_clock::now();
++        const double took = std::chrono::duration<double>(end - start).count(), before = std::chrono::duration<double>(start - last).count();
++        last = end;
++        if (!g_ready || g_on || !slow.add(bytes, took, before)) return;
++        g_on = true;
++        const bool row = slow.uploads >= 2 && slow.lost >= 0.25;
++        std::fprintf(stderr, "[gpu] %ld %s %s lost %.0f ms, the last one with %.2f MB in %.0f ms: from now on uploads go through ordinary memory\n",
++                     row ? slow.uploads : slow.slow, what, row ? "in a row" : "within a second", (row ? slow.lost : slow.spread) * 1e3, bytes / 1e6, took * 1e3);
++    }
++};
++Watch g_watch{g_slow, "uploads", "PS2_TEST_SLOW_UPLOADS"}, g_watch_textures{g_slow_textures, "texture uploads", "PS2_TEST_SLOW_TEXTURES"};
++void texture_written(double bytes, std::chrono::steady_clock::time_point start) { g_watch_textures.add(bytes, start); }
++
++// The drawing thread's own writes, in effect the textures that come with the game's image uploads. Left on the usual way they kept a race at 8 to 12 pictures a
++// second after the change, against 90. later() keeps the bytes in a piece, send() copies them to their buffers. submit() calls it after the last job has
++// reached the queue and before its own commands, which is where wgpuQueueWriteBuffer would have put them. Only for buffers that nothing but submit()'s commands
++// reads and that stay until the program ends. False when the bytes have to go the usual way (then call send() first).
++struct Later { WGPUBuffer to; std::uint64_t offset, at, size; };
++std::vector<Later> g_later_parts;
++Piece *g_later_piece = nullptr;
++std::uint64_t g_later_used = 0;
++
++void send() {
++    if (!g_later_piece) return;
++    wgpuBufferUnmap(g_later_piece->buffer);
++    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
++    for (const Later &l : g_later_parts) wgpuCommandEncoderCopyBufferToBuffer(enc, g_later_piece->buffer, l.at, l.to, l.offset, l.size);
++    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
++    wgpuQueueSubmit(g_queue, 1, &cmd);
++    wgpuCommandBufferRelease(cmd);
++    wgpuCommandEncoderRelease(enc);
++    map(*g_later_piece);
++    g_later_piece = nullptr;
++    g_later_parts.clear();
++}
++
++bool later(WGPUBuffer to, std::uint64_t offset, const void *from, std::uint64_t size) {
++    if (!g_on || !size) return false;
++    if (g_later_piece && g_later_used + size > g_later_piece->size) {
++        ++g_later_full;
++        post::drain();
++        send();
++    }
++    if (!g_later_piece) {
++        g_later_piece = take(g_later_pieces, size);
++        g_later_used = 0;
++        if (!g_later_piece) {
++            ++g_later_direct;
++            return false;
++        }
++    }
++    std::memcpy(g_later_piece->at + g_later_used, from, size);
++    g_later_parts.push_back({to, offset, g_later_used, size});
++    g_later_used += size;
++    ++g_later;
++    g_later_bytes += size;
++    return true;
++}
+ }  // namespace host_uploads
+ 
+ namespace post {
+@@ -3685,23 +3775,7 @@ void run(Job &j) {
+         wgpuQueueWriteBuffer(g_queue, j.data, 0, j.arena.data(), j.arena.size() * 4);
+         if (j.shape_words) wgpuQueueWriteBuffer(g_queue, j.data, j.arena.size() * 4, j.shapes.data(), j.shape_words * 4);
+         wgpuQueueWriteBuffer(g_queue, j.params, 0, j.records.data(), j.records.size() * kParamStride);
+-        const double bytes = static_cast<double>((j.arena.size() + j.shape_words) * 4 + j.records.size() * kParamStride);
+-        // PS2_TEST_SLOW_UPLOADS=N[,K] slows the uploads from the N-th on (every K-th of them) to the 2.3 MB/s of the fault, to test the change without it.
+-        static long test = 0, every = 1;
+-        static const bool asked = std::getenv("PS2_TEST_SLOW_UPLOADS") && std::sscanf(std::getenv("PS2_TEST_SLOW_UPLOADS"), "%ld,%ld", &test, &every) >= 1 && every > 0;
+-        static long count = 0;
+-        if (asked && ++count >= test && count % every == 0) std::this_thread::sleep_for(std::chrono::duration<double>(bytes / 2.3e6));
+-        const auto end = std::chrono::steady_clock::now();
+-        static auto last = start;
+-        const double took = std::chrono::duration<double>(end - start).count(), before = std::chrono::duration<double>(start - last).count();
+-        last = end;
+-        SlowUploads &slow = host_uploads::g_slow;
+-        if (host_uploads::g_ready && !host_uploads::g_on && slow.add(bytes, took, before)) {
+-            host_uploads::g_on = true;
+-            const bool row = slow.uploads >= 2 && slow.lost >= 0.25;
+-            std::fprintf(stderr, "[gpu] %ld uploads %s lost %.0f ms, the last one with %.2f MB in %.0f ms: from now on uploads go through ordinary memory\n",
+-                         row ? slow.uploads : slow.slow, row ? "in a row" : "within a second", (row ? slow.lost : slow.spread) * 1e3, bytes / 1e6, took * 1e3);
+-        }
++        host_uploads::g_watch.add(static_cast<double>((j.arena.size() + j.shape_words) * 4 + j.records.size() * kParamStride), start);
+     }
+     WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(j.enc, nullptr);
+     if (copies) {
+@@ -4112,6 +4186,7 @@ void submit(WGPUTextureView present_view = nullptr, ReadbackCopy *copy) {
+         return;
+     }
+     post::drain();  // the last hand-over is submitted (and its picture presented) before anything of this one reaches the queue
++    host_uploads::send();
+     finish_tiles(true);  // the helper's lists go into the arena before it is measured, copied or uploaded
+     place_shapes();
+     if (g_bench.capturing) bench_capture();
+@@ -6963,11 +7038,15 @@ void stats() {
+     std::fprintf(stderr, "[gpu] %llu submits, dispatches:", static_cast<unsigned long long>(g_submits));
+     for (int i = 0; i < kPipelines; ++i) std::fprintf(stderr, " %s %llu", kEntryPoints[i], static_cast<unsigned long long>(g_dispatches[i]));
+     std::fprintf(stderr, "\n");
++    if (host_uploads::g_later)
++        std::fprintf(stderr, "[gpu] texture uploads: %llu through ordinary memory (%.1f KB each), %llu directly since, %llu pieces filled up\n", static_cast<unsigned long long>(host_uploads::g_later),
++                     static_cast<double>(host_uploads::g_later_bytes) / 1e3 / static_cast<double>(host_uploads::g_later), static_cast<unsigned long long>(host_uploads::g_later_direct),
++                     static_cast<unsigned long long>(host_uploads::g_later_full));
+     if (host_uploads::g_jobs)
+         std::fprintf(stderr, "[gpu] uploads: %llu through ordinary memory (%.1f MB each), %llu directly\n", static_cast<unsigned long long>(host_uploads::g_jobs),
+                      host_uploads::g_jobs ? static_cast<double>(host_uploads::g_bytes) / 1e6 / static_cast<double>(host_uploads::g_jobs) : 0.0, static_cast<unsigned long long>(host_uploads::g_direct));
+-    else if (host_uploads::g_slow.most > 0)
+-        std::fprintf(stderr, "[gpu] uploads: slow ones came to %.0f of the 250 ms that change the way\n", host_uploads::g_slow.most * 1e3);
++    else if (host_uploads::g_slow.most > 0 || host_uploads::g_slow_textures.most > 0)
++        std::fprintf(stderr, "[gpu] uploads: slow ones came to %.0f of the 250 ms that change the way\n", std::max(host_uploads::g_slow.most, host_uploads::g_slow_textures.most) * 1e3);
+     std::fprintf(stderr, "[gpu] mipmaps: %llu setups (%llu shapes) read levels above 0, %llu setups (%llu shapes) only pick the filter per pixel\n",
+                  static_cast<unsigned long long>(g_mip_setups), static_cast<unsigned long long>(g_mip_shapes), static_cast<unsigned long long>(g_filter_setups),
+                  static_cast<unsigned long long>(g_filter_shapes));

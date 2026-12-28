@@ -2,6 +2,18 @@
 
 Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slow-stages.md).
 
+## After 1.0.1 · Not released yet
+
+**Slow textures.** `patches/speed-51-textures-ordinary-memory.patch` brings `host-uploads` to the form that WRC 3, WRC 4 and other ports already use. In 1.0.1 only the large
+uploads change over to ordinary memory when an NVIDIA card on Linux becomes extremely slow; now the textures are watched and change over too. Tested with textures slowed on purpose,
+on a busy machine with an NVIDIA card under Vulkan:
+
+- In the race the log showed the changeover of the textures and of the other uploads. 1.0.1 does not notice slow textures alone.
+- 15 pictures of the race with the changeover are the same as 15 of 1.0.1.
+- The start takes about as long with slow textures as without them, in 1.0.1 too (27.5 and 26.5 s). At the start the delays stay below the limit, so nothing changes over there.
+
+Not covered: the real fault, which was only imitated; textures much slower than the imitated ones; an update over 1.0.1.
+
 ## 28 December 2026 · Version 1.0.1
 
 A player on Windows waited minutes behind a black window with 1.0.0. The game built the shaders of four resolutions before its first picture. Under
