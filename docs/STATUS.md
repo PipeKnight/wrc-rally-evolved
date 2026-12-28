@@ -2,6 +2,19 @@
 
 Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slow-stages.md).
 
+## 28 December 2026 · Version 1.0.1
+
+A player on Windows waited minutes behind a black window with 1.0.0. The game built the shaders of four resolutions before its first picture. Under
+Direct3D 12 they first go through Microsoft's DXC or, without it, the old FXC of Windows. Nothing keeps that result, so the step of the setup
+cannot save this part. In logs from players one resolution took 0.8 to 5.8 s with DXC and 12 to 14 s with FXC.
+
+| Change | Tested | Not tested |
+| --- | --- | --- |
+| Only the chosen resolution is prepared before the first picture, the others in the background; a note in the window | Linux, NVIDIA card, Vulkan, a busy machine, eight starts each. Empty shader cache: first picture after 8.9 s (median) instead of 32.6 s, with the note on the screen. Filled cache: 1.9 s, before 2.1 s. In a paused stage a switch to 3× and back to 1×, with the background work finished and in the middle of it: the same picture as in 1.0.0 except for the pulsing mark of the menu. `ps2padtest` | A real Windows PC, a Mac |
+| Without DXC, Vulkan comes before FXC | Under Wine with Microsoft's FXC, 1.0.0's order had not one of the four resolutions ready after 280 s. The new order is only compiled so far; its test on Windows is `scripts/Test-GraphicsStart.ps1` | A real Windows PC |
+| DXC: a second way to download it, a clear message, once more in the background at a start | `scripts/test_shader_compiler.py` | A real failed download on Windows |
+| The shader step of the setup counts as done only when it worked | `scripts/test_warm_card.py` | |
+
 ## 27 December 2026 · Version 1.0.0
 
 What is new since v0.2.28, and what it was tested with:
@@ -12,7 +25,7 @@ What is new since v0.2.28, and what it was tested with:
 | A controller that comes back gets its old port | The same test. In Spain SS1 the game stops with its own message when the controller is pulled out, and goes on afterwards | Real controllers |
 | Full screen on Linux without a window manager | `ps2fullscreentest` | |
 | Source folders named after their patches | Linux: setup with the disc over the folder of v0.2.28, two direct starts, a second setup. Windows PowerShell 5.1: `scripts/Test-WindowsUpdate.ps1`, without a disc | A whole update on Windows; a setup on a Mac |
-| Setup fills the graphics driver's shader cache | Linux, NVIDIA card: first picture after 2.2 to 2.7 s instead of 17 s or more; the setup goes on without a card | Windows, Mac, AMD, Intel; an update of the driver |
+| Setup fills the graphics driver's shader cache | Linux, NVIDIA card: first picture after 2.2 to 2.7 s instead of 17 s or more; the setup goes on without a card. **Does not cover Direct3D 12's compiler, see 1.0.1** | Windows, Mac, AMD, Intel; an update of the driver |
 
 **Fast opening** (F1, RecompLauncher, `--fast-opening`; off by default). The game shows logos for 985 frames and takes no button there. With the setting it
 runs them without a speed limit and without sound. Measured on Linux with an NVIDIA card, four starts each: 3.3 to 4.7 s to the language choice instead of
