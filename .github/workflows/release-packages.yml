@@ -189,17 +189,20 @@ jobs:
         run: |
           brew install bash coreutils gnu-sed ninja sdl2 pkgconf
           echo /opt/homebrew/bin >> "$GITHUB_PATH"
-      - name: Build, sign and mount the Apple Silicon disk image
+      - name: Build and test the Apple Silicon disk image and RecompLauncher ZIP
         run: /opt/homebrew/bin/bash scripts/Package-macOS.sh build/input/*.tar.gz WrcRecomp
-      - name: Attest the disk image
+      - name: Attest the disk image and RecompLauncher ZIP
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
-          subject-path: build/mac/*.dmg
+          subject-path: |
+            build/mac/*.dmg
+            build/mac/*.zip
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: macos-release
           path: |
             build/mac/*.dmg
+            build/mac/*.zip
             build/mac/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
