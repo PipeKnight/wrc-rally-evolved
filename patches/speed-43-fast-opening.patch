@@ -1,0 +1,218 @@
+A fast opening: the logos before the first menu run by as fast as the computer can
+
+Some games show their logos for 20 seconds and take no button there. With this setting the game runs from power-on to the first picture that waits for
+the player without a speed limit and without sound, and at normal speed from there. The game does the same work in every frame, only the waiting between
+the frames is left out, so its state and its saves afterwards are the same.
+
+Off by default: "Fast opening" in the quick menu writes fast_opening = on into keys.ini for the next start; PS2_FAST_OPENING=0 or 1 decides instead of it.
+A port sets PS2_OPENING_FRAMES to the number of frames its game needs for the logos; without it nothing changes. It happens once in a run.
+
+Test: ps2padtest reads and writes the line of keys.ini.
+
+diff --git a/host/keymap.cpp b/host/keymap.cpp
+--- a/host/keymap.cpp
++++ b/host/keymap.cpp
+@@ -172,6 +172,8 @@ std::string with_headroom(const std::string &text, int db) {
+     return with_line(text, "mixheadroomdb", "mix_headroom_db = " + std::to_string(db));
+ }
+ 
++std::string with_fast_opening(const std::string &text, bool on) { return with_line(text, "fastopening", std::string("fast_opening = ") + (on ? "on" : "off")); }
++
+ bool is_reserved(int input) {
+     return input == SDL_SCANCODE_F1 || input == SDL_SCANCODE_F2 || input == SDL_SCANCODE_F5 || input == SDL_SCANCODE_F8 || input == SDL_SCANCODE_F9 || input == SDL_SCANCODE_F11;
+ }
+@@ -319,6 +321,11 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
+             else bad("scale is 1, 2, 3 or 4, ignored");
+             continue;
+         }
++        if (name == "fastopening") {
++            if (value == "on" || value == "off") config.fast_opening = value == "on";
++            else bad("fast_opening is on or off, ignored");
++            continue;
++        }
+         if (name == "mixheadroomdb") {
+             int found = -1;
+             for (int db = 0; db <= 12; db += 3)
+diff --git a/host/keymap.hpp b/host/keymap.hpp
+--- a/host/keymap.hpp
++++ b/host/keymap.hpp
+@@ -54,6 +54,7 @@ struct Config {
+     int look = -1;             // the picture look (F2) written in keys.ini, -1 when the file has no 'look' line
+     int scale = 0;             // the inner resolution (1 to 4 times the console's) used at the next start, 0 when the file has no 'scale' line
+     int headroom_db = 0;
++    bool fast_opening = false;  // the logos before the first menu run as fast as the computer can, without sound; used at the next start
+     int sharp_2d = -1;         // how upscaled 2D art is filtered (0 soft, 1 sharp, 2 sharpest) at the next start, -1 when the file has no line
+     std::string pace;          // the picture pace ('30', '60', 'off', ...; ps2/pace.hpp) used at the next start, "" when the file has no 'pace' line
+ };
+@@ -69,6 +70,7 @@ std::string with_look(const std::string &file_text, int look);
+ std::string with_scale(const std::string &file_text, int scale);
+ // the same for the 'sharp_2d' line (the quick menu's 2D art filter, used when the game starts the next time)
+ std::string with_headroom(const std::string &text, int db);
++std::string with_fast_opening(const std::string &text, bool on);
+ std::string with_sharp_2d(const std::string &file_text, int sharp);
+ const char *sharp_2d_word(int sharp);  // "soft", "sharp", "sharpest"
+ 
+diff --git a/host/pad_test.cpp b/host/pad_test.cpp
+--- a/host/pad_test.cpp
++++ b/host/pad_test.cpp
+@@ -14,6 +14,7 @@
+ #include <SDL.h>
+ #include "ps2/os.hpp"
+ #include "wheel.hpp"
++#include "keymap.hpp"
+ #include "pad_ports.hpp"
+ 
+ #include <algorithm>
+@@ -561,6 +562,23 @@ int test_list(const std::string &path) {
+     return g_failed ? 1 : 0;
+ }
+ 
++// the quick menu's "Fast opening" as a line of keys.ini
++void test_opening_line() {
++    const auto read = [](const std::string &text, std::size_t complaints) {
++        keymap::Config config;
++        std::vector<std::string> problems;
++        keymap::parse(text, config, problems);
++        check(problems.size() == complaints, "keys.ini with %zu complaints: %s", problems.size(), text.c_str());
++        return config.fast_opening;
++    };
++    const std::string before = "mix_headroom_db = 3\n";
++    const std::string on = keymap::with_fast_opening(before, true), off = keymap::with_fast_opening(on, false);
++    check(!read("", 0) && !read(before, 0), "the opening runs as usual unless the player asks");
++    check(read(on, 0) && on.find("mix_headroom_db = 3") != std::string::npos, "the menu switches it on and keeps the other lines");
++    check(!read(off, 0) && off.find("fast_opening") == off.rfind("fast_opening"), "and off again, in the same line");
++    check(!read("fast_opening = perhaps\n", 1), "another word is reported and changes nothing");
++}
++
+ int main() {
+     std::setvbuf(stdout, nullptr, _IONBF, 0);
+     SDL_SetMainReady();
+@@ -812,6 +830,7 @@ int main() {
+         test_unknown_pads(profile.empty() || profile == "classic");
+     }
+     test_ports();
++    test_opening_line();
+     std::printf("pad test: %d checks, %d failed\n", g_checks, g_failed);
+     SDL_Quit();
+     return g_failed ? 1 : 0;
+diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
+--- a/host/quickmenu.cpp
++++ b/host/quickmenu.cpp
+@@ -107,11 +107,11 @@ constexpr const char *kFont[95] = {
+     "..... ..... .#... #.#.# ...#. ..... ..... .....",  // ~
+ };
+ 
+-constexpr int kEntries = 12;
++constexpr int kEntries = 13;
+ constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,       Command::load, Command::look,        Command::scale,
+-                                         Command::sharp_2d, Command::reset_picture, Command::fullscreen, Command::headroom, Command::keys, Command::change_keys, Command::quit};
++                                         Command::sharp_2d, Command::reset_picture, Command::fullscreen, Command::headroom, Command::fast_opening, Command::keys, Command::change_keys, Command::quit};
+ // the program's key for the same thing, shown dim at the right end of the entry
+-constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "F11", "", "", "", ""};
++constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "F11", "", "", "", "", ""};
+ constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
+ constexpr int kKeysPageChars = 58;
+ 
+@@ -159,6 +159,9 @@ std::string entry_text(int i, const Values &v, bool quit_armed, bool confirm_pic
+     case Command::reset_picture: return confirm_picture ? "Reset filters?  Enter / Cross again" : "Reset picture filters";
+     case Command::fullscreen: return std::string("Full screen: ") + (v.fullscreen ? "on" : "off");
+     case Command::headroom: return "Mix headroom:  < " + std::to_string(v.headroom_db) + " dB >";
++    case Command::fast_opening:
++        if (v.fast_opening_locked) return std::string("Fast opening: ") + (v.fast_opening ? "on" : "off") + " (set by the launcher)";
++        return std::string("Fast opening:  < ") + (v.fast_opening ? "on" : "off") + " >";
+     case Command::keys: return "Show keys";
+     case Command::change_keys: return "Change keys";
+     case Command::quit: return quit_armed ? "Really quit?  Enter / Cross again" : "Quit the game";
+@@ -273,7 +276,7 @@ Command Menu::choose() {
+ Command Menu::side() const {
+     if (page_ == Page::keys) return Command::none;
+     const Command c = kCommands[selected_];
+-    return c == Command::look || c == Command::scale || c == Command::sharp_2d || c == Command::fullscreen || c == Command::headroom ? c : Command::none;
++    return c == Command::look || c == Command::scale || c == Command::sharp_2d || c == Command::fullscreen || c == Command::headroom || c == Command::fast_opening ? c : Command::none;
+ }
+ 
+ bool Menu::select_at(int x, int y) {
+diff --git a/host/quickmenu.hpp b/host/quickmenu.hpp
+--- a/host/quickmenu.hpp
++++ b/host/quickmenu.hpp
+@@ -13,7 +13,7 @@
+ namespace quickmenu {
+ 
+ enum class Command {
+-    none, resume, save, load, look, scale, sharp_2d, reset_picture, fullscreen, headroom, keys, quit,
++    none, resume, save, load, look, scale, sharp_2d, reset_picture, fullscreen, headroom, fast_opening, keys, quit,
+     change_keys,   // the main menu's entry that opens the keys page (the menu switches page by itself)
+     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
+     pad_swap, pad_defaults,
+@@ -30,6 +30,8 @@ struct Values {
+     int sharp_now = 1, sharp_next = 1;  // the 2D art filter (0 soft, 1 sharp, 2 sharpest): this run's, and keys.ini's for the next start
+     bool sharp_locked = false;  // PS2_SHARP_2D is set
+     int headroom_db = 0;
++    bool fast_opening = false;  // keys.ini's, for the next start
++    bool fast_opening_locked = false;  // PS2_FAST_OPENING is set
+     bool fullscreen = false;
+     // the keys page: one row per button (label and its keys, in the order of keys.ini) and a message line (what the last change did)
+     struct KeyRow {
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1083,6 +1083,9 @@ void menu_paint(bool show_again = true) {
+         v.sharp_next = g_sharp_next;
+         v.sharp_locked = g_sharp_locked;
+         v.headroom_db = g_keys.headroom_db;
++        const std::string opening = ps2::os::env("PS2_FAST_OPENING");
++        v.fast_opening_locked = !opening.empty();
++        v.fast_opening = opening.empty() ? g_keys.fast_opening : opening != "0";
+     v.fullscreen = fullscreen::is_on(g_window);
+         if (g_menu.on_keys_page()) {
+             for (int a = 0; a < keymap::kChangeableCount; ++a) v.key_rows.push_back({keymap::action_label(a), keymap::keys_text(g_keys, a)});
+@@ -1335,6 +1338,15 @@ void menu_command(quickmenu::Command c, int step) {
+         rewrite_keys_file([](const std::string &text) { return keymap::with_headroom(text, g_keys.headroom_db); }, "mix headroom");
+         set_notice(g_keys.headroom_db ? "Quieter mix to protect loud peaks" : "Original mix volume");
+         break;
++    case Command::fast_opening:
++        if (!ps2::os::env("PS2_FAST_OPENING").empty()) {
++            set_notice("The launcher's setting decides about the opening");
++            break;
++        }
++        g_keys.fast_opening = !g_keys.fast_opening;
++        rewrite_keys_file([](const std::string &text) { return keymap::with_fast_opening(text, g_keys.fast_opening); }, "fast opening");
++        set_notice(g_keys.fast_opening ? "The next start runs quickly through the logos" : "The next start shows the logos as usual");
++        break;
+     case Command::change_keys: g_key_note.clear(); break;  // (the menu has switched to its keys page)
+     case Command::key_edit: g_key_note.clear(); break;     // (the highlighted line waits for a key now)
+     case Command::ports_swap: {
+@@ -1817,7 +1829,33 @@ void wait_until(std::uint64_t target) {
+     }
+ }
+ 
++// Fast opening: from power-on to the first picture that waits for the player the game runs without a speed limit and without sound. The game does
++// the same work in every one of its frames, only the waiting between them is left out. PS2_OPENING_FRAMES=<n> is that number of frames, which a
++// port knows for its game; without it, and unless the player asks for it (fast_opening in keys.ini or PS2_FAST_OPENING=1), nothing changes.
++// It happens once in a run: a state that is loaded later runs at normal speed, whatever frame it is from.
++bool opening_fast() {
++    static const std::uint64_t end = [] {
++        const std::string ask = ps2::os::env("PS2_FAST_OPENING");
++        return (ask.empty() ? g_keys.fast_opening : ask != "0") ? std::strtoull(ps2::os::env("PS2_OPENING_FRAMES").c_str(), nullptr, 10) : 0ull;
++    }();
++    static bool running = false, over = false;
++    static double since = 0.0;
++    if (over) return false;
++    const bool fast = ps2::frames_run() < end;
++    over = !fast;
++    if (fast != running) {
++        running = fast;
++        if (fast) since = audio_seconds();
++        else std::fprintf(stderr, "[pace] fast opening: normal speed from frame %llu on, after %.1f s\n", static_cast<unsigned long long>(ps2::frames_run()), audio_seconds() - since);
++        if (g_audio) SDL_PauseAudioDevice(g_audio, 1), g_audio_start_frames = 6;  // it starts again with a few frames of sound in hand
++        g_last = 0;
++    }
++    if (fast && g_pipe) g_pipe->flush();
++    return fast;
++}
++
+ void pace() {
++    if (opening_fast()) return;
+     // The first blocking readback can land after five frames. Keep the first
+     // samples queued until that present returns, then resume normal pacing.
+     // Always release before the queue can reach the clock pacing ceiling.

@@ -35,7 +35,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = 'ead305f033643cf9d3239cf90acc2fb676a5052e'
-$runnerRevision = 'gs-native32-42'
+$runnerRevision = 'gs-native32-43'
 $backend = Join-Path $setup "ps2-native-recomp-$backendRevision-95cb27a4d86e"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
@@ -106,7 +106,13 @@ try {
                 [IO.Directory]::Move($Target, $saved)
                 Write-Warning "Preserved the incomplete backend in $saved"
             }
-            [IO.Directory]::Move($candidate, $Target)
+            # A virus scanner can hold new files briefly.
+            for ($attempt = 1; ; $attempt++) {
+                try { [IO.Directory]::Move($candidate, $Target); break }
+                catch [IO.IOException] { if ($attempt -ge 10) { throw } }
+                catch [UnauthorizedAccessException] { if ($attempt -ge 10) { throw } }
+                Start-Sleep -Milliseconds 500
+            }
         } finally {
             # Only this invocation's private staging directory is disposable.
             if ([IO.Directory]::Exists($stage) -and [IO.Path]::GetDirectoryName($stage) -eq $parent) {
@@ -150,7 +156,7 @@ try {
     $env:PS2_JOBS = [string]$Jobs
     & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_EE_INTERACTIVE', 'PS2_VU_LIVE_DRAIN', 'PS2_LANGUAGE',
         'PS2_SCALE', 'PS2_ROAD_AF', 'PS2_ROAD_COVERAGE', 'PS2_ROAD_MIPS', 'PS2_MIP_FILTER', 'PS2_PREWARM_ULTRA', 'PS2_INTERP_RANGE', 'PS2_TILE_THREAD', 'PS2_GPU_SUBMIT_THREAD', 'PS2_GPU_LOW_POWER', 'PS2_PAD_PROFILE',
-        'PS2_WHEEL_FFB', 'PS2_WHEEL_FFB_INVERT',
+        'PS2_WHEEL_FFB', 'PS2_WHEEL_FFB_INVERT', 'PS2_FAST_OPENING', 'PS2_OPENING_FRAMES', 'PS2_START_HINT', 'PS2_LOOK',
         'PS2_GS_NATIVE32', 'PS2_GS_NATIVE_TRIANGLES', 'PS2_GS_DECODE_SPRITE', 'PS2_GS_TILE_BOUNDS'
     # The pinned SDK already contains this game's adaptations.
     $env:PS2_GS_PCSX2 = '0'
@@ -223,6 +229,16 @@ try {
             $readyMessage = 'progress 1.0 Setup complete. Cache preparation failed. First launch will compile during play.'
             Write-Warning 'WRC warm-up did not finish. Live compilation remains available.'
         }
+        # The graphics driver compiles the shaders now and not behind a black window. Its result never stops the setup.
+        $cardOptions = @('--disc', $discPath, '--runner', $runner, '--compiler', $compiler, '--cache', $runtime,
+            '--revision', $runnerRevision, '--version', $identity.version, '--video', $identity.video)
+        if ($Mode -eq 'Prepare') { $cardOptions += '--progress' }
+        & $python -B -I (Join-Path $PSScriptRoot 'Warm-Card.py') @cardOptions
+        $global:LASTEXITCODE = 0
+        $helperPath = Join-Path $PSScriptRoot 'Backend.ps1'
+        if ($PSVersionTable.PSVersion.Major -le 5) { $helperPath = [Management.Automation.WildcardPattern]::Escape($helperPath) }
+        . $helperPath
+        Remove-OldBackends $setup $backend
     }
     if ($Mode -eq 'Prepare') {
         Write-Output $readyMessage
@@ -257,6 +273,8 @@ try {
         $env:PS2_INTERP_RANGE = '00257220,00257600'
     }
     if (!$env:PS2_LANGUAGE) { $env:PS2_LANGUAGE = '1' }
+    # The game shows its logos for this many frames before the language choice (--fast-opening, F1).
+    if (!$env:PS2_OPENING_FRAMES) { $env:PS2_OPENING_FRAMES = '985' }
     if (!$Headless -and $Presentation -eq 'SDL') {
         $env:PS2_SDL_RENDERER = '1'
         if ($VSync -ne 'Auto') {
@@ -284,6 +302,8 @@ try {
     if ($RoadFilter) { $env:PS2_ROAD_AF = if ($RoadFilter -eq 'off') { '0' } else { $RoadFilter } }
     if ($MipFilter) { $env:PS2_MIP_FILTER = $MipFilter.ToLowerInvariant() }
     if ($ControllerLayout) { $env:PS2_PAD_PROFILE = $ControllerLayout }
+    # button layouts of controllers that SDL does not know
+    if (!$env:PS2_PAD_LIST) { $env:PS2_PAD_LIST = Join-Path $root 'third_party/gamecontrollerdb/gamecontrollerdb.txt' }
     if (!$Headless -and $RenderScale -in @('3', '4', '6', '8')) {
         if ($null -eq $env:PS2_TILE_THREAD) { $env:PS2_TILE_THREAD = '1' }
         if ($null -eq $env:PS2_GPU_SUBMIT_THREAD) { $env:PS2_GPU_SUBMIT_THREAD = '1' }

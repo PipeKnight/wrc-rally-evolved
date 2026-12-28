@@ -74,6 +74,9 @@ install_linux_sdk() (
         XDG_CACHE_HOME="$stage/cache" "$manager" --no-rc create --yes --no-pyc \
         --safety-checks enabled --extra-safety-checks -p "$sdk" --file "$spec"
     linux_sdk_core "$sdk" || exit 1
+    # The setup runs Python with -I, which ignores PYTHONDONTWRITEBYTECODE. Let it write its start-up
+    # cache now, or the first run after the receipt changes the folder and --direct refuses to start.
+    "$sdk/bin/python3" -I -c pass
     digest=$(linux_sdk_digest "$sdk")
     printf 'v2 %s %s %s\n' "$spec_hash" "$prefix_hash" "$digest" > "$stage/ready"
     mv -T -- "$stage/ready" "$tools_root/ready"

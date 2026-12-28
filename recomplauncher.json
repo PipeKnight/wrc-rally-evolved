@@ -37,11 +37,12 @@
     {
       "id": "aspect",
       "label": "Picture format",
+      "help": "The wide race camera shows more of the road at the sides, and the speedometer and the other displays keep their shape. 16:9 in the game's own options stretches them.",
       "in": "args",
       "choices": [
         { "label": "4:3", "args": [] },
-        { "label": "Request 16:9", "args": ["--widescreen"] },
-        { "label": "Wide race camera (fit window)", "args": ["--wide-camera"] }
+        { "label": "16:9, stretched", "args": ["--widescreen"] },
+        { "label": "Wide race camera: more road, nothing stretched", "args": ["--wide-camera"] }
       ]
     },
     {
@@ -176,6 +177,15 @@
             "off"
           ]
         }
+      ]
+    },
+    {
+      "id": "opening",
+      "label": "Fast opening (logos)",
+      "in": "args",
+      "choices": [
+        { "label": "Off, unless set under F1", "args": [] },
+        { "label": "On", "args": ["--fast-opening"] }
       ]
     },
     {

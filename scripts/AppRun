@@ -6,7 +6,7 @@ support="$install/support"
 version=$(<"$support/version.txt")
 revision=ead305f033643cf9d3239cf90acc2fb676a5052e
 export PS2_GS_PCSX2=0
-runner_revision=gs-native32-42
+runner_revision=gs-native32-43
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -20,6 +20,7 @@ AppRun --disc PATH [--data-dir PATH] [--setup-dir PATH]
               [--presentation standard|sdl] [--vsync auto|on|off]
        [--road-filter off|2|4|quality] [--mip-filter guest|base|blend]
        [--window-size WIDTHxHEIGHT] [--render-scale 1..4|6|8|auto|low-spec|low-spec-single]
+       [--fast-opening]
        [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]
 
 Supply a retail PlayStation 2 DVD ISO. The launcher builds the runner locally.
@@ -50,6 +51,7 @@ while (($#)); do
         --fullscreen) fullscreen=1 ;; --windowed) fullscreen=0 ;; --widescreen) widescreen=1 ;;
         --wide-camera) wide_camera=1; widescreen=1 ;;
         --headless) headless=1 ;; --no-save) save=0 ;;
+        --fast-opening) export PS2_FAST_OPENING=1 ;;
         -*) fail 2 "Unknown option $1." ;;
         *) [[ -z "$disc" ]] || fail 2 "Unexpected argument $1."; disc=$1 ;;
     esac
@@ -164,6 +166,16 @@ if (( ! direct )); then
     python3 -B -I "$support/Warm-Stage.py" --disc "$disc" --runner "$runner" --compiler "$CXX" \
         --cache "$cache" --serial "$serial" --version "$disc_version" "${warm_options[@]}" ||
         ready_message='progress 1.0 Setup complete. Cache preparation failed. First launch will compile during play.'
+    python3 -B -I "$support/Warm-Card.py" --disc "$disc" --runner "$runner" --compiler "$CXX" --cache "$cache" \
+        --revision "$runner_revision" --version "$disc_version" --video "$video" "${warm_options[@]}" || true
+    # This version is ready. Remove the sources and builds of other versions, only under our own names and never through a link.
+    for old in "$setup"/linux-ps2-native-recomp-*; do
+        [[ -d $old && ! -L $old && $old != "$backend" ]] || continue
+        [[ ${old##*/} =~ ^linux-ps2-native-recomp-([0-9a-f]{40})-[0-9a-f]{12}-[a-z0-9-]+$ ]] || continue
+        [[ -f $old/PIPEKNIGHT && ! -L $old/PIPEKNIGHT ]] || continue
+        [[ $(cat "$old/PIPEKNIGHT") == "wrc-rally-evolved"$'\n'"${BASH_REMATCH[1]}" ]] || continue
+        rm -rf -- "$old" || echo 'Some files of an older version could not be removed.' >&2
+    done
 fi
 printf '%s\n' "$disc" >"$data/disc.txt"
 exec 9>&-
@@ -172,6 +184,8 @@ if [[ $mode == prepare ]]; then echo "$ready_message"; exit; fi
 mkdir -p -- "$data/logs"
 export PS2_EE_LIVE="$cache/ee" PS2_VU_LIVE="$cache/vu"
 export PS2_VU_DEFER_XGKICK=1 PS2_EE_LIVE_REPEATED_INTERPRET=1 PS2_LANGUAGE=${PS2_LANGUAGE:-1}
+# The game shows its logos for this many frames before the language choice (--fast-opening, F1).
+export PS2_OPENING_FRAMES=${PS2_OPENING_FRAMES:-985}
 if [[ $serial == SCES-53247 && -f "$cache/.easy-setup-monte-carlo-v2-$disc_version" ]]; then
     export PS2_EE_INTERACTIVE="${PS2_EE_INTERACTIVE:-1}"
     if (( headless )); then export PS2_VU_LIVE_DRAIN="${PS2_VU_LIVE_DRAIN:-1}"; fi
@@ -202,6 +216,8 @@ elif [[ -n "$scale" ]]; then
     export PS2_SCALE="$scale" PS2_AUTO_SCALE=0
 fi
 if [[ -n "$controller" ]]; then export PS2_PAD_PROFILE="$controller"; fi
+# button layouts of controllers that SDL does not know
+export PS2_PAD_LIST="${PS2_PAD_LIST:-$support/third_party/gamecontrollerdb/gamecontrollerdb.txt}"
 args=(--disc "$disc" --game-dir "$data" --no-record)
 if [[ "$video" == PAL ]]; then args+=(--pal); else args+=(--ntsc); fi
 if (( ! headless )); then args+=(--window); fi

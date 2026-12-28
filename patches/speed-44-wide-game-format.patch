@@ -1,0 +1,57 @@
+The wide race camera also works with 16:9 chosen in the game
+
+The camera replaces the value that the game's own Aspect Ratio option sets, and took only the one for 4:3. With 16:9 chosen in the game it switched
+itself off without a word on screens that are not 16:9, such as 21:9 and 16:10, and the picture was squeezed into 4:3. Now the window's shape counts
+in both cases.
+
+Test: ps2formattest, made-up memory, no game data.
+
+diff --git a/runtime/include/ps2/wide.hpp b/runtime/include/ps2/wide.hpp
+--- a/runtime/include/ps2/wide.hpp
++++ b/runtime/include/ps2/wide.hpp
+@@ -76,7 +76,8 @@ struct Camera {
+         }
+         float value;
+         std::memcpy(&value, ram + offset, 4);
+-        if (value != .75f && value != last) {
++        // 0.75 and 0.5625 are what the game's own Aspect Ratio option writes: 4:3 and 16:9. The window decides in both cases.
++        if (value != .75f && value != .5625f && value != last) {
+             active.store(original, std::memory_order_relaxed);
+             return;
+         }
+diff --git a/tests/game_format.cpp b/tests/game_format.cpp
+--- a/tests/game_format.cpp
++++ b/tests/game_format.cpp
+@@ -58,6 +58,32 @@ int main() {
+         m.run(f, 3);
+         check(f.cursor == cursor, "and stays ended");
+     }
++    {   // the wide race camera: the window's shape wins over the game's own Aspect Ratio option, and other values are left alone
++        const auto near = [](float a, float b) { return a - b < 0.0001f && b - a < 0.0001f; };
++        for (const float shape : {16.f / 9.f, 16.f / 10.f, 21.f / 9.f, 32.f / 9.f}) {
++            Memory m; Camera c;
++            m.put(0x200000, {0x3c010048, 0x8e220664, 0x8444000e, 0x8442000c, 0x04400004, 0xc422bb00});
++            m.put(0x200000 + 29 * 4, {0x46000803, 0x46001002, 0xe6200640});
++            const auto held = [&m] { float f; std::memcpy(&f, &m.ram[0x47bb00], 4); return f; };
++            const auto step = [&](int frames) { for (int i = 0; i < frames; ++i) c.update(m.ram.data(), static_cast<unsigned>(m.ram.size())); };
++            target = shape, active = original;
++            m.put(0x47bb00, narrow);
++            step(3);
++            check(near(held(), 1.f / shape) && active == shape, "4:3 in the game: the camera has the window's shape");
++            m.put(0x47bb00, wide16);
++            step(1);
++            check(near(held(), 1.f / shape) && active == shape, "16:9 chosen in the game: still the window's shape");
++            Camera fresh;
++            c = fresh;
++            m.put(0x47bb00, wide16);
++            step(3);
++            check(near(held(), 1.f / shape) && active == shape, "the same from the start, with 16:9 in the saved profile");
++            m.put(0x47bb00, 0x3f000000);
++            step(1);
++            check(held() == .5f && active == original, "another value is not touched");
++        }
++        target = active = original;
++    }
+     std::printf("format test: %d checks, %d failed\n", checks, failed);
+     return failed != 0;
+ }

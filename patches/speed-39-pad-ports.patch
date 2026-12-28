@@ -1,0 +1,508 @@
+Controllers that come back get their old port, and the game sees when controller 1 is gone
+
+Two faults, seen in a split-screen race with virtual controllers:
+- Both controllers pulled out, the second one back first: it took port 1, and the players had changed places. A controller now gets the port
+  it had before. It is known by its serial number, else by the system's path together with its model, else by its model (host/pad_ports.hpp).
+  One that is not known takes the first free port, as before. Two of the same model without serial numbers cannot be told apart on Linux.
+- Controller 1 pulled out: port 1 always counted as plugged in, for the keyboard, so the game never paused. The game now sees an empty port
+  for 30 of its frames, enough to pause by itself (Rumble Racing needs 10 to 14), then the keyboard has the port. Frames and not time,
+  since a slow computer would show too few. This is left out if player 1 used the keyboard last, so that an unused controller that goes to
+  sleep stops nothing. While the quick menu holds the game, the frames wait.
+
+The players can still change ports on purpose: quick menu, Change keys, Gamepad buttons, last line "Controllers". Two controllers swap, more
+are passed on to the next player, and a single one becomes player 2, next to the keyboard as player 1. Messages on the picture say whose
+controller is gone or back.
+
+On top of pad-layout.patch. The code is the same for two ports and for the four of a multitap.
+Test: ps2padtest, 25 new checks with SDL virtual pads.
+
+From the Initial D: Special Stage port. The test presses E and not Z, which has no button in this game's layout.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b1efd25..35027b2 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -831,6 +831,7 @@ if(PS2_GENERATED)
+         target_link_libraries(ps2fullscreentest PRIVATE SDL2::SDL2)
+         # the game controller path tested with SDL's virtual controllers, no game needed: ninja -C build/native-<game> ps2padtest
+         add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp)
++        target_compile_definitions(ps2padtest PRIVATE TT_PAD_TEST)
+         target_include_directories(ps2padtest PRIVATE runtime/src)
+         target_link_libraries(ps2padtest PRIVATE ps2runtime SDL2::SDL2)
+     endif()
+diff --git a/host/pad_ports.hpp b/host/pad_ports.hpp
+new file mode 100644
+index 0000000..0a3019c
+--- /dev/null
++++ b/host/pad_ports.hpp
+@@ -0,0 +1,69 @@
++#pragma once
++// Which controller port a game controller takes. One that comes back, after an empty battery or a loose cable, gets the port that it had
++// before, so two players do not change places when the second controller is back first. The players can still change on purpose: quick
++// menu, Change keys, Gamepad buttons, Controllers. Works for two ports and for the four of a multitap.
++#include "ps2/os.hpp"
++#include "ps2/system.hpp"
++#include <SDL.h>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++
++namespace pad_ports {
++constexpr int kMost = 4;
++struct Mark {
++    bool set = false;
++    SDL_JoystickGUID guid{};
++    std::string serial, path;
++};
++inline Mark last[kMost];  // the controller that each port has or had
++
++// Port 1 without its controller. The game sees an empty port for this many of its frames, half a second at full speed; then the port counts
++// as plugged in again, for the keyboard. Frames and not time, because a game that runs slowly would miss it (Rumble Racing pauses after 10
++// to 14 frames), and because they stand still while the quick menu holds the game. PS2_PAD_EMPTY=0 leaves the moment out, for a game that does not pause
++// by itself: such a game would only lose the time it needs to set the controller up again.
++inline const std::uint64_t kEmptyFrames = [] {
++    const std::string set = ps2::os::env("PS2_PAD_EMPTY");
++    return set.empty() ? 30 : std::strtoull(set.c_str(), nullptr, 10);
++}();
++inline std::uint64_t (*frames)() = ps2::frames_run;  // host/pad_test.cpp has no game and counts itself
++inline bool empty = false;
++inline std::uint64_t empty_until = 0;
++inline bool in_use = false;  // the first player used the controller last, not the keyboard
++
++inline Mark mark(SDL_GameController *pad) {
++    const auto text = [](const char *s) { return std::string(s ? s : ""); };
++    SDL_Joystick *j = SDL_GameControllerGetJoystick(pad);
++    std::string path = text(SDL_JoystickPath(j));
++    if (path.rfind("XInput#", 0) == 0) path.clear();  // a slot of Windows, which the next controller may get, and no socket
++    return {true, SDL_JoystickGetGUID(j), text(SDL_JoystickGetSerial(j)), path};
++}
++
++// How sure it is that both are the same controller; 0: they are not. The serial counts most, but cheap pads all have the same one. The
++// system's path names the USB socket on Windows, but for SDL's XInput driver (see mark); on Linux it is a number that the next device may
++// get, so it never counts alone.
++inline int likeness(const Mark &a, const Mark &b) {
++    if (!a.set || !b.set) return 0;
++    const bool both = !a.serial.empty() && !b.serial.empty();
++    if (both && a.serial != b.serial) return 0;
++    const bool model = !std::memcmp(&a.guid, &b.guid, sizeof a.guid);
++    if (!both && !model) return 0;
++    return (both ? 4 : 0) + (!a.path.empty() && a.path == b.path ? 2 : 0) + (model ? 1 : 0);
++}
++
++// The port for a controller: of the free ones the one it had, else the first; -1 without a free port.
++inline int choose(const Mark &m, SDL_GameController *const *pads, int count) {
++    int best = -1, most = -1;
++    for (int port = 0; port < count; ++port)
++        if (const int like = pads[port] ? -1 : likeness(m, last[port]); like > most) best = port, most = like;
++    return best;
++}
++
++// Whether a free port has lost a controller of this model: worth a word to the player when one is plugged in that joins with a button only.
++inline bool missed(const SDL_JoystickGUID &guid, SDL_GameController *const *pads, int count) {
++    for (int port = 0; port < count; ++port)
++        if (!pads[port] && last[port].set && !std::memcmp(&last[port].guid, &guid, sizeof guid)) return true;
++    return false;
++}
++}  // namespace pad_ports
+diff --git a/host/pad_test.cpp b/host/pad_test.cpp
+index 5f4ad31..235e58d 100644
+--- a/host/pad_test.cpp
++++ b/host/pad_test.cpp
+@@ -14,6 +14,7 @@
+ #include <SDL.h>
+ #include "ps2/os.hpp"
+ #include "wheel.hpp"
++#include "pad_ports.hpp"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -31,9 +32,12 @@ int g_checks = 0, g_failed = 0;
+ 
+ // One pass of the window's input code, then the frame boundary the emulation would reach: the host's pad state only goes on to the
+ // console's ports when the emulation takes it over once per frame (latch_pads in runtime/src/system.cpp, since 2026-10-25).
++std::uint64_t g_test_frames = 0;
+ void pump() {
++    pad_ports::frames = [] { return g_test_frames; };
+     poll_input();
+     ps2::latch_pads_now();
++    ++g_test_frames;
+ }
+ 
+ void check(bool ok, const char *format, ...) {
+@@ -269,6 +273,111 @@ int test_wheel() {
+     return g_failed ? 1 : 0;
+ }
+ 
++SDL_Joystick *plug_unknown(int axes, int buttons, int hats, std::initializer_list<int> triggers, SDL_JoystickType type);
++void unplug_unknown(SDL_Joystick *j);
++
++// Which port a controller gets when it comes back, and what the game sees meanwhile (host/pad_ports.hpp).
++void test_ports() {
++    std::printf("controllers that come back\n");
++    using pad_ports::Mark;
++    SDL_JoystickGUID one{}, two{};
++    one.data[0] = 1, two.data[0] = 2;
++    const auto like = [](const Mark &a, const Mark &b) { return pad_ports::likeness(a, b); };
++    check(!like({}, {}) && !like({true, one, "", ""}, {true, two, "", ""}), "another model is another controller");
++    check(like({true, one, "s1", ""}, {true, two, "s1", ""}), "the same serial by cable and by radio: the same controller");
++    check(!like({true, one, "s1", "p"}, {true, one, "s2", "p"}), "two of one model with their own serials are told apart");
++    check(like({true, one, "s", "p1"}, {true, one, "s", "p1"}) > like({true, one, "s", "p1"}, {true, one, "s", "p2"}), "a serial that all have: the socket decides");
++    check(!like({true, one, "", "p"}, {true, two, "", "p"}), "another model in the same socket is another controller");
++
++    const auto on = [](int port) { return exchange(port, {0x01, 0x42, 0x00, 0x00, 0x00})[1] != 0xFF; };
++    const auto drives = [](int n, int port) {  // Circle on controller n arrives in this port and in no other
++        button(n, SDL_CONTROLLER_BUTTON_B, true);
++        const bool here = buttons(poll_state(port)) == (1u << 13), there = buttons(poll_state(1 - port)) == (1u << 13);
++        button(n, SDL_CONTROLLER_BUTTON_B, false);
++        return here && !there;
++    };
++    const auto in = [](int n) { plug(n), pump(); };
++    const auto out = [](int n) { unplug(n), pump(); };
++    const auto later = [] { for (std::uint64_t i = 0; i <= pad_ports::kEmptyFrames; ++i) pump(); };
++    const auto key = [](SDL_Scancode code) {
++        SDL_Event e{};
++        e.type = SDL_KEYDOWN;
++        e.key.keysym.scancode = code;
++        SDL_PushEvent(&e);
++        pump();
++    };
++    const auto swap = [&] {  // quick menu, Change keys, Gamepad buttons, the last line above "Restore"
++        key(SDL_SCANCODE_F1);
++        for (SDL_Scancode k : {SDL_SCANCODE_UP, SDL_SCANCODE_UP, SDL_SCANCODE_RETURN, SDL_SCANCODE_RETURN, SDL_SCANCODE_UP, SDL_SCANCODE_UP, SDL_SCANCODE_UP, SDL_SCANCODE_RETURN}) key(k);
++        key(SDL_SCANCODE_F1);
++        pump();
++    };
++    in(0), in(1);
++    set_up_pad(1);
++    check(drives(0, 0) && drives(1, 1), "A is player 1, B player 2");
++    out(1), out(0);
++    check(!on(0) && !on(1), "both pulled out: both ports are empty");
++    in(1);
++    check(drives(1, 1), "B comes back first and is player 2 again");
++    in(0);
++    check(on(0) && drives(0, 0) && drives(1, 1), "A comes back and is player 1 again");
++    out(0);
++    check(!on(0) && on(1), "A pulled out: port 1 is empty, port 2 is not disturbed");
++    in(0);
++    check(on(0) && drives(0, 0), "A back at once: port 1 has it again");
++    unplug(0), plug(0), pump();
++    check(on(0), "a break shorter than one picture is not shown to the game");
++    drives(0, 0), out(0), later();
++    tt_test_keys[SDL_SCANCODE_E] = 1, pump();
++    check(buttons(poll_state(0)) == 0x2000, "a moment later the keyboard has port 1");
++    tt_test_keys[SDL_SCANCODE_E] = 0, pump();
++    in(0), drives(0, 0);
++    tt_test_keys[SDL_SCANCODE_E] = 1, pump();
++    tt_test_keys[SDL_SCANCODE_E] = 0, pump();
++    out(0);
++    check(on(0), "player 1 used the keyboard last: a controller that goes to sleep does not empty the port");
++    in(0), drives(0, 0);
++    key(SDL_SCANCODE_F1);
++    unplug(0);
++    for (std::uint64_t i = 0; i < 2 * pad_ports::kEmptyFrames; ++i) poll_input();  // no frame of the game
++    key(SDL_SCANCODE_F1);
++    check(!on(0), "pulled out while the quick menu holds the game: the game still gets to see the empty port");
++    later();
++    check(on(0), "and then the keyboard");
++    in(0), swap();
++    check(drives(0, 1) && drives(1, 0), "swapped in the quick menu: A is player 2, B player 1");
++    out(1), out(0), in(0), in(1);
++    check(drives(0, 1) && drives(1, 0), "both come back to the ports that the player chose");
++    out(1), later(), swap();
++    check(on(0) && !on(1) && drives(0, 0), "alone with A, swapped: A is player 1");
++    out(0), later(), in(1);
++    check(drives(1, 1), "B had port 2 last");
++    in(0);
++    check(drives(0, 0), "A had port 1 last");
++    out(1);
++    if (ps2::os::env("PS2_PAD_GUESS") != "0") {
++        const auto join = [] {  // a pad without a layout takes its port with its first button
++            SDL_Joystick *j = plug_unknown(6, 24, 1, {}, SDL_JOYSTICK_TYPE_UNKNOWN);
++            SDL_JoystickSetVirtualButton(j, 0, SDL_PRESSED), pump();
++            SDL_JoystickSetVirtualButton(j, 0, SDL_RELEASED), pump();
++            return j;
++        };
++        SDL_GameController *none[pad_ports::kMost] = {};
++        SDL_Joystick *u = join();
++        check(on(0) && on(1), "one without a layout is player 2");
++        const SDL_JoystickGUID model = SDL_JoystickGetGUID(u);
++        unplug_unknown(u), pump();
++        check(!on(1) && pad_ports::missed(model, none, 2) && !pad_ports::missed(two, none, 2), "pulled out: its model is missed, another one is not");
++        out(0), later();
++        u = join();
++        check(on(1), "back before player 1: player 2 again");
++        unplug_unknown(u), pump();
++    } else {
++        out(0);
++    }
++    later();
++}
++
+ // Pads without a layout in SDL (host/pad_guess.hpp), as Windows shows them: a number of buttons, axes and hats, and no more.
+ SDL_Joystick *plug_unknown(int axes, int buttons, int hats, std::initializer_list<int> triggers, SDL_JoystickType type = SDL_JOYSTICK_TYPE_UNKNOWN) {
+     SDL_VirtualJoystickDesc desc;
+@@ -575,8 +684,10 @@ int main() {
+         check(buttons(poll_state(0)) == (1u << 14), "plugged in again while running: A -> cross works");
+         unplug(0);
+         pump();
++        check(poll_state(0)[1] == 0xFF, "pulled out while A was held: the game sees an empty port");
++        for (std::uint64_t i = 0; i <= pad_ports::kEmptyFrames; ++i) pump();
+         const auto a = poll_state(0);
+-        check(buttons(a) == 0 && a[7] == 0x80, "pulled out while A was held: no button stays stuck (%04X)", buttons(a));
++        check(a[1] != 0xFF && buttons(a) == 0 && a[7] == 0x80, "then the keyboard has the port: no button stays stuck (%04X)", buttons(a));
+         plug(0);
+         pump();
+         axis(0, SDL_CONTROLLER_AXIS_LEFTX, -32768);
+@@ -617,6 +728,7 @@ int main() {
+         const std::string profile = ps2::os::env("PS2_PAD_PROFILE");
+         test_unknown_pads(profile.empty() || profile == "classic");
+     }
++    test_ports();
+     std::printf("pad test: %d checks, %d failed\n", g_checks, g_failed);
+     SDL_Quit();
+     return g_failed ? 1 : 0;
+diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
+index 37fa56a..b041587 100644
+--- a/host/quickmenu.cpp
++++ b/host/quickmenu.cpp
+@@ -222,6 +222,10 @@ Command Menu::choose() {
+     if (page_ == Page::keys) {
+         if (selected_ < key_rows_) {
+             if (pad_page_) {
++                if (selected_ == key_rows_ - 1) {
++                    finish_swap();
++                    return Command::ports_swap;
++                }
+                 if (first_ < 0) first_ = selected_;
+                 else if (first_ == selected_) finish_swap();
+                 else return Command::pad_swap;
+diff --git a/host/quickmenu.hpp b/host/quickmenu.hpp
+index 5ad7f64..186825d 100644
+--- a/host/quickmenu.hpp
++++ b/host/quickmenu.hpp
+@@ -17,6 +17,7 @@ enum class Command {
+     change_keys,   // the main menu's entry that opens the keys page (the menu switches page by itself)
+     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
+     pad_swap, pad_defaults,
++    ports_swap,    // gamepad page, last line: the players change controllers
+     key_defaults   // keys page: put back the default keys (asked once, like Quit)
+ };
+ 
+diff --git a/host/window.cpp b/host/window.cpp
+index 3791659..9d5590f 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -51,6 +51,7 @@
+ #include "full_screen.hpp"
+ #include "keymap.hpp"
+ #include "pad_guess.hpp"
++#include "pad_ports.hpp"
+ #include "quickmenu.hpp"
+ #include "ps2/mix_headroom.hpp"
+ #include "ps2/crash.hpp"
+@@ -113,6 +114,7 @@ unsigned g_audio_start_frames = 0;
+ ps2sound::SoundPipe *g_pipe = nullptr;  // the game's sound: pushed by the emulation thread, played (and stretched) by the device thread, host/stretch.hpp
+ // the keyboard drives the first controller port along with the first game controller, a second one is player 2
+ SDL_GameController *g_pads[2] = {};
++int pad_count() { return 2; }
+ // PS2_PAD_LOG=1 prints every change of what the two controller ports send to the game, and every rumble request
+ bool g_pad_log = false;
+ std::uint32_t g_tex_w = 0, g_tex_h = 0;
+@@ -325,34 +327,77 @@ const char *pad_kind(SDL_GameController *pad) {
+ 
+ const char *or_unknown(const char *name) { return name ? name : "a controller"; }
+ 
+-// a new controller takes the first free port, the second one plugs in player 2
++std::string g_pad_note;  // for the screen, shown by show_notice() as soon as there is a picture
++
++// a new controller takes the first free port, the second one plugs in player 2; one that comes back gets its old port (host/pad_ports.hpp)
+ void open_pad(int device) {
+     if (wheel::enabled()) return;
+     const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(device);
+     for (SDL_GameController *pad : g_pads)
+         if (pad && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) == id) return;
+-    for (int port = 0; port < 2; ++port)
+-        if (!g_pads[port]) {
+-            g_pads[port] = SDL_GameControllerOpen(device);
+-            if (g_pads[port]) std::fprintf(stderr, "[pad] %s (%s) in port %d\n", or_unknown(SDL_GameControllerName(g_pads[port])), pad_kind(g_pads[port]), port + 1);
+-            else std::fprintf(stderr, "[pad] cannot open controller %d: %s\n", device, SDL_GetError());
+-            return;
+-        }
+-    std::fprintf(stderr, "[pad] %s is not used: both ports have a controller\n", or_unknown(SDL_GameControllerNameForIndex(device)));
++    if (std::count(g_pads, g_pads + pad_count(), nullptr) == 0) {
++        std::fprintf(stderr, "[pad] %s is not used: every port has a controller\n", or_unknown(SDL_GameControllerNameForIndex(device)));
++        return;
++    }
++    SDL_GameController *pad = SDL_GameControllerOpen(device);
++    if (!pad) {
++        std::fprintf(stderr, "[pad] cannot open controller %d: %s\n", device, SDL_GetError());
++        return;
++    }
++    const pad_ports::Mark mark = pad_ports::mark(pad);
++    const int port = pad_ports::choose(mark, g_pads, pad_count());
++    const bool back = pad_ports::likeness(mark, pad_ports::last[port]) > 0;
++    g_pads[port] = pad;
++    pad_ports::last[port] = mark;
++    const std::string player = std::to_string(port + 1);
++    std::fprintf(stderr, "[pad] %s (%s) in port %s%s\n", or_unknown(SDL_GameControllerName(pad)), pad_kind(pad), player.c_str(), back ? " again" : "");
++    if (port > 0 && !g_pads[0]) g_pad_note = "This controller is player " + player + ". Change: F1, Change keys, Gamepad buttons";
++    else if (back) g_pad_note = "Player " + player + "'s controller is back";
+ }
+ 
+ void close_pad(SDL_JoystickID id) {
+-    for (int port = 0; port < 2; ++port) {
++    for (int port = 0; port < pad_count(); ++port) {
+         SDL_GameController *&pad = g_pads[port];
+         if (!pad || SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) != id) continue;
+         std::fprintf(stderr, "[pad] %s unplugged from port %d\n", or_unknown(SDL_GameControllerName(pad)), port + 1);
+         SDL_GameControllerClose(pad);
+         pad = nullptr;
++        g_pad_note = "Player " + std::to_string(port + 1) + "'s controller is gone" + (port ? "" : ". The keyboard works too");
++        if (port == 0 && pad_ports::in_use) pad_ports::empty = true, pad_ports::empty_until = pad_ports::frames() + pad_ports::kEmptyFrames;
++    }
++}
++
++int pads_in() { return pad_count() - static_cast<int>(std::count(g_pads, g_pads + pad_count(), nullptr)); }
++
++// The players change controllers: each one goes to the next player who has one, with two controllers they swap. A single one goes on to the
++// next port, so that it can be player 2 beside the keyboard, which is always player 1.
++void change_ports() {
++    const bool alone = pads_in() < 2;
++    int hand = -1;  // the last port of the round; its controller is passed on from port to port
++    for (int port = 0; port < pad_count(); ++port) {
++        if (!alone && !g_pads[port]) continue;
++        if (hand >= 0) {
++            std::swap(g_pads[hand], g_pads[port]);
++            std::swap(pad_ports::last[hand], pad_ports::last[port]);
++        } else {
++            hand = port;
++        }
+     }
++    pad_ports::empty = false;
++    for (int port = 0; port < pad_count(); ++port) {
++        g_block_input[port] = true;
++        if (g_pads[port]) std::fprintf(stderr, "[pad] changed: %s in port %d\n", or_unknown(SDL_GameControllerName(g_pads[port])), port + 1);
++    }
++}
++
++// Whether the game sees a controller in the port. Port 1 always has one, for the keyboard, but for the moment after its controller is gone.
++bool port_plugged(int port) {
++    if (port > 0) return g_pads[port] != nullptr;
++    if (pad_ports::empty && (g_pads[0] || pad_ports::frames() >= pad_ports::empty_until)) pad_ports::empty = false;
++    return !pad_ports::empty;
+ }
+ 
+ // A device without a button layout (host/pad_guess.hpp): it waits for its first button, then takes a port like any other controller.
+-std::string g_pad_note;  // for the screen, shown by show_notice() as soon as there is a picture
+ 
+ void offer_pad(int device) {
+     if (wheel::enabled()) return;
+@@ -362,7 +407,7 @@ void offer_pad(int device) {
+         SDL_Joystick *j = pad_guess::waiting.back().handle;
+         std::fprintf(stderr, "[pad] SDL knows no button layout for %s (%04x:%04x, %d axes, %d buttons, %d hats); it joins with its first button\n", name.c_str(),
+                      SDL_JoystickGetVendor(j), SDL_JoystickGetProduct(j), SDL_JoystickNumAxes(j), SDL_JoystickNumButtons(j), SDL_JoystickNumHats(j));
+-        if (!g_pads[0]) g_pad_note = pad_guess::label(j) + ": press a button on it to play";
++        if (!g_pads[0] || pad_ports::missed(SDL_JoystickGetGUID(j), g_pads, pad_count())) g_pad_note = pad_guess::label(j) + ": press a button on it to play";
+         return;
+     }
+     for (const auto &w : pad_guess::waiting)
+@@ -378,7 +423,7 @@ void join_pad(SDL_JoystickID id) {
+     const int device = pad_guess::accept(id, name, map);
+     if (device < 0) return;
+     open_pad(device);
+-    for (int port = 0; port < 2; ++port)
++    for (int port = 0; port < pad_count(); ++port)
+         if (g_pads[port] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pads[port])) == id) {
+             std::fprintf(stderr, "[pad] layout by its shape: %s\n", map.c_str());
+             g_block_input[port] = true;  // the button that says "here I am" is not for the game
+@@ -386,7 +431,7 @@ void join_pad(SDL_JoystickID id) {
+             pad_guess::forget(id);
+             return;
+         }
+-    g_pad_note = name + " is not used: there are two controllers already";
++    g_pad_note = name + " is not used: every port has a controller";
+ }
+ 
+ // --- PS2_PAD_SCRIPT: virtual controllers, to test without hardware ---
+@@ -795,7 +840,11 @@ void mouse_stick_value(std::uint8_t &x, std::uint8_t &y) {
+ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, std::uint8_t &rx, std::uint8_t &ry) {
+     if (ra::editing()) return;
+     static const std::uint16_t kDpad[] = {kUp, kDown, kLeft, kRight};
++#ifdef TT_PAD_TEST
++    const Uint8 *keys = tt_test_keys;
++#else
+     const Uint8 *keys = SDL_GetKeyboardState(nullptr);
++#endif
+     // mouse buttons only count while the window is the one in front (a click on another window is not for the game)
+     const bool focus = !g_window || (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
+     const Uint32 mouse = focus ? SDL_GetMouseState(nullptr, nullptr) : 0;
+@@ -862,16 +911,20 @@ void poll_port(int port) {
+     const bool racing = triggers || (port == 0 && wheel::enabled());
+     const std::uint16_t left_trigger = racing ? kSquare : kL2;
+     const std::uint16_t right_trigger = racing ? kCross : kR2;
+-    static bool plugged[2] = {};
++    static bool plugged[2] = {true};
+     SDL_GameController *pad = g_pads[port];
+-    if (port > 0 && plugged[port] != (pad != nullptr)) {
+-        plugged[port] = pad != nullptr;
+-        ps2::set_pad_connected(port, plugged[port]);
++    if (const bool now = port_plugged(port); plugged[port] != now) {
++        plugged[port] = now;
++        ps2::set_pad_connected(port, now);
++        if (port == 0) std::fprintf(stderr, "[pad] frame %llu: port 1 is %s\n", static_cast<unsigned long long>(ps2::frames_run()), now ? "plugged in" : "empty");
+     }
+     std::uint16_t pressed = 0;
+     std::uint8_t l2 = 0xFF, r2 = 0xFF;
+     std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
+     if (port == 0) read_keyboard(pressed, lx, ly, rx, ry);
++    const auto pushed = [](std::uint8_t v) { return v < 0x50 || v > 0xB0; };
++    const auto active = [&] { return pressed || pushed(lx) || pushed(ly) || pushed(rx) || pushed(ry); };
++    const bool keyboard = active();
+     if (pad) {
+         pressed |= gamepad_buttons(pad, g_keys.pad);
+         // Select, then Start opens the quick menu, and the game must get neither. So the game gets this Select late: once it has been
+@@ -904,6 +957,7 @@ void poll_port(int port) {
+         stick(pad, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, lx, ly);
+         stick(pad, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, rx, ry);
+     }
++    if (port == 0 && (keyboard || active())) pad_ports::in_use = !keyboard;
+     if (port == 0 && wheel::enabled()) wheel::read(pressed, lx, l2, r2);
+     if (g_menu.is_open() || wheel::step >= 0) g_block_input[port] = true;
+     if (g_block_input[port]) {
+@@ -1021,6 +1075,8 @@ void menu_paint(bool show_again = true) {
+                     const std::string mark = i == first ? "* " : "";
+                     v.key_rows.push_back({mark + pad.physical[i], pad.driving_label(i)});
+                 }
++                v.key_rows.push_back({"Controllers", pads_in() == 0 ? "None plugged in" : pads_in() == 1 ? "Give it to the next player" :
++                                      pad_count() == 2 ? "Swap players 1 and 2" : "Pass on to the next player"});
+                 v.key_note = first < 0 ? g_key_note : std::string("Swap ") + pad.physical[first] + " with... (Circle cancels)";
+             } else {
+                 v.key_rows.insert(v.key_rows.begin(), quickmenu::Values::KeyRow{"Gamepad buttons", "Open to swap buttons"});
+@@ -1262,6 +1318,13 @@ void menu_command(quickmenu::Command c, int step) {
+         break;
+     case Command::change_keys: g_key_note.clear(); break;  // (the menu has switched to its keys page)
+     case Command::key_edit: g_key_note.clear(); break;     // (the highlighted line waits for a key now)
++    case Command::ports_swap: {
++        change_ports();
++        const int port = static_cast<int>(std::find_if(g_pads, g_pads + pad_count(), [](auto *pad) { return pad; }) - g_pads) + 1;
++        g_key_note = pads_in() > 1 ? "The players have changed controllers." : pads_in() == 0 ? "" :
++                     "The controller is player " + std::to_string(port) + (port > 1 ? ", the keyboard player 1." : ".");
++        break;
++    }
+     case Command::pad_swap:
+     case Command::pad_defaults: {
+         auto &pad = g_keys.pad;
+diff --git a/host/window.hpp b/host/window.hpp
+index 04f2281..9b284ee 100644
+--- a/host/window.hpp
++++ b/host/window.hpp
+@@ -1,4 +1,8 @@
+ #pragma once
++#ifdef TT_PAD_TEST
++#include <SDL_scancode.h>
++inline unsigned char tt_test_keys[SDL_NUM_SCANCODES]{};
++#endif
+ 
+ #include <functional>
+ 

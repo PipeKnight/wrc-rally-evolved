@@ -10,6 +10,63 @@ skip the historical patch series. Original PS2 runtime by exoteric33 and contrib
 adapted for this game by PipeKnight. Earlier release and gameplay notes refer to their
 respective builds.
 
+## Changes in v1.0.0
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.0)
+
+The company logos before the language choice can run by quickly. The game shows them for about 20 seconds and takes no button there. Switch on **F1 → Fast opening**, which counts from the next start, or **Fast opening (logos)** in RecompLauncher, or start with `--fast-opening`. The game then runs as fast as your computer can until the language choice, without sound, and at normal speed from there. Nothing is cut out, and saves are the same. It is off unless you choose it.
+
+The keyboard has new default keys, made for driving. The brake is no longer on the mouse.
+
+| Keys | In a race | In the menus |
+| --- | --- | --- |
+| Arrow keys or W A S D | Throttle, brake, steering | Move |
+| Space | Handbrake | |
+| Q, E | Gear down, gear up | |
+| C | Change view | Back |
+| B | Look back | |
+| R or Tab | Back to the road | |
+| Enter | Throttle | Choose |
+| Esc | Pause and go on | Back |
+
+If you have changed keys, your `keys.ini` stays as it is. Otherwise the new keys replace the old ones at the next start. **F1 → Change keys** changes them. They expect the standard layout in the game's own controller menu.
+
+**Wide race camera** also works when 16:9 is chosen in the game's own options. On screens that are not 16:9, such as 21:9 and 16:10, it switched itself off then and the picture was squeezed into 4:3. The choice now says what it does: it shows more of the road, and the speedometer and the other displays keep their shape. 16:9 in the game's own options stretches them, and so does the old choice **Request 16:9**, now called **16:9, stretched**. What you had chosen stays.
+
+At the start the game says for five seconds how to leave it: **F1: menu and quit**.
+
+The first start after setup no longer waits for the graphics driver. The driver compiles the game's shaders once and keeps them; setup now lets it do that, so the first picture comes after about 2 seconds instead of 17 or more (measured on Linux with an NVIDIA card). Setup takes about 20 seconds longer for this, and goes on without it if no graphics card can be used. After an update of the graphics driver the driver may compile them again at the next start.
+
+The game needs a graphics card with Direct3D 12 or Vulkan (on a Mac: Metal). Without one, Windows offers a stand-in called Microsoft Basic Render Driver, and the game could crash with it at the start. Now it starts there, says so for a few seconds, and lets the processor draw the picture. That is usually too slow to play. Intel graphics of the 4th Core generation (2013) and older are such a case on Windows.
+
+Controllers that the game does not know by their model now work. Many get their button layout from the community's list. One that is not on the list joins when you press a button on it. If its buttons are in the wrong places, swap them under **F1 → Change keys → Gamepad buttons**.
+
+A controller that comes back after an empty battery or a loose cable belongs to the same player as before. A message says whose controller is gone or back. The last line under Gamepad buttons, Controllers, lets the players swap.
+
+On Windows, **2x + edge smoothing** and **3x + edge smoothing** in the start window, and `--edge-aa`, had no effect: the setting was lost before the game started. That is fixed.
+
+On Linux without a window manager, full screen now fills the screen.
+
+Setup builds each version in its own folder. Once it is ready, setup removes older SDK folders marked for this game. It leaves unmarked folders from previous releases alone. Updates no longer pile up on the disk, and an update can no longer fail over the files of the version before. If the new build fails, the old files are still there. Your disc and saves are not in these folders.
+
+If a second of the game is too slow, the log says so, with the load of the processor and the waits for the graphics card. That helps me when you send a log about a slow stretch.
+
+## Changes in v0.2.28
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.28)
+
+On Linux, v0.2.26 and v0.2.27 could refuse to start the game from RecompLauncher after a complete setup, with the message "Linux tools are missing, outdated or damaged"; this is fixed, and the setup of this version repairs an affected folder.
+
+The window follows the picture format you choose in the game. With 16:9 under aspect ratio in the game's options, the game squeezed its picture for a wide television and the window went on showing it at 4:3 with bars at the sides. Now the window shows 16:9 as soon as you change the option. A window that you have not resized grows wider. The launcher setting "Request 16:9" is no longer needed for this.
+
+RecompLauncher now knows that Play opens the game at once. On Windows, no empty console window stays beside the game when a launcher starts it.
+
+After a save, the memory card is copied in small steps instead of all at once, which can remove a short hitch on slower computers.
+
+On Linux, setup also works on systems without `ar` and the other binutils programs. It clears away what a failed setup left behind, and the disc picker also works with kdialog. If you end the setup, the hidden game that it runs ends too.
+
+Tested on Linux, and the Windows launcher under Wine. A real Windows PC and Apple Silicon are not tested with these changes.
+
 ## Changes in v0.2.27
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v0.2.27)
@@ -159,7 +216,7 @@ and end are read. Missing samples do not imply a zero frame rate.
 
 ## Wide race camera
 
-Choose **Picture format → Wide race camera (fit window)** in RecompLauncher or run the EXE with `--wide-camera --fullscreen`. For a window try `--wide-camera --window-size 1680x720`. Run setup again before using `--direct`.
+Choose **Picture format → Wide race camera: more road, nothing stretched** in RecompLauncher or run the EXE with `--wide-camera --fullscreen`. For a window try `--wide-camera --window-size 1680x720`. Run setup again before using `--direct`.
 
 This option expands the horizontal field of view to fit the window up to 32:9. The original vertical framing is preserved. The HUD stays near the center. Render scale and frame timing are independent. The default 4:3 mode and the old `--widescreen` request are still available.
 
@@ -199,6 +256,8 @@ This project builds a native runner for the PlayStation 2 game WRC: Rally Evolve
 
 The backend is by exoteric33, Samir Nuri and others, under the MIT licence up to 17 December 2026 ([text](patches/LICENSE)). The patches named `upstream` bring later MIT commits by ripsnort, exoteric33, Stilgear and AsuraSerph to the pinned version. Each names its commits. The `speed` patches are shared with my other PS2 ports.
 
+The button layouts of controllers that SDL does not know come from the community's [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) at commit `70f82c2cf9390c3f0add552eb36b60d360c4f91d`, unchanged, under the [zlib licence](third_party/gamecontrollerdb/LICENSE).
+
 Both tested European revisions finished Monte Carlo SS1 on Windows 11. After a full restart, both profiles retained the distance and points awarded for the finish. See the [verification record](docs/windows-probe.md) for the stage times, high-score coverage and remaining audio work.
 
 ## Steering wheel and pedals
@@ -223,7 +282,7 @@ Release packages are built on GitHub Actions without an executable packer. Use t
 .\WrcRecomp-Windows-x64.exe --window-size 3440x1440 --render-scale 4
 ```
 
-`--window-size` changes the output window. `--render-scale` controls the internal render scale from 1 to 4. The window preserves the 4:3 presentation by default or requests 16:9 with `--widescreen`. An ultrawide window adds side bars and retains that picture aspect. Use `--fullscreen` for desktop fullscreen or `--help` to list options.
+`--window-size` changes the output window. `--render-scale` controls the internal render scale from 1 to 4. The window follows the picture format chosen in the game, 4:3 or 16:9; `--widescreen` shows 16:9 in any case. An ultrawide window adds side bars and retains that picture aspect. Use `--fullscreen` for desktop fullscreen or `--help` to list options.
 
 For 4K output with a lighter graphics load, set **Display mode** to **4K window** and **Internal resolution** to **Native PS2 (1x)** in RecompLauncher. The equivalent standalone arguments are `--window-size 3840x2160 --render-scale 1`. Increasing the internal scale to 4x processes up to 16 times as many pixels in scaled draw targets.
 
@@ -315,5 +374,7 @@ The four face buttons, both shoulders and both stick clicks share one layout acr
 ### Windows setup recovery
 
 Setup checks the pinned backend archive before unpacking it in a temporary directory. If Windows tar fails, setup retries with .NET. A previously interrupted backend missing required files is moved aside as `incomplete-*` in the same setup folder once the replacement is ready. This recovery leaves your game image and saves in place.
+
+The source folder includes the ps2nr commit and the first twelve digits of the game SDK checksum. Linux and macOS also include the runner revision. Setup removes other folders with such a name once the new build is ready. Under a link it touches nothing.
 
 [RetroAchievements sign-in and race startup](docs/retroachievements.md)

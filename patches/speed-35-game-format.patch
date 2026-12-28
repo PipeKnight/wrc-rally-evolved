@@ -1,0 +1,276 @@
+The window follows the picture format chosen in the game
+
+The WRC games have an Aspect Ratio option of their own. With 16:9 chosen there, the game squeezed its picture for a wide television and the
+window went on showing it at 4:3. Now the window shows 16:9 as soon as the option changes, and 4:3 again when it is changed back. A game
+left at 4:3 looks as before, and so do --widescreen and the wide camera. A window that nobody has resized grows to 16:9 at the same height, as
+far as the screen allows. The game's memory is only read. The value is found by the code that
+sets it, not by an address. PS2_GAME_FORMAT=0 turns this off.
+
+Test: ps2formattest, made-up memory, no game data.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 6b1998a..a670584 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -368,6 +368,9 @@ if(NOT EMSCRIPTEN)
+     if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+         target_compile_options(ps2vusumtest PRIVATE -msse4.1)
+     endif()
++    # the picture format chosen in the game's own options (runtime/include/ps2/wide.hpp), no game needed: ninja ps2formattest
++    add_executable(ps2formattest EXCLUDE_FROM_ALL tests/game_format.cpp)
++    target_include_directories(ps2formattest PRIVATE runtime/include)
+     # the decode cache's blocks (runtime/src/gs/gpu/gpu.cpp, for_cells) against the drawing program's address tables, no game needed: ninja ps2decodecachetest
+     add_executable(ps2decodecachetest EXCLUDE_FROM_ALL tests/decode_cache.cpp)
+     target_link_libraries(ps2decodecachetest PRIVATE ps2runtime)
+diff --git a/host/window.cpp b/host/window.cpp
+index 6c89d8d..d325be8 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1419,7 +1419,36 @@ struct EventTimer {
+     }
+ };
+ 
++// A window that still has the size it was opened with takes the shape of the picture when the game's own option changes it: the same
++// height, wider or narrower around the same middle, as far as the screen allows. A size chosen by the player stays.
++int g_own_width = 0, g_own_height = 0;  // the size this program gave the window; 0: chosen by the player
++
++void follow_shape() {
++    static bool was = false;
++    const bool wide = !ps2::wide::enabled() && ps2::wide::game_wide.load(std::memory_order_relaxed);
++    if (wide == was || !g_window || !g_own_width) return;
++    if ((SDL_GetWindowFlags(g_window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED)) != 0) return;  // look again afterwards
++    was = wide;
++    int w = 0, h = 0, x = 0, y = 0;
++    SDL_GetWindowSize(g_window, &w, &h);
++    if (w != g_own_width || h != g_own_height) {
++        g_own_width = 0;
++        return;
++    }
++    SDL_GetWindowPosition(g_window, &x, &y);
++    int shaped = wide ? h * 16 / 9 : h * 4 / 3, left = x + (w - shaped) / 2;
++    SDL_Rect screen;
++    if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(g_window), &screen) == 0) {
++        shaped = std::min(shaped, screen.w);
++        left = std::clamp(x + (w - shaped) / 2, screen.x, screen.x + screen.w - shaped);
++    }
++    g_own_width = shaped;
++    SDL_SetWindowSize(g_window, shaped, h);
++    SDL_SetWindowPosition(g_window, left, y);
++}
++
+ void poll() {
++    follow_shape();
+     window_stage("window thread: starting a pass of poll()");
+     if (!g_script.empty()) play_pad_script();
+     ps2::quick_watchdog();
+@@ -1500,8 +1529,6 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
+     if (w != g_tex_w || h != g_tex_h) {
+         if (g_texture) SDL_DestroyTexture(g_texture);
+         g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, static_cast<int>(w), static_cast<int>(h));
+-        if (!ps2::wide::enabled())
+-             SDL_RenderSetLogicalSize(g_renderer, static_cast<int>(w), static_cast<int>(w) * (ps2::g_options.widescreen ? 9 : 3) / (ps2::g_options.widescreen ? 16 : 4));
+         g_tex_w = w;
+         g_tex_h = h;
+     }
+@@ -1511,7 +1538,13 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
+          SDL_RenderGetLogicalSize(g_renderer, &lw, &lh);
+          const int scaled = static_cast<int>(aspect * 1080.f + 0.5f);
+          if (lw != scaled || lh != 1080) SDL_RenderSetLogicalSize(g_renderer, scaled, 1080);
+-     }
++    } else {  // 4:3 or 16:9; the game's own option may change it at any time
++        const bool wide = ps2::wide::aspect(ps2::g_options.widescreen) > ps2::wide::original;
++        const int lw = static_cast<int>(w), lh = lw * (wide ? 9 : 3) / (wide ? 16 : 4);
++        int now_w, now_h;
++        SDL_RenderGetLogicalSize(g_renderer, &now_w, &now_h);
++        if (now_w != lw || now_h != lh) SDL_RenderSetLogicalSize(g_renderer, lw, lh);
++    }
+     const double limit = sdl_timing_limit();
+     const bool log = limit > 0.0;
+     const auto upload = log ? ps2::hitch::now_ns() : 0;
+@@ -2170,6 +2203,10 @@ bool open_window(bool fullscreen) {
+     const std::string initial_title = g_game_title.empty() ? g_speed_title : g_game_title + "   |   " + g_speed_title;
+     const std::string requested_size = ps2::os::env("PS2_WINDOW_SIZE");
+     int width = ps2::g_options.widescreen ? 1280 : 960, height = 720;
++    if (requested_size.empty() && !ps2::g_options.widescreen) {
++        g_own_width = width;
++        g_own_height = height;
++    }
+     if (!requested_size.empty()) {
+         int w = 0, h = 0;
+         char trailing = '\0';
+diff --git a/runtime/include/ps2/wide.hpp b/runtime/include/ps2/wide.hpp
+index 913ef89..6b22b7b 100644
+--- a/runtime/include/ps2/wide.hpp
++++ b/runtime/include/ps2/wide.hpp
+@@ -26,8 +26,11 @@ inline void resize(int width, int height) {
+     target.store(ratio < original ? original : ratio > 32.f / 9.f ? 32.f / 9.f : ratio, std::memory_order_relaxed);
+ }
+ 
++// The player chose 16:9 in the game's own options (Format below).
++inline std::atomic<bool> game_wide{false};
++
+ inline float aspect(bool legacy) {
+-    if (!enabled()) return legacy ? 16.f / 9.f : original;
++    if (!enabled()) return legacy || game_wide.load(std::memory_order_relaxed) ? 16.f / 9.f : original;
+     return active.load(std::memory_order_relaxed);
+ }
+ 
+@@ -83,8 +86,75 @@ struct Camera {
+     }
+ };
+ 
++// The WRC games keep height / width of the picture as a float that their Aspect Ratio option sets to 0.75 or 0.5625. The code that sets
++// it is known by its instructions, so no address is needed and other versions of a disc work too. It is only read. A game without
++// this code is searched for its first five seconds and then left alone. PS2_GAME_FORMAT=0 turns it off.
++struct Format {
++    static constexpr unsigned first = 0x100000, step = 0x40000, passes = 8;
++    unsigned address = 0, cursor = first, pass = 0, global = 0;
++
++    static unsigned signed_low(unsigned w) { return static_cast<unsigned>(static_cast<std::int32_t>(static_cast<std::int16_t>(w))); }
++
++    // The value's address if the code at p sets it, or 0.
++    unsigned match(const unsigned char *p) const {
++        const auto at = [p](int i) { return Camera::word(p, i); };
++        const unsigned reg = at(0) >> 21 & 31u;  // beq reg, zero, ...
++        const auto load = [reg](unsigned high) { return 0x3c000000u | reg << 16 | high; };
++        const auto store = [reg](unsigned base) { return 0xac000000u | base << 21 | reg << 16; };
++        if (at(0) == (0x10000005u | reg << 21) && at(1) == load(0x3f40) && at(2) == load(0x3f10)) {  // WRC 4, Rally Evolved
++            if ((at(3) >> 16) != 0x3c01 || at(4) != 0x10000003u || (at(5) & 0xffff0000u) != store(1) || at(6) != at(3) || at(7) != at(5)) return 0;
++            return (at(3) << 16) + signed_low(at(5));
++        }
++        if (at(0) == (0x10000003u | reg << 21) && at(1) == load(0x3f10) && at(2) == 0x10000003u && at(4) == load(0x3f40)) {  // WRC 3
++            if (!global || (at(3) & 0xffff0000u) != store(28) || at(5) != at(3)) return 0;
++            return global + signed_low(at(3));
++        }
++        return 0;
++    }
++    void update(const unsigned char *ram, unsigned size) {
++        if (!address) {
++            const unsigned limit = size < 0x900000u ? size - 32 : 0x900000u;
++            if (pass >= passes || limit <= first) return;
++            const unsigned stop = cursor + step < limit ? cursor + step : limit;
++            for (unsigned i = cursor; i < stop && !address; i += 4) {
++                const unsigned w = Camera::word(ram + i, 0);
++                // The start of the program sets the global pointer: lui a0, high; ...; addiu a0, a0, low; ...; or gp, a0, zero; li v1, 60
++                if (!global && w == 0x0080e025u && Camera::word(ram + i, 1) == 0x2403003cu && i >= first + 64) {
++                    unsigned high = 0, low = 0;
++                    for (int k = -16; k < 0; ++k) {
++                        const unsigned before = Camera::word(ram + i, k);
++                        if ((before >> 16) == 0x3c04) high = before;
++                        if ((before >> 16) == 0x2484) low = before;
++                    }
++                    if (high && low) global = (high << 16) + signed_low(low);
++                }
++                if ((w >> 26) != 4) continue;
++                const unsigned found = match(ram + i);
++                if (found >= first && found <= size - 4 && !(found & 3u)) address = found;
++            }
++            cursor = stop;
++            if (cursor == limit) { cursor = first; ++pass; }
++            if (!address) return;
++        }
++        game_wide.store(Camera::word(ram + address, 0) == 0x3f100000u, std::memory_order_relaxed);
++    }
++};
++
++inline void follow_format(const unsigned char *ram, unsigned size) {
++    static const bool on = [] {
++        const char *value = std::getenv("PS2_GAME_FORMAT");
++        return !value || std::strcmp(value, "0") != 0;
++    }();
++    if (!on) return;
++    static Format format;
++    format.update(ram, size);
++}
++
+ inline void tick(unsigned char *ram, unsigned size) {
+-    if (!enabled()) return;
++    if (!enabled()) {
++        follow_format(ram, size);
++        return;
++    }
+     static Camera camera;
+     camera.update(ram, size);
+ }
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+index ccbefd5..df31f63 100644
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -7366,7 +7366,7 @@ void picture_key(const DisplaySource &src, std::uint32_t (&key)[29]) {
+     const DisplayOverlay &o = src.overlay;
+     const std::uint32_t words[29] = {src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u, o.active ? 1u : 0u, o.fbp, o.fbw, o.psm, o.dbx, o.dby,
+                                      static_cast<std::uint32_t>(o.x), static_cast<std::uint32_t>(o.y), o.width, o.height, g_surface_width, g_surface_height,
+-                                     g_options.widescreen ? 1u : 0u, ps2::video_options(), g_scale, g_overlay.on ? 1u : 0u, g_overlay.x, g_overlay.y, g_overlay.width, g_overlay.height, g_picture_epoch};
++                                     wide::aspect(g_options.widescreen) > wide::original ? 1u : 0u, ps2::video_options(), g_scale, g_overlay.on ? 1u : 0u, g_overlay.x, g_overlay.y, g_overlay.width, g_overlay.height, g_picture_epoch};
+     std::memcpy(key, words, sizeof words);
+ }
+ 
+diff --git a/tests/game_format.cpp b/tests/game_format.cpp
+new file mode 100644
+index 0000000..0434b8f
+--- /dev/null
++++ b/tests/game_format.cpp
+@@ -0,0 +1,63 @@
++// The picture format chosen in the game's own options: wide::Format finds the value by the code that sets it. Made-up memory, no game.
++#include "ps2/wide.hpp"
++
++#include <cstdio>
++#include <vector>
++
++using namespace ps2::wide;
++
++namespace {
++int checks = 0, failed = 0;
++void check(bool ok, const char *what) {
++    ++checks;
++    if (!ok) { ++failed; std::printf("FAILED: %s\n", what); }
++}
++struct Memory {
++    std::vector<unsigned char> ram = std::vector<unsigned char>(32u << 20);
++    void put(unsigned a, unsigned w) { std::memcpy(&ram[a], &w, 4); }
++    void put(unsigned a, std::initializer_list<unsigned> words) { for (unsigned w : words) { put(a, w); a += 4; } }
++    void run(Format &f, int frames) { for (int i = 0; i < frames; ++i) f.update(ram.data(), static_cast<unsigned>(ram.size())); }
++};
++constexpr unsigned narrow = 0x3f400000, wide16 = 0x3f100000;
++
++void follow(Memory &m, Format &f, unsigned value, const char *what) {
++    m.put(value, narrow);
++    m.run(f, 40);
++    check(f.address == value, what);
++    check(!game_wide && aspect(false) == original, "4:3 in the game stays 4:3");
++    check(aspect(true) > original, "a window asked for 16:9 stays 16:9");
++    m.put(value, wide16);
++    m.run(f, 1);
++    check(game_wide && aspect(false) == 16.f / 9.f, "16:9 in the game shows at once");
++    m.put(value, narrow);
++    m.run(f, 1);
++    check(!game_wide && aspect(false) == original, "and back");
++}
++}  // namespace
++
++int main() {
++    {   // lui at, high; sw reg, low(at), with a negative low half
++        Memory m; Format f;
++        m.put(0x3ffff0, {0x10600005, 0x3c033f40, 0x3c033f10, 0x3c010048, 0x10000003, 0xac23bb00, 0x3c010048, 0xac23bb00});
++        follow(m, f, 0x47bb00, "absolute form, across the border of two searches");
++    }
++    {   // sw reg, low(gp)
++        Memory m; Format f;
++        m.put(0x100148, {0x3c040049, 0x3c0501fb, 0x2484f230, 0x24a50000, 0x0080e025, 0x2403003c});
++        m.put(0x201000, {0x10400003, 0x3c023f10, 0x10000003, 0xaf8285e8, 0x3c023f40, 0xaf8285e8});
++        follow(m, f, 0x48f230 - 0x7a18, "form with the global pointer");
++    }
++    {   // the two stores must name one value, and a similar table of constants is no match
++        Memory m; Format f;
++        m.put(0x200000, {0x10600005, 0x3c033f40, 0x3c033f10, 0x3c010048, 0x10000003, 0xac23bb00, 0x3c010048, 0xac23bb04});
++        m.put(0x210000, {0x10400003, 0x3c023f10, 0x10000003, 0xaf8285e8, 0x3c023f40, 0xaf8285e8});  // no global pointer known
++        m.run(f, 300);
++        check(!f.address && !game_wide, "other code is left alone");
++        check(f.pass == Format::passes, "the search ends");
++        const unsigned cursor = f.cursor;
++        m.run(f, 3);
++        check(f.cursor == cursor, "and stays ended");
++    }
++    std::printf("format test: %d checks, %d failed\n", checks, failed);
++    return failed != 0;
++}

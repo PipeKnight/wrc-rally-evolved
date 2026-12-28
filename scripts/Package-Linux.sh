@@ -26,8 +26,10 @@ install -m 644 -- "$root/store-art/icon.png" "$app/wrc-recomp.png"
 ln -s -- wrc-recomp.png "$app/.DirIcon"
 install -m 644 -- "$root/LICENSE" "$app/support/LICENSE"
 install -m 644 -- "$backend" "$app/support/backend.zip"
-install -m 644 -- "$root/scripts/"{Inspect-Disc.py,Warm-Stage.py,Vector-Programs.py,LinuxPortableTools.sh,LinuxCompiler.sh,linux-sdk.explicit} "$app/support"
+install -m 644 -- "$root/scripts/"{Inspect-Disc.py,Warm-Stage.py,Warm-Card.py,Vector-Programs.py,LinuxPortableTools.sh,LinuxCompiler.sh,linux-sdk.explicit} "$app/support"
 install -m 644 -- "$root/patches/LICENSE" "$app/support/patches"
+mkdir -p -- "$app/support/third_party/gamecontrollerdb"
+install -m 644 -- "$root/third_party/gamecontrollerdb/"{gamecontrollerdb.txt,LICENSE,COMMIT} "$app/support/third_party/gamecontrollerdb"
 printf '%s\n' "$version" > "$app/support/version.txt"
 cat > "$app/wrc-recomp.desktop" <<'DESKTOP'
 [Desktop Entry]

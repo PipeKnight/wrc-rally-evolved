@@ -1,0 +1,109 @@
+Say at the start how to leave the game: "F1: menu and quit"
+
+A full screen has no title bar, and the game itself never says how to leave it; a player asked for an exit button. The window now shows a short note
+over the picture once per start, for five seconds and after about a second of pictures. It waits while another note is up and does not come when the
+player has already opened the menu. Recorded pictures and saved states do not contain it. PS2_START_HINT=0 leaves it out.
+
+Test: ps2padtest.
+
+diff --git a/host/pad_test.cpp b/host/pad_test.cpp
+--- a/host/pad_test.cpp
++++ b/host/pad_test.cpp
+@@ -15,6 +15,7 @@
+ #include "ps2/os.hpp"
+ #include "wheel.hpp"
+ #include "keymap.hpp"
++#include "start_hint.hpp"
+ #include "pad_ports.hpp"
+ 
+ #include <algorithm>
+@@ -562,6 +563,22 @@ int test_list(const std::string &path) {
+     return g_failed ? 1 : 0;
+ }
+ 
++// the note at the start that says how to leave the game
++void test_start_hint() {
++    const auto shown = [](int pictures, bool wanted, int menu_at, int other_until) {
++        start_hint::Hint hint;
++        int times = 0, first = 0;
++        for (int i = 1; i <= pictures; ++i)
++            if (hint.due(wanted, i == menu_at, i < other_until) && ++times == 1) first = i;
++        return std::pair<int, int>{times, first};
++    };
++    const int n = start_hint::kPictures;
++    check(shown(1000, true, 0, 0) == std::pair<int, int>{1, n}, "the start hint comes once, after the first second of pictures");
++    check(shown(1000, true, 0, 700) == std::pair<int, int>{1, 700}, "it waits for another note to go");
++    check(shown(1000, true, 10, 0).first == 0, "not after the player has opened the menu");
++    check(shown(1000, false, 0, 0).first == 0, "PS2_START_HINT=0 leaves it out");
++}
++
+ // the driving layout, and that it replaces the old default keys only where nobody has changed them
+ void test_key_layout() {
+     using namespace keymap;
+@@ -893,6 +910,7 @@ int main() {
+     test_ports();
+     test_opening_line();
+     test_key_layout();
++    test_start_hint();
+     std::printf("pad test: %d checks, %d failed\n", g_checks, g_failed);
+     SDL_Quit();
+     return g_failed ? 1 : 0;
+diff --git a/host/start_hint.hpp b/host/start_hint.hpp
+new file mode 100644
+--- /dev/null
++++ b/host/start_hint.hpp
+@@ -0,0 +1,28 @@
++#pragma once
++
++// How to leave the game: a full screen has no title bar, and most games never say it. The window shows this note once per start.
++namespace start_hint {
++
++inline constexpr const char *kText = "F1: menu and quit";
++inline constexpr unsigned kMilliseconds = 5000;
++inline constexpr int kPictures = 50;  // a second of pictures first: a window that has just gone to full screen may not be visible yet
++
++class Hint {
++    int pictures_ = 0;
++    bool over_ = false;
++
++public:
++    // Called for every picture. True once: show the note now. It waits while another note is up. A player who has opened the menu knows it.
++    bool due(bool wanted, bool menu_open, bool other_note) {
++        if (over_) return false;
++        if (!wanted || menu_open) {
++            over_ = true;
++            return false;
++        }
++        if (pictures_ < kPictures) ++pictures_;
++        if (pictures_ < kPictures || other_note) return false;
++        return over_ = true;
++    }
++};
++
++}  // namespace start_hint
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -61,6 +61,7 @@
+ #include "wheel.hpp"
+ #include "wheel_force.hpp"
+ #include "ps2/video.hpp"
++#include "start_hint.hpp"
+ #include "stretch.hpp"
+ #ifdef PS2_GPU
+ #include "../runtime/src/gs/gpu/gpu.hpp"
+@@ -1580,6 +1581,14 @@ void show_notice() {
+         }
+     }
+ #endif
++    static start_hint::Hint hint;
++    static const bool hint_wanted = ps2::os::env("PS2_START_HINT") != "0";
++    if (g_window && hint.due(hint_wanted, g_menu.is_open(), !g_note_text.empty())) {
++        std::fprintf(stderr, "[window] the player is told: %s\n", start_hint::kText);
++        g_note_text = start_hint::kText;
++        g_note_until = SDL_GetTicks() + start_hint::kMilliseconds;
++        menu_paint(false);
++    }
+ }
+ 
+ // PS2_HITCH_LOG=<ms>: SDL_PollEvent also pumps the system's messages and looks for controllers; say when it, or the handling of

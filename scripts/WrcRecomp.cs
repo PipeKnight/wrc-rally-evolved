@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 internal static class WrcRecomp
 {
-    internal const string Version = "0.2.27";
+    internal const string Version = "1.0.0";
     private const string Backend = "ps2-native-recomp-ead305f033643cf9d3239cf90acc2fb676a5052e.zip";
     private const string Help =
         "WRC: Rally Evolved Recomp\n\n" +
@@ -30,8 +30,9 @@ internal static class WrcRecomp
         "              [--window-size WIDTHxHEIGHT] [--render-scale 1..4|6|8|auto|low-spec|low-spec-single]\n" +
         "              [--road-filter off|2|4|quality] [--mip-filter guest|base|blend]\n" +
         "              [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]\n" +
-        "              [--frame-limit N] [--headless] [--no-save] [--edge-aa]\n\n" +
+        "              [--frame-limit N] [--headless] [--no-save] [--edge-aa] [--fast-opening]\n\n" +
         "--edge-aa starts with the Crisp + edges display filter for this session. F2 changes the look.\n" +
+        "--fast-opening runs through the logos before the language choice as fast as the computer can, without sound.\n" +
         "Choose a retail PlayStation 2 ISO. The launcher builds the runner locally.\n" +
         "Use --version to print the launcher version.";
 
@@ -228,6 +229,7 @@ internal static class WrcRecomp
                 case "--original-aspect":
                 case "--widescreen": picture = args[i]; break;
                 case "--edge-aa": Environment.SetEnvironmentVariable("PS2_LOOK", "crisp_edges"); break;
+                case "--fast-opening": Environment.SetEnvironmentVariable("PS2_FAST_OPENING", "1"); break;
                 case "--no-save": options.Add("-NoSave"); break;
                 case "--headless": options.Add("-Headless"); break;
                 case "--frame-limit": AddOption(options, "-FrameLimit", Value(args, ref i)); break;
@@ -537,8 +539,8 @@ internal sealed class DiscDisplay
         modes.Items.AddRange(new[] { "Display: Fullscreen", "Display: Windowed" });
         modes.SelectedIndex = Array.IndexOf(Modes, Mode);
         pictures = new ComboBox { Width = 340, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = !fixedPicture };
-        pictures.Items.AddRange(new[] { "Picture: Fit race camera to screen (up to 32:9)",
-                                        "Picture: Request 16:9", "Picture: Original 4:3" });
+        pictures.Items.AddRange(new[] { "Picture: Wide race camera, shows more of the road",
+                                        "Picture: 16:9, stretched", "Picture: Original 4:3" });
         pictures.SelectedIndex = Array.IndexOf(Pictures, Picture);
         panel.Controls.Add(modes);
         panel.Controls.Add(pictures);
