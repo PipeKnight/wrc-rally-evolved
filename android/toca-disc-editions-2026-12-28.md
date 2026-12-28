@@ -163,3 +163,25 @@ Xiaomi 13 Ultra, 28 December 2026, 14:50 to 15:32, TEST apps around the unchange
 | The other game's disc | refused, and the text names the disc and the accepted ones |
 
 Not covered: a race with all pictures from the European disc, whole races by hand, another phone, and every edition of which there was no image.
+
+## Step 2, the American TOCA Race Driver 2
+
+`SLUS-21039` 1.01, 28 December 2026. Its boot program is another one, so the APK holds a second translation and picks it by the program's SHA-256.
+The TEST release APK grew from 64.6 MB (1.1.0) to 98.0 MB.
+
+On Linux, with the app's own driver and the software Vulkan driver: 8 of 8 race pictures and 66 of 67 menu pictures are identical in the fast and the plain drawing. The last menu picture already belongs
+to the race that starts behind it. Guest cycles and memory are equal.
+
+On the phone (Xiaomi 13 Ultra, sound on, evening of the same day):
+
+| Run | Result |
+|---|---|
+| Opening race at Laguna Seca, 90 seconds at 60 Hz | 96.7 % in the first ten seconds, then 100.0 %, no sound gap, longest field later 17 ms, 22 of 5,401 pictures left out, 36.9 to 38.0 °C |
+| Road America, 20 cars, from the menus to the end of a race of two laps, about 8 minutes at 60 Hz | 100.0 % in every ten seconds of the race and no sound gap in it, 37.1 to 41 °C |
+| The game's own replay after that race, 11 minutes | with all 20 cars in the picture the sound broke off 223 times within 40 seconds and the speed fell to 96.3 %; before and after that 100.0 % |
+| Update from 1.1.0 to the candidate | setting, disc choice and profile are kept |
+| American disc after the update | 60 Hz, English menus, a list of profiles of its own; a new profile can be made and loads after a restart |
+| The TOCA 3 disc | refused with a text that names it |
+
+The replay is limited by the thread that runs the vector programs: 16 to 17 ms of 16.7 per field. The phone was at 41 °C and held its fast cores at 1.4 GHz. The European disc has not been watched in a replay with
+so many cars, so nothing is known about it. A race with more laps was not possible: the number on the screen can be changed, but the game ended the race after the second lap anyway.

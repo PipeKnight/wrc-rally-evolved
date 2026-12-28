@@ -10,7 +10,8 @@
 // threads that were busy in every field longer than that, "cores MASK" keeps the game's own threads on these cores (0x78: 3 to 6), which the
 // player's app does not do, "profile FIELDS" samples the vector thread from the field "drive" on and writes where it was, as offsets into
 // libdriver.so, to profile.bin, "log 1" keeps every word of the runtime in stderr.txt (the
-// app's report leaves out the memory card). None of them is for a race that counts.
+// app's report leaves out the memory card), "env NAME=VALUE;..." sets switches of the runtime,
+// "ram FIELD" writes the game's memory to ram.bin, "poke FIELD:ADDRESS=VALUE;..." changes words of it, for example the number of laps. None of them is for a race that counts.
 #include "../bench/drive.hpp"
 #include <algorithm>
 #include <atomic>
@@ -212,6 +213,19 @@ void read_plan() {
 }
 }
 
+// "env" has to be there before the game's library starts: this library is loaded first.
+[[gnu::constructor]] static void switches() {
+    std::string app;
+    std::getline(std::ifstream("/proc/self/cmdline"), app, '\0');
+    std::ifstream in("/storage/emulated/0/Android/data/" + app + "/files/pilot.txt");
+    for (std::string key, value; in >> key >> value;) {
+        if (key != "env") continue;
+        std::istringstream words(value);
+        for (std::string one; std::getline(words, one, ';');)
+            if (const auto at = one.find('='); at != one.npos) setenv(one.substr(0, at).c_str(), one.substr(at + 1).c_str(), 1);
+    }
+}
+
 namespace ps2 {
 // The app calls this once, after the boot and before the first field.
 [[gnu::visibility("default")]] void set_pad_connected(int port, bool on) {
@@ -276,6 +290,19 @@ namespace os {
     if (static const long fields = number("profile", 0); fields) {
         if (f == from + 300) profile.start("ps2 vu1");
         if (f == from + 300 + fields) profile.finish(folder + "profile.bin");
+    }
+    if (static const long at = number("ram", 0); at && f == at)
+        std::ofstream(folder + "ram.bin", std::ios::binary).write(reinterpret_cast<const char *>(g_ram), 32 << 20);
+    if (static const long at = number("poke", 0); at && f == at) {      // "poke FIELD:ADDRESS=VALUE;ADDRESS=VALUE"
+        std::istringstream words(plan["poke"].substr(plan["poke"].find(':') + 1));
+        for (std::string one; std::getline(words, one, ';');) {
+            char *end = nullptr;
+            const std::uint32_t where = std::uint32_t(std::strtoul(one.c_str(), &end, 0)), what = std::uint32_t(std::strtoul(*end ? end + 1 : end, nullptr, 0));
+            std::uint32_t was = 0;
+            std::memcpy(&was, g_ram + (where & 0x1FFFFFC), 4);
+            std::memcpy(g_ram + (where & 0x1FFFFFC), &what, 4);
+            SAY("word %#x: %u is now %u", where, was, what);
+        }
     }
     static const long seconds = number("clock", 0);
     if (seconds) trace.observe(f, g_ram);
