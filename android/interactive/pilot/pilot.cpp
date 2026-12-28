@@ -2,7 +2,7 @@
 // Android resolves the calls of libdriver.so through this library first, because this one is loaded first (Pilot.java). So two functions
 // of the runtime pass through here: one before the game starts, for the saved state, and one per field, for the pad.
 // The plan is pilot.txt beside the TEST app's disc: "state FILE", "tape FILE", "road FILE", "player ADDRESS", "drive FIELD", "grip", "top",
-// "brakes", "scale" (see ../bench/README.md), "wait SECONDS" before the race is loaded, "half true|false" for the checkbox (read by Pilot.java) and
+// "brakes", "scale", "mirrored", "backwards", "rescue" (see ../bench/README.md), "wait SECONDS" before the race is loaded, "half true|false" for the checkbox (read by Pilot.java) and
 // "last FIELD", where the session ends as if the player had left.
 // Every write of the memory card is logged, and what the card holds at the start and at the end.
 // "record 1" writes every vector program that has no translation into the folder vu1, "check 1" compares
@@ -200,6 +200,8 @@ void read_plan() {
     }
     drive.load(folder + plan["road"], uint32_t(number("player", 0)), int(number("rate", 50)));
     drive.scale(metres("scale", 1));
+    drive.turn(number("backwards", 0), number("mirrored", 0));
+    drive.help(unsigned(number("rescue", 0)));
     drive.race(metres("grip", 0), metres("top", 60), metres("brakes", .55f * metres("grip", 0)));
     std::ifstream rows(folder + plan["tape"]);
     for (std::string line; std::getline(rows, line);) {

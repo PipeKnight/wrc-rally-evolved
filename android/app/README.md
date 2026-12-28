@@ -8,7 +8,7 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 |---|---|---|
 | Tokyo Xtreme Racer Zero | [`games/txrz`](../games/txrz) | on the phone, 28 December 2026: 20 minutes on the motorway at 100.0 %, no sound gap, 36 of 69,238 pictures left out. Not tried: the touch buttons, saving |
 | Wangan Midnight | [`games/wangan`](../games/wangan) | on the phone, 28 December 2026: 12 minutes of races at 100.0 %, no sound gap, 58 of 42,439 pictures left out. Not tried: the touch buttons, saving |
-| Rumble Racing | [`games/rumble`](../games/rumble) | on the phone, 28 December 2026: a minute of racing at 99.9 to 100.1 %, one sound gap, about 40 % of the pictures left out. Not tried: a long race, the touch buttons, saving |
+| Rumble Racing | [`games/rumble`](../games/rumble) | on the phone, 29 December 2026: five minutes of a race with eight cars, driven by the autopilot, at 99.8 to 100.3 %, 7 short sound gaps in it, 45 % of the pictures of the whole run left out. Not tried: a race to its end, the touch buttons, saving |
 
 **Nothing here is published.** An APK with `--translations` holds compiled code of the game. Only TOCA 2 and TOCA 3 have the owner's permission for that.
 
