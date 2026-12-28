@@ -37,6 +37,7 @@ for unit in "${units[@]}"; do
 done
 for job in "${waits[@]}"; do wait "$job"; done
 code=("$translations/libps2game.a")
+for more in "$translations"/libps2game-*.a; do if [[ -s $more ]]; then code+=("$more"); fi; done      # further boot programs of the game
 if [[ $archive == WRC ]]; then code+=("$translations/libps2overlay.a"); fi
 "$cxx" "${objects[@]}" "$build/chdr.o" "$android"/touch/gt3/input/*.cpp "$android"/touch/gt3/base/*.cpp -std=gnu++20 -O2 -I"$android/touch/gt3" \
     "${VU:-$translations/libps2vu-host.a}" "${code[@]}" "$build/libps2runtime.a" "$wgpu/lib/libwgpu_native.a" -ldl -lpthread -lm -o "$out"

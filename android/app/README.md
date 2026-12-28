@@ -8,6 +8,7 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 |---|---|---|
 | Tokyo Xtreme Racer Zero | [`games/txrz`](../games/txrz) | first build, not yet tried on a phone |
 | Wangan Midnight | [`games/wangan`](../games/wangan) | first build, not yet tried on a phone |
+| Rumble Racing | [`games/rumble`](../games/rumble) | sources only, compiles, not yet built with the game |
 
 **Nothing here is published.** An APK with `--translations` holds compiled code of the game. Only TOCA 2 and TOCA 3 have the owner's permission for that.
 
