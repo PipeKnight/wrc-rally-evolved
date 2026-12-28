@@ -148,3 +148,18 @@ Checked on Linux with the app's own driver and the software Vulkan driver, TOCA 
 - The race for the phone was replayed for 20 minutes without pictures: the autopilot drove 24.7 km and the game's clock ran 1,200.00 s. A race of 20 laps ends after 1,175 s, so the start was made again with 26.
 
 Not measured here: speed, heat, sound gaps, the update from 1.1.0 and the file picker. Those need the phone.
+
+## Step 1 on the phone
+
+Xiaomi 13 Ultra, 28 December 2026, 14:50 to 15:32, TEST apps around the unchanged libraries of the candidates
+(TOCA 2 `2ddc3e1e…`, TOCA 3 `47346a0d…`):
+
+| Run | Result |
+|---|---|
+| TOCA 3, `SLES-53087`, 20 minutes of a race at 50 Hz, every second picture left out | 100.00 %, every minute 99.99 to 100.01 %, no sound gap, longest field 41 ms, 34.7 to 41.2 °C |
+| TOCA 2, `SLES-52638`, 60 seconds of a race with all pictures | 100.00 %, no sound gap, longest field 28 ms, 37.9 to 38.4 °C |
+| Update from 1.1.0, both games | setting, disc choice and profile are kept |
+| TOCA 3, European disc after the update | 50 Hz, a profile of its own, which loads after a restart; the American profile still loads afterwards |
+| The other game's disc | refused, and the text names the disc and the accepted ones |
+
+Not covered: a race with all pictures from the European disc, whole races by hand, another phone, and every edition of which there was no image.
