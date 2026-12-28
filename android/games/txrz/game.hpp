@@ -6,9 +6,11 @@ TRANSLATED(register_generated_code)
 
 namespace mobile {
 inline constexpr Program programs[] = {
-    // This image starts with a language selector. The app starts the English game itself.
-    {"bae94fc00fcfb24c8f18e6cc5e49a6d84153a6a10523cc7eed3ce27c397d692e", nullptr, "BOMBAND.ENG"},
+    // This image starts with a language selector. The app starts the game itself, in Russian on a phone that speaks it.
+    {"bae94fc00fcfb24c8f18e6cc5e49a6d84153a6a10523cc7eed3ce27c397d692e", nullptr, "BOMBAND.ENG", "BOMBAND.RUS"},
     {"c5f73596ad8e22522c23d2b17a66a1c2d1fe66026b0f84e612326b15756226b1", TRANSLATION(register_generated_code)},
+    // The Russian program: other texts from 0x265E24 on, the same code before that. The translation ends at 0x260000 and serves both.
+    {"74508490db6d370c099c8b9b656019d06d08014f81b66bdead96b7c89ace4183", TRANSLATION(register_generated_code)},
 };
 inline constexpr char tried[] = "SLES-50115";
 inline constexpr const char *files[] = {"CDDATA.LOC", "CDDATA.000", "MOV/NIGHT.PSS"};

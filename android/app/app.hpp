@@ -33,6 +33,7 @@ struct Program {
     const char *sha256;                 // of the whole file
     void (*translation)();
     const char *starts = nullptr;       // a selector: the app goes on with this file of the disc, which has a row of its own
+    const char *russian = nullptr;      // the file instead of it on a phone that speaks Russian
 };
 struct Switch { const char *name, *value; };        // of the runtime
 

@@ -18,7 +18,7 @@ public class DiscTest {
             elf[elf.length / 2] ^= 1;
             check(!digest.invoke(null, ByteBuffer.wrap(elf)).equals(args[0]), "one changed bit went unnoticed: " + args[i]);
         }
-        Object[][] pairs = {{"en", 1}, {"fr", 2}, {"es", 3}, {"de", 4}, {"it", 5}, {"ru", 1}, {"ja", 1}, {"", 1}};
+        Object[][] pairs = {{"en", 1}, {"fr", 2}, {"es", 3}, {"de", 4}, {"it", 5}, {"ru", 8}, {"ja", 1}, {"", 1}};
         for (Object[] p : pairs) check(language.invoke(null, p[0]).equals(p[1]), "language " + p[0]);
         System.out.println("Discs: ok, " + Math.max(0, args.length - 1) + " programs");
     }

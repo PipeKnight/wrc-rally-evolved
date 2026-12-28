@@ -243,6 +243,8 @@ std::string digest(JNIEnv *env, jclass activity, std::vector<uint8_t> &program) 
 
 std::string play(JNIEnv *env, jclass activity, int fd, const std::string &card, bool vulkan, bool racing,
                  bool skip, bool half, int language = 1) {
+    const bool russian = language == 8;             // Discs.java
+    if (russian) language = 1;
 #ifdef BENCH
     fd = bench::read(card, fd);
 #else
@@ -271,9 +273,9 @@ std::string play(JNIEnv *env, jclass activity, int fd, const std::string &card, 
 #endif
         if (!program->starts) break;
         if (selectors == 2) return "Cannot find the game behind the disc's selector.";
-        elf = mobile::contents(program->starts, 32u << 20);
-        if (elf.empty()) return std::string("The image is incomplete: it has no ") + program->starts + ". Copy the disc again.";
-        file = program->starts;
+        file = russian && program->russian && mobile::present(program->russian) ? program->russian : program->starts;
+        elf = mobile::contents(file.c_str(), 32u << 20);
+        if (elf.empty()) return "The image is incomplete: it has no " + file + ". Copy the disc again.";
         path = "cdrom0:\\" + file + ";1";
     }
     if (!complete)

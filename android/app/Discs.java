@@ -21,6 +21,7 @@ final class Discs {
             case "es": return 3;
             case "de": return 4;
             case "it": return 5;
+            case "ru": return 8;                    // only for discs with a Russian program (app.hpp); the console itself then says English
             default: return 1;
         }
     }

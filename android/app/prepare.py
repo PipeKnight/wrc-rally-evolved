@@ -49,7 +49,7 @@ def prepare(work, cache, repo, patches):
         if path.suffix in (".cpp", ".hpp", ".inc", ".txt") and path.is_file():
             path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
     for name in patches:
-        patch = repo / "patches" / f"ps2-native-recomp-{name}.patch"
+        patch = next(p for p in (repo / "patches" / f"ps2-native-recomp-{name}.patch", repo / "patches" / f"{name}.patch") if p.is_file())
         subprocess.run(["git", "apply", "--no-index", patch], cwd=engine, check=True,
                        env={**os.environ, "GIT_CEILING_DIRECTORIES": str(work)})
 
@@ -126,6 +126,6 @@ if __name__ == "__main__":
     parser.add_argument("work", type=Path)
     parser.add_argument("cache", type=Path)
     parser.add_argument("repo", type=Path, help="the game's repository, for its patches")
-    parser.add_argument("patches", nargs="*", help="ps2-native-recomp-NAME.patch, in this order")
+    parser.add_argument("patches", nargs="*", help="ps2-native-recomp-NAME.patch or NAME.patch, in this order")
     args = parser.parse_args()
     prepare(args.work, args.cache, args.repo, args.patches)
