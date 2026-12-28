@@ -38,7 +38,8 @@ def race_clock(text,rows,first,last,addresses,expected,*,hz=None):
             raise ValueError(f"{f}: stopped timer, wall clock or position")
         seconds.append(t)
     sample=hashlib.sha256(json.dumps(seconds,separators=(",",":")).encode()).hexdigest()
-    if sample!=expected: raise ValueError("different race time from the fixed HUD control")
+    # None: the caller has checked the timer by other means (interactive/pilot/audit_clock.py).
+    if expected is not None and sample!=expected: raise ValueError("different race time from the fixed HUD control")
     wall=rows[last][1]-rows[first][1]
     elapsed=seconds[-1]-seconds[0]
     result=dict(first=first,last=last,steps=last-first,game_s=elapsed,wall_ns=wall,

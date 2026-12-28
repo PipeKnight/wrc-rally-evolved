@@ -20,7 +20,7 @@ def drive(game):
     log.append(f"Pilot : end at field {end} after {end // 3} m")
     report = [f"{i * 10} 100.00% 23/0 gaps 0 lost 0 left 100/500 cpu 12/8/6 int 2/0/0 battery 36.0 C"
               for i in range(1, 127)]
-    header = [f"TEST TOCA Race Driver {game} TEST around libdriver 0123456789ab",
+    header = [f"TEST TOCA Race Driver {game[0]} TEST around libdriver 0123456789ab",
               "[gpu] graphics API: Vulkan (asked for by PS2_GPU_BACKEND)"]
     return "\n".join(log), "\n".join(header + report)
 
@@ -65,13 +65,26 @@ class RaceTest(unittest.TestCase):
             for seconds in (60, 1200):
                 log, report = drive(game)
                 data, marker, digest = clock_fixture(game, seconds)
-                with patch.dict(audit_clock.REPLAYS, {("toca" + game, seconds): (None, None, None, digest)}):
+                with (patch.dict(audit_clock.REPLAYS, {("toca" + game, seconds): (None, None, None, digest)}),
+                      patch.dict(audit_clock.ENDS, {"3e": {seconds: (0, seconds)}})):
                     result = audit(game, log + marker, report, seconds, data)
                 self.assertEqual(result["issues"], [])
                 self.assertEqual(result["clock"]["drift_pct"], 0)
                 self.assertEqual(result["clock"]["steps"], seconds * audit_clock.GRIDS[game][1])
-                self.assertEqual(result["window"]["seconds"], seconds + (10 if game == "2" else 0))
+                self.assertEqual(result["window"]["seconds"], seconds + (0 if game == "3" else 10))
                 self.assertEqual(result["fields"][0], 8700 if game == "2" else 7700)
+
+    def test_european_race_against_the_ends(self):
+        log, report = drive("3e")
+        data, marker, _ = clock_fixture("3e", 60)
+        for ends, ok in (((0, 60), True), ((.02, 60.02), True), ((.06, 60.06), False), ((0, 60.02), False), ((0, 59.98), False)):
+            with patch.dict(audit_clock.ENDS, {"3e": {60: ends}}):
+                self.assertEqual("different race time from the replay without a phone" not in audit("3e", log + marker, report, 60, data)["issues"], ok)
+        size = audit_clock.SAMPLE.size                       # one field that repeats the timer of the field before
+        at = 8 + 100 * size
+        data[at + 12:at + 24] = data[at - size + 12:at - size + 24]
+        with patch.dict(audit_clock.ENDS, {"3e": {60: (0, 60)}}):
+            self.assertIn("the race timer skipped or repeated a field", audit("3e", log + marker, report, 60, data)["issues"])
 
     def test_clock_is_required_and_bound_to_run(self):
         log, report = drive("2")

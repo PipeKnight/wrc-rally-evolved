@@ -18,15 +18,16 @@ from profile_frontend import once
 
 # The private link accepts only previously checked translations. These are hashes,
 # not download addresses. An updated recording requires new differential tests.
+# A further boot program of the same game comes as libps2game-NAME.a (programs.hpp in the game's repository).
 TRANSLATIONS = {
     "RD2": {
         "libps2game.a": "207ca56629491a00748f4bdbdd843786d3a48c0aba4e1f6cf0a660614ceeaabd",
-        "leaf.o": "e41db72411cd8e45a3db39315afd753abc77f6b3a9efdb65d3394c7b7e5ba768",
-        "arm64-v8a-toca2-vu.a": "4b9158d4a379756dd772a2a36ba4dd3df4930e4aa73e1c8160f0875d04e1df01",
+        "leaf.o": "641a74dd7e983915b39c463f93c1ad3f0abd4d0f9e7ffd0f703187347b15d6f1",
+        "arm64-v8a-toca2-vu.a": "47480347a15c9a2ec590787cc56fe1885e411e8d6f8b15e8a97a08b7c735af19",
     },
     "RDH": {
         "libps2game.a": "3d7b12a914a4c98fddbdd1b40b745c469117be4ba8e53298d43ccaee04f76787",
-        "arm64-v8a-toca3-vu-joint.a": "93290fb55de7ae9d9dd010faff214c629151f8d842d4af61f33571dde771ce67",
+        "arm64-v8a-toca3-vu-joint.a": "d1944f7fe32008c511f185b3c162d890c2941c57c09873a6717488b3adfd93db",
     },
     # WRC: Rally Evolved keeps the list of its private inputs beside them (manifest.json), one folder per processor.
     "WRC": {},

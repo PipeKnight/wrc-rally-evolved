@@ -17,6 +17,7 @@ if [[ -n $translations ]]; then
     else
         libs+=("$ordered/arm64-v8a-toca3-vu-joint.a")
     fi
+    for more in "$ordered"/libps2game-*.a; do if [[ -s $more ]]; then libs+=("$more"); fi; done      # further boot programs of the game
     defines+=(-DPERSONAL -DOFFLINE_VU)
 fi
 defines+=(-DORDERED_RENDERER -O3 -DNDEBUG -ffp-contract=off ${PROFILE:+"-fprofile-instr-use=$PROFILE"} -I"$renderer/interactive" -I"$renderer"

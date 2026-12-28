@@ -7,9 +7,10 @@ int main(int argc, char **argv) {
     assert(argc == 2);
     std::vector<std::uint8_t> ram(32u << 20);
     const auto path = (std::filesystem::path(argv[1]) / "test-clock.bin").string();
-    for (bool dtm : {true, false}) {
+    for (int race : {0, 50, 60}) {                          // DTM, or Clio at the field rate of the European or American disc
+        const bool dtm = !race;
         const long checkpoint = dtm ? 8000 : 7100, car = dtm ? 0x005B2CE0 : 0x005A78E0;
-        const long first = dtm ? 8700 : 7700, hz = dtm ? 50 : 60, end = first + 60 * hz;
+        const long first = dtm ? 8700 : 7700, hz = dtm ? 50 : race, end = first + 60 * hz;
         RaceTrace bad;
         assert(!bad.start(checkpoint - 1, car, hz, 60, end));
         assert(!bad.start(checkpoint, car, hz, 60, end - 1));

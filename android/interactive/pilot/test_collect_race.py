@@ -12,7 +12,7 @@ from test_audit_race import clock_fixture, drive
 
 class CollectionTest(unittest.TestCase):
     def test_plans(self):
-        for route, rate, short, long in (("2l", 50, 13500, 70500), ("3", 60, 13460, 81860)):
+        for route, rate, short, long in (("2l", 50, 13500, 70500), ("3", 60, 13460, 81860), ("3e", 50, 12500, 69500)):
             for seconds, stop in ((60, short), (1200, long)):
                 plan = clock_plan(route, seconds, {"rate": rate, "last": 0})
                 self.assertEqual((plan["clock"], plan["last"]), (seconds, stop))

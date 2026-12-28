@@ -12,10 +12,11 @@ struct JNIEnv {
     jobject NewDirectByteBuffer(void *, jlong) { static _jobject buffer; return &buffer; }
     // The app compares the boot program's digest here. host.sh has checked it already.
     template <class... A> jboolean CallStaticBooleanMethod(A...) { return 1; }
+    template <class... A> jobject CallStaticObjectMethod(A...) { return nullptr; }      // no objection
     void DeleteLocalRef(jobject) {}
     const char *GetStringUTFChars(jstring, void *) { return nullptr; }
     void ReleaseStringUTFChars(jstring, const char *) {}
-    jstring NewStringUTF(const char *) { return nullptr; }
+    jstring NewStringUTF(const char *) { static _jobject text; return &text; }
     bool ExceptionCheck() { return false; }
     jsize GetArrayLength(jfloatArray) { return 0; }
     void SetFloatArrayRegion(jfloatArray, jsize, jsize, const float *) {}

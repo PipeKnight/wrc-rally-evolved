@@ -125,4 +125,26 @@ against the reference. Then 15 minutes for the European disc, because the librar
 
 The times for the work are estimates. The main risk of step 1 is the fast renderer at 50 Hz in TOCA 3. If it fails, the European disc waits and the American one is not affected.
 
-**For the owner to decide:** the exception for translated disc code in the APKs names the two games and says nothing about editions. Step 1 adds no translated code. Step 2 does.
+**Decided by the owner on 28 December 2026:** every Android port is to support the same disc images as its desktop version. A second translated program may go into TOCA 2's APK, at the size named above.
+The same goal holds for later ports, WRC: Rally Evolved included. What may be published does not change: only the two TOCA games. A text names an edition as supported only after a test with its own image.
+
+## Step 1, done without a phone
+
+Both repositories (branch `ci/android-arm64`) recognise a disc by the SHA-256 of its boot program, from a table with room for several translations. 50 or 60 Hz comes from `VMODE` and no longer chooses the renderer.
+The game gets the phone's language: English, French, German, Italian or Spanish, otherwise English. No translated code was added; each library grew by 8 KB.
+
+Checked on Linux with the app's own driver and the software Vulkan driver, TOCA 3:
+
+| Run | Pictures, fast drawing against the plain one | Sound |
+|---|---|---|
+| Menus, `SLES-53087`, 3,000 fields at 50 Hz | 60 of 60 identical | identical, 960 samples a field |
+| Clio race, `SLES-53087`, 2,100 fields at 50 Hz | 21 of 21 identical | identical, no silence |
+| Menus, `SLUS-21182`, 3,000 fields at 60 Hz | 60 of 60 identical | identical, 800 samples a field |
+| Clio race, `SLUS-21182`, 2,100 fields at 60 Hz | 21 of 21 identical | identical, no silence |
+
+- Languages, with the desktop build: the European disc shows all five, the American one English and French. An English profile opens with a German console, and the card file stays the same.
+- One card holds the profiles of the European and the American edition side by side.
+- The menus leave a black strip at the bottom at 50 Hz, on the desktop as well: the picture has 512 lines and the game draws 448. The race fills it.
+- The race for the phone was replayed for 20 minutes without pictures: the autopilot drove 24.7 km and the game's clock ran 1,200.00 s. A race of 20 laps ends after 1,175 s, so the start was made again with 26.
+
+Not measured here: speed, heat, sound gaps, the update from 1.1.0 and the file picker. Those need the phone.

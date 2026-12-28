@@ -40,7 +40,7 @@ aarch64-linux-android28-clang++ -std=c++20 -O2 -fPIC -shared -static-libstdc++ \
     -DBENCH ${DEFINES:-} -DPERSONAL -DOFFLINE_VU -DORDERED_RENDERER \
     -I"$renderer/interactive" -I"$renderer" -I"$fast/runtime/include" -I"$fast/runtime/src" \
     -I"$fast/runtime/src/gs" -I"$fast/runtime/src/gs/gpu" -I"$wg/include" -I"$src" \
-    "-DBOOT_FILE=\"$boot\"" "-DARCHIVE_NAME=\"$archive\"" "-DPAL_DISC=$pal" \
+    "-DARCHIVE_NAME=\"$archive\"" \
     -I"$renderer/touch" -I"$renderer/touch/gt3" -I"$chdr/include" \
     "$src/driver.cpp" "$work/chdr.o" "$renderer"/touch/gt3/input/*.cpp "$renderer"/touch/gt3/base/*.cpp "$@" "${objects[@]}" "$original/native/libps2game.a" "${vu[@]}" \
     "$original/native/libps2runtime.a" "$wg/lib/libwgpu_native.a" -laaudio -landroid -llog -ldl -o "$work/libdriver.so"

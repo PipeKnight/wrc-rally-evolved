@@ -1,4 +1,4 @@
-// Optional TEST-only capture for the two endurance grids in ../../toca_grid.py.
+// Optional TEST-only capture for the two endurance grids in ../../toca_grid.py and the European Clio race (audit_clock.py).
 // Collect in memory at pad latch. Do no file I/O until the driver stops.
 #pragma once
 #include <chrono>
@@ -26,7 +26,7 @@ public:
     bool start(long checkpoint, long car, long hz, long seconds, long stop) {
         if (seconds != 60 && seconds != 1200) return false;
         if (checkpoint == 8000 && car == 0x005B2CE0 && hz == 50) first = 8700;
-        else if (checkpoint == 7100 && car == 0x005A78E0 && hz == 60) first = 7700;
+        else if (checkpoint == 7100 && car == 0x005A78E0 && (hz == 60 || hz == 50)) first = 7700;      // 50: the European disc
         else return false;
         if (stop < first + seconds * hz) return false;
         player = car;

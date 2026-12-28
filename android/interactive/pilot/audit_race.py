@@ -1,6 +1,6 @@
 """Cross-check a TEST drive. The log alone cannot certify the game clock or audible output.
 
-Usage: python audit_race.py 2|3 RUN.log RUN-report.txt [--seconds 60] [--clock race-clock.bin]
+Usage: python audit_race.py 2|3|3e RUN.log RUN-report.txt [--seconds 60] [--clock race-clock.bin]
 Keep both inputs private. The log is from logcat -d -s Pilot Driver.
 """
 import argparse
@@ -13,7 +13,7 @@ import audit_clock
 
 
 REPORT = runpy.run_path(str(Path(__file__).resolve().parents[1] / "report-check.py"))
-GRIDS = {"2": ("SLES_526.38", 8000), "3": ("SLUS_211.82", 7100)}
+GRIDS = {"2": ("SLES_526.38", 8000), "3": ("SLUS_211.82", 7100), "3e": ("SLES_530.87", 7100)}
 MOTION = re.compile(r"Pilot\s*: field (\d+), (\d+) m, [\d.]+ m/s")
 SOUND = re.compile(r"Driver\s*: Field (\d+) audio=(\d+) missed=(\d+) xruns=(-?\d+)")
 
@@ -65,7 +65,7 @@ def audit(game, log, report, seconds=1200, clock=None):
         issues.append("missing or wrong checkpoint")
     if f"Boot {serial} Vulkan=1 audio=1" not in log:
         issues.append("missing Vulkan and audio boot")
-    if not report.startswith(f"TEST TOCA Race Driver {game} TEST around libdriver "):
+    if not report.startswith(f"TEST TOCA Race Driver {game[0]} TEST around libdriver "):
         issues.append("missing or wrong TEST report")
     if not REPORT["vulkan_started"](report):
         issues.append("Vulkan startup unconfirmed in report")

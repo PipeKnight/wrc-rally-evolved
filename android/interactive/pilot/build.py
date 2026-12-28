@@ -40,7 +40,7 @@ final class BuildDisc {{
     static final boolean BENCH = true, HALF = {game['half']};
 }}''')
     run(java / f"javac{exe}", "-nowarn", "--release", "11", "-encoding", "UTF-8", "-classpath", jar, "-d", "classes", android / "Driver.java",
-        *android.glob("NewCard.java"),       # its packed card is left out here, so a test starts with a blank card unless it brings one
+        *android.glob("Discs.java"), *android.glob("NewCard.java"),       # its packed card is left out here, so a test starts with a blank card unless it brings one
         HERE.parent.parent / "touch/TouchView.java", HERE / "Pilot.java", "BuildDisc.java", cwd=work)
     run(java / f"java{exe}", "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--lib", jar, "--min-api", "28", "--output", "dex",
         *sorted((work / "classes").rglob("*.class")), cwd=work)

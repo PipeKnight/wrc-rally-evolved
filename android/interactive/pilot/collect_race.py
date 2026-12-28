@@ -11,9 +11,9 @@ def clock_plan(route, seconds, plan):
     """Keep diagnostics unchanged. Pad the stop field for report export."""
     explicit = "clock" in plan
     diagnostic = plan.keys() & {"record", "check", "slow", "skip", "half", "cores", "profile", "log"}
-    if route not in ("2l", "3") or diagnostic:
+    if route not in ("2l", "3", "3e") or diagnostic:
         if explicit:
-            raise ValueError("clock requires 2l or 3 with default settings and no diagnostics")
+            raise ValueError("clock requires 2l, 3 or 3e with default settings and no diagnostics")
         return plan
     # Older 21-minute commands already include a one-minute tail.
     if not explicit and seconds not in (60, 1200, 1260):
@@ -21,7 +21,7 @@ def clock_plan(route, seconds, plan):
     duration = int(plan.get("clock", 1200 if seconds == 1260 else seconds))
     if duration not in (60, 1200):
         raise ValueError("clock must be 60 or 1200")
-    first, rate, _ = GRIDS[route[0]]
+    first, rate, _ = GRIDS[route.rstrip("l")]
     if int(plan["rate"]) != rate:
         raise ValueError("wrong grid rate")
     return plan | {"clock": duration, "last": max(int(plan["last"]), first + rate * (duration + 36))}

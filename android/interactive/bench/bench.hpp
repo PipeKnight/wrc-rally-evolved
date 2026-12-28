@@ -61,7 +61,7 @@ inline int read(const std::string &card, int fd) {
     return disc.empty() ? fd : open(disc.c_str(), O_RDONLY);
 }
 // Every "env NAME VALUE" line reaches the runtime before it reads its switches.
-inline void load() {
+inline void load(int fields) {
     // The runtime reports to stderr, which Android drops.
     if (value("log", 0)) {
         std::freopen((folder + "/runtime.txt").c_str(), "w", stderr);
@@ -72,7 +72,7 @@ inline void load() {
     if (keys.count("mode")) ordered_strip::mode = ordered_strip::Mode(value("mode", 0));   // see ../../ordered_strip.hpp
     if (keys.count("parts")) ordered_strip::parts = unsigned(value("parts", 0));
     ps2::g_options.rtc_epoch = value("clock", 0);   // seconds since 1970 for the console's clock; 0 is the phone's, which differs in every cold start
-    drive.load(path("road"), uint32_t(value("player", 0)), PAL_DISC ? 50 : 60);
+    drive.load(path("road"), uint32_t(value("player", 0)), fields);
     drive.turn(value("backwards", 0), value("mirrored", 0));
     const auto metres = [](const char *key, float other) { return keys.count(key) ? std::strtof(keys[key].c_str(), nullptr) : other; };
     limits = [=] { drive.race(metres("grip", 0), metres("top", 60), metres("brakes", .55f * metres("grip", 0))); };

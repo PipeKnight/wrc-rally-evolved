@@ -231,7 +231,7 @@ std::string play(JNIEnv *env, jclass activity, int fd, const std::string &card, 
     setenv("PS2_INTERP_RANGE", "all", 1);
 #endif
 #ifdef BENCH
-    bench::load();
+    bench::load(PAL_DISC ? 50 : 60);
 #endif
     ps2::read_switches();
     auto &options = ps2::g_options;
