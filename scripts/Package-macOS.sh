@@ -65,6 +65,21 @@ hdiutil attach -nobrowse -readonly -mountpoint "$stage/mount" "$dmg"
 trap 'hdiutil detach -quiet "$stage/mount"' EXIT
 exe="$stage/mount/$base.app/Contents/MacOS/$base"
 lipo "$exe" -verify_arch arm64
+# Verify that RecompLauncher can prepare and start the mounted app with the same save directory.
+python3 - "$stage/mount/$base.app" <<'PY'
+import json
+import sys
+from pathlib import Path
+bundle = Path(sys.argv[1])
+profile = json.loads((bundle / "Contents/Resources/recomplauncher.json").read_text())
+for step in ("prepare", "start"):
+    command = profile[step]
+    args = command["args"]
+    if bundle.name not in command["program"] or args[args.index("--data-dir") + 1] != "{data}":
+        sys.exit(f"RecompLauncher {step} must target {bundle.name} and use the managed data directory")
+if "{data}/*.ps2" not in profile["saves"]:
+    sys.exit("RecompLauncher must back up the memory cards in its data directory")
+PY
 python3 tests/achievements/check.py "$stage/mount/$base.app/Contents/Resources/support"
 "$exe" --version | grep -F " $version"
 "$exe" --help | grep -i 'disc'
@@ -106,4 +121,13 @@ print("Mounted upgrade and repeat inspection passed")
 PY
 hdiutil detach -quiet "$stage/mount"
 trap - EXIT
-(cd build/mac && shasum -a 256 "$target.dmg" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+# RecompLauncher reads its profile beside the signed app at the ZIP root.
+cp "$res/recomplauncher.json" "$stage/distribution/"
+(cd "$stage/distribution" && /usr/bin/zip -qry "../$target.zip" "$base.app" recomplauncher.json)
+ditto -x -k "$stage/$target.zip" "$stage/unpacked"
+unpacked="$stage/unpacked/$base.app"
+cmp "$stage/unpacked/recomplauncher.json" "$unpacked/Contents/Resources/recomplauncher.json"
+codesign --verify --strict "$unpacked"
+"$unpacked/Contents/MacOS/$base" --version | grep -F " $version"
+cp "$stage/$target.zip" build/mac/
+(cd build/mac && shasum -a 256 "$target.dmg" "$target.zip" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
