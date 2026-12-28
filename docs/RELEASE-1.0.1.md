@@ -40,10 +40,12 @@ In the menus, Enter chooses and Esc goes back. This is the standard layout of th
 - **Linux, NVIDIA card, nothing stored by the graphics driver yet:** the first picture came after about 9 seconds instead of 33, with the message on the screen until then. The computer was busy with other work. With everything stored it takes about 2 seconds, as before.
 - **Another resolution chosen in the F1 menu,** once with the background work finished and once in the middle of it: the picture is the same as in 1.0.0.
 - **The old Windows compiler:** I reproduced the wait of minutes in a Windows environment on Linux. After almost 5 minutes not even one of the four resolutions was ready. That is why the game now uses Vulkan if Microsoft's newer compiler is missing.
+- **Real Direct3D 12:** on a Windows machine at GitHub without a graphics card, the start of the graphics part works with Microsoft's newer compiler and without it. This test does not run the game itself.
 - **The setup:** a failed download, a second try and a failed preparation, with made-up files.
 
 ### Known limits
 
+- If Microsoft's newer compiler is missing and the graphics card has no Vulkan either, only the old compiler is left. Then the window shows the note for about half a minute before the first picture, longer on a slow PC. Setup tells you when that part is missing; please run it again with an internet connection.
 - Not tried: the game on a real Windows PC with this version, a Mac, a Steam Deck, AMD and Intel graphics cards.
 - **Anisotropic filtering, "Quality", and 6× or 8×:** the first start with them takes longer, because setup prepares only the default. The window says so.
 - The other limits are those of [1.0.0](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.0).

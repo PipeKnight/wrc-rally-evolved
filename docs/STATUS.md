@@ -15,6 +15,9 @@ cannot save this part. In logs from players one resolution took 0.8 to 5.8 s wit
 | DXC: a second way to download it, a clear message, once more in the background at a start | `scripts/test_shader_compiler.py` | A real failed download on Windows |
 | The shader step of the setup counts as done only when it worked | `scripts/test_warm_card.py` | |
 
+**Real Direct3D 12.** The workflow "Windows graphics start" passed on GitHub on 2026-12-28, with Microsoft's software card. With DXC the shaders of the chosen resolution were ready after 2.3 s. Without DXC the game asked for
+Vulkan first, found none there and took Direct3D 12 with the old compiler: 29.4 s, of them 28.4 s for the draw program with mipmaps alone. A start without a usable card ends with an answer. The test covers the start of the graphics part, not the game.
+
 ## 27 December 2026 · Version 1.0.0
 
 What is new since v0.2.28, and what it was tested with:
