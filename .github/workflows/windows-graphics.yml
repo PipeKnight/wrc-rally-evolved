@@ -1,0 +1,23 @@
+name: Windows graphics start
+
+# Real Direct3D 12 with Microsoft's software card. Started by hand after changes to the start of the graphics card part.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Start with and without Microsoft's DXC
+        shell: powershell
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -UseBasicParsing 'https://codeload.github.com/exoteric33/ps2-native-recomp/zip/157e1781de61c1b338986a8f6350024838c048f1' -OutFile "$env:RUNNER_TEMP\backend.zip"
+          ./scripts/Test-GraphicsStart.ps1 -BackendArchive "$env:RUNNER_TEMP\backend.zip" -WorkFolder "$env:RUNNER_TEMP\graphics"
