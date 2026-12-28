@@ -1,6 +1,7 @@
 From ps2-native-recomp (MIT), https://github.com/exoteric33/ps2-native-recomp
   commit 99c285a by ripsnort: perf(tiles): precompute geometry constants, store tile/len in Span, merge count passes
 Changed here: the exact coverage of triangles (z-sample-spans.patch) writes the new spans and is called from the new loop.
+Local change: reuse the strip total computed when choosing the list format.
 Taken from my port the-fast-and-the-furious and fitted to this patch stack.
 
 diff --git a/runtime/src/gs/gpu/tiles.cpp b/runtime/src/gs/gpu/tiles.cpp
@@ -64,11 +65,13 @@ diff --git a/runtime/src/gs/gpu/tiles.cpp b/runtime/src/gs/gpu/tiles.cpp
      std::size_t counted = 0;      // spans already counted
  
      void prepare() {
-@@ -107,13 +118,14 @@ struct Builder {
+@@ -106,14 +117,15 @@ struct Builder {
+         strip_count.assign(slots, 0);
          strip_fill.assign(slots, 0);
      }
-     Lists finish_strips(Room room, void *context);
+-    Lists finish_strips(Room room, void *context);
 -    void add_spans(const std::uint32_t *rec, std::uint32_t lo, std::uint32_t hi, std::uint16_t prim);
++    Lists finish_strips(Room room, void *context, std::uint32_t total);
 +    void add_slanted_spans(const std::uint32_t *rec, int tx0, int ty0, int tx1, int ty1, int by0, int by1, std::uint16_t prim, const Geometry &geo);
      // A batch in steps: begin, add its shapes in order (all at once, or a part whenever more are drawn: the spans and counts come out the same,
      // since they are made shape by shape and span by span in the same order either way), finish for the table and the lists.
@@ -268,7 +271,7 @@ diff --git a/runtime/src/gs/gpu/tiles.cpp b/runtime/src/gs/gpu/tiles.cpp
          }
          // (ratio 0 keeps every batch per tile, an empty one too)
 -        if (g_geo.strip_ratio > 0.0 && static_cast<double>(strip_total) <= g_geo.strip_ratio * static_cast<double>(total)) return finish_strips(room, context);
-+        if (geo.strip_ratio > 0.0 && static_cast<double>(strip_total) <= geo.strip_ratio * static_cast<double>(total)) return finish_strips(room, context);
++        if (geo.strip_ratio > 0.0 && static_cast<double>(strip_total) <= geo.strip_ratio * static_cast<double>(total)) return finish_strips(room, context, static_cast<std::uint32_t>(strip_total));
          for (std::uint32_t n = 0; n < touched_n; ++n) std::memset(strip_count.data() + static_cast<std::size_t>(touched[n]) * kStripSlots, 0, kStripSlots * 4);
      }
 -    const std::int32_t tiles_per_row = g_geo.per_row;
@@ -352,10 +355,12 @@ diff --git a/runtime/src/gs/gpu/tiles.cpp b/runtime/src/gs/gpu/tiles.cpp
      counted = 0;
      Lists lists;
      lists.tiles = tiles;
-@@ -371,12 +439,12 @@ Lists Builder::finish(Room room, void *context) {
+@@ -370,20 +438,15 @@ Lists Builder::finish(Room room, void *context) {
+ 
  // finish with strips: the tiles in the same order, each with one list per strip (configure in tiles.hpp). A strip's list is its tile's list without the
  // shapes whose box misses the strip's rows, in the same order.
- Lists Builder::finish_strips(Room room, void *context) {
+-Lists Builder::finish_strips(Room room, void *context) {
++Lists Builder::finish_strips(Room room, void *context, std::uint32_t total) {
 +    const Geometry geo = g_geo;
      std::uint32_t *const count = this->count.data();
      std::uint32_t *const strip_count = this->strip_count.data();
@@ -366,8 +371,15 @@ diff --git a/runtime/src/gs/gpu/tiles.cpp b/runtime/src/gs/gpu/tiles.cpp
 +    const std::uint32_t strips = static_cast<std::uint32_t>(geo.strips), entry = strips + 2;
      const Span *const span_list = spans.spans.get();
      const std::size_t span_count = spans.size();
-     std::uint32_t total = 0;
-@@ -391,19 +459,23 @@ Lists Builder::finish_strips(Room room, void *context) {
+-    std::uint32_t total = 0;
+-    for (std::uint32_t n = 0; n < touched_n; ++n) {
+-        const std::uint32_t *const s = strip_count + static_cast<std::size_t>(touched[n]) * kStripSlots;
+-        total += s[0] + s[1] + s[2] + s[3];
+-    }
+     const std::uint32_t tiles = touched_n;
+     const std::uint32_t table = tiles * entry + 2;
+     const std::uint32_t list_words = (total + 1) / 2;
+@@ -391,19 +454,23 @@ Lists Builder::finish_strips(Room room, void *context) {
      std::uint32_t *const grown = room(context, words);
      if (list_words) grown[words - 1] = 0;
      std::uint32_t cursor = 0;
@@ -394,7 +406,7 @@ diff --git a/runtime/src/gs/gpu/tiles.cpp b/runtime/src/gs/gpu/tiles.cpp
      }
      grown[tiles * entry] = 0;
      grown[tiles * entry + 1] = cursor;
-@@ -411,10 +483,9 @@ Lists Builder::finish_strips(Room room, void *context) {
+@@ -411,10 +478,9 @@ Lists Builder::finish_strips(Room room, void *context) {
      for (std::size_t k = 0; k < span_count; ++k) {
          const Span sp = span_list[k];
          const std::uint16_t index = sp.prim;
@@ -408,7 +420,7 @@ diff --git a/runtime/src/gs/gpu/tiles.cpp b/runtime/src/gs/gpu/tiles.cpp
              std::uint32_t *const f = strip_fill + static_cast<std::size_t>(t + j) * kStripSlots;
              for (std::uint32_t m = mask; m; m &= m - 1) {
                  const std::uint32_t at = f[__builtin_ctz(m)]++;
-@@ -422,12 +493,9 @@ Lists Builder::finish_strips(Room room, void *context) {
+@@ -422,12 +488,9 @@ Lists Builder::finish_strips(Room room, void *context) {
              }
          }
      }
@@ -422,7 +434,7 @@ diff --git a/runtime/src/gs/gpu/tiles.cpp b/runtime/src/gs/gpu/tiles.cpp
      counted = 0;
      Lists lists;
      lists.tiles = tiles;
-@@ -695,6 +763,15 @@ void configure(int scale, int tile, bool strips, double strip_ratio, bool native
+@@ -695,6 +758,15 @@ void configure(int scale, int tile, bool strips, double strip_ratio, bool native
      g_geo.strips = strips && (tile == 4 || tile == 8) ? tile / 2 : 0;
      g_geo.strip_ratio = strip_ratio;
      g_geo.native_bounds = scale == 1 && native_bounds;
