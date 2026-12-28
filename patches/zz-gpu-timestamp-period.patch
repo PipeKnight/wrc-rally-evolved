@@ -1,0 +1,48 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -124,4 +124,12 @@
+ 
+ bool g_timestamps = false;
++// Native queues report hardware ticks. Browser and normalized queries
++// already use nanoseconds. Subtract first to preserve small deltas.
++double g_timestamp_ns = 1.0;
++std::uint64_t timestamp_ns(std::uint64_t start, std::uint64_t end) {
++    if (end <= start) return 0;
++    const double ns = static_cast<double>(end - start) * g_timestamp_ns;
++    return ns >= 0.0 && ns < 0x1p64 ? static_cast<std::uint64_t>(ns + 0.5) : 0;
++}
+ std::uint32_t g_vendor_id = 0;  // PCI vendor id of the chosen adapter (0x8086 Intel), 0 when unknown
+ WGPUQuerySet g_queries = nullptr;
+@@ -3721,5 +3729,5 @@
+             while (info < g_command_info.size() && g_command_info[info].index < i) ++info;
+             std::fprintf(g_profile_out, "%llu %u %s %llu %u %u", static_cast<unsigned long long>(frame_count()), i, kEntryPoints[g_commands[i].pipeline],
+-                         static_cast<unsigned long long>(t[i * 2 + 1] > t[i * 2] ? t[i * 2 + 1] - t[i * 2] : 0), g_commands[i].x, g_commands[i].y);
++                         static_cast<unsigned long long>(timestamp_ns(t[i * 2], t[i * 2 + 1])), g_commands[i].x, g_commands[i].y);
+             if (info < g_command_info.size() && g_command_info[info].index == i)
+                 for (std::uint32_t v : g_command_info[info].values) std::fprintf(g_profile_out, " %u", v);
+@@ -3728,5 +3736,5 @@
+         if (t && timed > n)
+             std::fprintf(g_profile_out, "%llu %u present %llu %u %u %u %u %u %u\n", static_cast<unsigned long long>(frame_count()), n,
+-                         static_cast<unsigned long long>(t[n * 2 + 1] > t[n * 2] ? t[n * 2 + 1] - t[n * 2] : 0), g_surface_width, g_surface_height, post::g_blit[0],
++                         static_cast<unsigned long long>(timestamp_ns(t[n * 2], t[n * 2 + 1])), g_surface_width, g_surface_height, post::g_blit[0],
+                          post::g_blit[1], post::g_blit[4], post::g_blit[7]);  // window size, picture size, blend of two fields, look
+         wgpuBufferUnmap(g_profile_read);
+@@ -3807,5 +3815,5 @@
+             std::memcpy(t, mapped, sizeof t);
+             if (t[1] > t[0]) {
+-                g_measured_ns += t[1] - t[0];
++                g_measured_ns += timestamp_ns(t[0], t[1]);
+                 ++g_measured;
+             }
+@@ -5175,4 +5183,11 @@
+     if (g_dx12_compiler) std::fprintf(stderr, "[gpu] Direct3D 12 shader compiler: %s (PS2_DX12_COMPILER=fxc|dxc picks)\n", g_dx12_compiler);
+     g_queue = wgpuDeviceGetQueue(g_device);
++#ifndef __EMSCRIPTEN__
++    if (g_timestamps) {
++        const double period = wgpuQueueGetTimestampPeriod(g_queue);
++        g_timestamp_ns = std::isfinite(period) && period > 0.0 ? period : 1.0;
++        std::fprintf(stderr, "[gpu] Timestamp period %.9g ns per tick\n", g_timestamp_ns);
++    }
++#endif
+ 
+     if (const std::string spec = os::env("PS2_GPU_PROFILE"); !spec.empty()) {
