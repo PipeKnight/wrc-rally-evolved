@@ -14,7 +14,14 @@ for header in generated.hpp ee_live.hpp cpu.hpp; do
  cmp "engine/runtime/include/ps2/$header" "$1/runtime/include/ps2/$header"
 done
 test -f "$1/runtime/src/system.cpp"
-grep -q PS2_EE_LIVE_REPEATED_INTERPRET "$1/runtime/src/dispatch.cpp"
+python3 -B - "$src/../scripts" "$1" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from ps2nr_sdk import GAME, REV
+if (Path(sys.argv[2]) / "PIPEKNIGHT").read_text().splitlines() != [GAME, REV]:
+    raise SystemExit("Use the pinned WRC: Rally Evolved ps2nr SDK.")
+PY
 mkdir engine-wrc
 cp -R "$1"/{cmake,host,runtime,recomp,CMakeLists.txt,tests} engine-wrc/
 sed -i '/#include "gs\/gpu\/hwdraw.hpp"/d;/gs::gpu::hw::read_switches()/d' engine-wrc/runtime/src/system.cpp

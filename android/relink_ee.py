@@ -10,8 +10,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def instrument(source):
-    anchor = "        record_miss(pc);\n        char reason[64];"
-    if source.count(anchor) != 1:
+    # missing_code() no longer has the dispatch depth. Fall back in dispatch
+    # itself, after its attempts to find a translation and before the halt.
+    anchor = "        missing_code(c, pc);\n        return;"
+    if source.count(anchor) != 1 or "[offline-ee] entry" in source:
         raise ValueError("Unexpected EE dispatch structure")
     return source.replace(anchor, r'''        // Private coverage probe only. Leave invalid addresses to the normal halt path.
         if (pc >= 0x10000u && pc < 0x02000000u && !(pc & 3u)) {

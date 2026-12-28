@@ -58,12 +58,12 @@ class TouchTests(unittest.TestCase):
 
 class OfflineTests(unittest.TestCase):
     def test_interpreter_fallback_is_narrow(self):
-        halt = "        record_miss(pc);\n        char reason[64];"
+        halt = "        missing_code(c, pc);\n        return;"
         changed = instrument(halt)
         self.assertIn("pc < 0x02000000u && !(pc & 3u)", changed)
         self.assertIn("return interpret(c, 0u, depth);", changed)
         self.assertTrue(changed.endswith(halt))
-        for invalid in ("", halt + halt):
+        for invalid in ("", halt + halt, changed):
             with self.assertRaises(ValueError):
                 instrument(invalid)
 

@@ -5,6 +5,11 @@ import profile_strip
 from profile_frontend import once
 
 def indexed_dispatch(code):
+    # ps2nr already checks the instance before revalidating a fixed module.
+    ready = """if (std::any_of(g_instances.begin(), g_instances.end(), [&](const Instance &i) { return i.module == &m; })) continue;
+                if (!loaded_at(m, m.fixed_base)) continue;"""
+    if code.count(ready) == 1 and code.count("if (m.fixed_base && pc - m.fixed_base < m.size) {") == 1:
+        return code
     # Already in-place instances ran in_place() just above. A second full check
     # here used to discard the result whether it passed or failed. Check identity
     # first. Never reuse a previous positive content check after a write.
@@ -15,6 +20,12 @@ def indexed_dispatch(code):
                 if (!loaded_at(m, m.fixed_base)) continue;''')
 
 def indexed_gpu(code):
+    # ps2nr can share a partial picture only when its decoded rows cover
+    # the request. The pilot's whole-texture index cannot express that.
+    if (code.count("if (!same_key(o, w)) continue;") == 1 and
+            code.count("if (d.v0 <= req_v0 && req_v1 <= d.v1)") == 1 and
+            code.count("w[24] = d.offset - (d.v0 << tw);") == 1):
+        return code
     code=once(code,"    static const int kKey[] = {12, 13, 14, 15, 16, 17, 20, 22};",
               "    static mobile_decode::Index lookup;\n    lookup.reset(setups);")
     code=once(code,'''        bool shared = false;

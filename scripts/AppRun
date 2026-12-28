@@ -4,7 +4,7 @@ set -euo pipefail
 install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
-revision=ead305f033643cf9d3239cf90acc2fb676a5052e
+revision=66b45270e204a3ab83f134ead6c286b1915c12f9
 export PS2_GS_PCSX2=0
 runner_revision=gs-native32-43
 
@@ -98,7 +98,7 @@ setup=${setup:-"$data/cache/setup"}
 mkdir -p -- "$setup"
 setup=$(realpath -- "$setup")
 # The SDK digest separates games sharing the same checkout and setup directory.
-backend="$setup/linux-ps2-native-recomp-$revision-95cb27a4d86e-$runner_revision"
+backend="$setup/linux-ps2-native-recomp-$revision-64a886301541-$runner_revision"
 
 exec 9>"$setup/.wrc-linux.lock"
 flock 9
@@ -117,7 +117,7 @@ if [[ ! -x "$backend/scripts/port.sh" ]]; then
         staging=$(mktemp -d -- "$setup/.wrc-stage.XXXXXXXX")
         trap '[[ -z $staging ]] || rm -rf -- "$staging"' EXIT
         export GIT_CEILING_DIRECTORIES="$staging"
-        printf '%s  %s\n' 95cb27a4d86e24053a4a964e94e143fd81557630030100ba4e8835bfaaaadb88 "$support/backend.zip" | sha256sum --check --status
+        printf '%s  %s\n' 64a886301541e1575feb926e3e0059700f8166fec462c7656635cfdefb1cd60b "$support/backend.zip" | sha256sum --check --status
         unzip -q "$support/backend.zip" -d "$staging"
         cd -- "$staging/ps2-native-recomp-$revision"
         cd -- "$setup"

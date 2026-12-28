@@ -2,7 +2,7 @@
 import io
 import unittest
 from analyze_cpu import aggregate
-from mobile_batch import indexed_dispatch
+from mobile_batch import indexed_dispatch, indexed_gpu
 
 class ProfileTests(unittest.TestCase):
     def test_device_mesh_audit(self):
@@ -33,12 +33,22 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             indexed_dispatch("bool loaded_at() { return false; }")
 
+    def test_partial_decode_keeps_its_row_bounds(self):
+        code = """if (!same_key(o, w)) continue;
+        if (d.v0 <= req_v0 && req_v1 <= d.v1) {
+            w[24] = d.offset - (d.v0 << tw);
+        }"""
+        self.assertEqual(indexed_gpu(code), code)
+        with self.assertRaises(ValueError):
+            indexed_gpu(code.replace("req_v1 <=", "req_v1 >"))
+
     def test_dispatch_preserves_the_validation_of_new_modules(self):
         original="""if (m.fixed_base && pc - m.fixed_base < m.size && loaded_at(m, m.fixed_base)) {
                 if (std::any_of(g_instances.begin(), g_instances.end(), [&](const Instance &i) { return i.module == &m; })) continue;
                 add_instance();
             }"""
         updated=indexed_dispatch(original)
+        self.assertEqual(indexed_dispatch(updated), updated)
         self.assertEqual(updated.count("loaded_at(m, m.fixed_base)"),1)
         self.assertLess(updated.index("std::any_of"),updated.index("if (!loaded_at"))
         self.assertLess(updated.index("if (!loaded_at"),updated.index("add_instance()"))
