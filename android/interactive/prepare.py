@@ -22,6 +22,7 @@ from profile_frontend import once
 TRANSLATIONS = {
     "RD2": {
         "libps2game.a": "207ca56629491a00748f4bdbdd843786d3a48c0aba4e1f6cf0a660614ceeaabd",
+        "libps2game-usa.a": "ec6f6c346a2d443bb5a9c409ce41525b9d44d2d47a757e056bed3a00847bd6ba",
         "leaf.o": "641a74dd7e983915b39c463f93c1ad3f0abd4d0f9e7ffd0f703187347b15d6f1",
         "arm64-v8a-toca2-vu.a": "47480347a15c9a2ec590787cc56fe1885e411e8d6f8b15e8a97a08b7c735af19",
     },
