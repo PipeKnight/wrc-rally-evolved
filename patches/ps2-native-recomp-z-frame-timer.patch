@@ -1,6 +1,6 @@
 --- a/host/window.cpp
 +++ b/host/window.cpp
-@@ -1489,4 +1489,42 @@
+@@ -1489,4 +1489,50 @@
 
 -// Waits until the performance counter reaches `target`: sleeps while more than 2 ms are left, then spins, for a frame edge within
 -// a few microseconds (SDL_Delay alone wakes up to a millisecond late, which is the unevenness this is meant to remove).
@@ -8,7 +8,7 @@
 +// Keep the guest clock and audio correction unchanged. Sleep most of the
 +// remaining interval and let the existing loop handle the final fraction.
 +static bool wait_for_frame_timer(double left_ms) {
-+    if (left_ms < 1.05 || left_ms > 25.0) return false;
++    if (!(left_ms > 0.0 && left_ms <= 25.0)) return false;
 +    struct Timer {
 +        HANDLE handle = ps2::os::env("PS2_FRAME_TIMER") == "0" ? nullptr :
 +            CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
@@ -25,8 +25,16 @@
 +    };
 +    static thread_local Timer timer;
 +    if (!timer.handle) return false;
++    // A scheduler yield can give the final fraction of a frame to
++    // another runnable thread for its entire time slice. Let the timer
++    // cover most of the wait, then pause briefly and reread the clock.
++    constexpr double lead_ms = 0.20;
++    if (left_ms <= lead_ms + 0.05) {
++        YieldProcessor();
++        return true;
++    }
 +    LARGE_INTEGER due{};
-+    due.QuadPart = -static_cast<LONGLONG>((left_ms - 0.80) * 10000.0);
++    due.QuadPart = -static_cast<LONGLONG>((left_ms - lead_ms) * 10000.0);
 +    if (!SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE)) {
 +        timer.disable();
 +        return false;
@@ -45,7 +53,7 @@
 +// Always check the performance counter again. Keep the original coarse
 +// sleep and yield loop when no high resolution timer is available.
  void wait_until(std::uint64_t target) {
-@@ -1497,2 +1535,5 @@
+@@ -1497,2 +1543,5 @@
          const double left_ms = static_cast<double>(target - now) * 1000.0 / static_cast<double>(frequency);
 +#if defined(_WIN32) && defined(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)
 +        if (wait_for_frame_timer(left_ms)) continue;
