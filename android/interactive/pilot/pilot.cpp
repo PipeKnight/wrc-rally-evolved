@@ -217,6 +217,16 @@ void read_plan() {
 }
 
 // "env" has to be there before the game's library starts: this library is loaded first.
+static std::map<std::string, std::string> &planned() {
+    static std::map<std::string, std::string> all;
+    return all;
+}
+// The app sets some switches itself. This library's functions come first in the search, so the plan's value stays.
+extern "C" [[gnu::visibility("default")]] int setenv(const char *name, const char *value, int overwrite) {
+    static const auto libc = reinterpret_cast<int (*)(const char *, const char *, int)>(dlsym(dlopen("libc.so", RTLD_NOW), "setenv"));
+    if (const auto mine = planned().find(name); mine != planned().end()) return libc(name, mine->second.c_str(), 1);
+    return libc(name, value, overwrite);
+}
 [[gnu::constructor]] static void switches() {
     std::string app;
     std::getline(std::ifstream("/proc/self/cmdline"), app, '\0');
@@ -225,7 +235,7 @@ void read_plan() {
         if (key != "env") continue;
         std::istringstream words(value);
         for (std::string one; std::getline(words, one, ';');)
-            if (const auto at = one.find('='); at != one.npos) setenv(one.substr(0, at).c_str(), one.substr(at + 1).c_str(), 1);
+            if (const auto at = one.find('='); at != one.npos) planned()[one.substr(0, at)] = one.substr(at + 1), setenv(one.substr(0, at).c_str(), "", 1);
     }
 }
 

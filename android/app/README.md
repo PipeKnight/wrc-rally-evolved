@@ -6,9 +6,9 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 
 | Game | Folder | State on 28 December 2026 |
 |---|---|---|
-| Tokyo Xtreme Racer Zero | [`games/txrz`](../games/txrz) | on the phone, 28 December 2026: 20 minutes on the motorway at 100.0 %, no sound gap, 36 of 69,238 pictures left out. Not tried: the touch buttons, saving |
-| Wangan Midnight | [`games/wangan`](../games/wangan) | on the phone, 28 December 2026: 12 minutes of races at 100.0 %, no sound gap, 58 of 42,439 pictures left out. Not tried: the touch buttons, saving |
-| Rumble Racing | [`games/rumble`](../games/rumble) | on the phone, 29 December 2026: five minutes of a race with eight cars, driven by the autopilot, at 99.8 to 100.3 %, 7 short sound gaps in it, 45 % of the pictures of the whole run left out. Not tried: a race to its end, the touch buttons, saving |
+| Tokyo Xtreme Racer Zero | [`games/txrz`](../games/txrz) | on the phone, 28 December 2026: 20 minutes on the motorway at 100.0 %, no sound gap, 36 of 69,238 pictures left out. 29 December: every touch button, a save that is still there after a restart |
+| Wangan Midnight | [`games/wangan`](../games/wangan) | on the phone, 28 December 2026: 12 minutes of races at 100.0 %, no sound gap, 58 of 42,439 pictures left out. 29 December: every touch button, a save that is still there after a restart |
+| Rumble Racing | [`games/rumble`](../games/rumble) | on the phone, 29 December 2026: five minutes of a race with eight cars, driven by the autopilot, at 99.8 to 100.3 %, 7 short sound gaps in it, 45 % of the pictures of the whole run left out, which is too many for a release. Every touch button, a save that is still there after a restart. Not tried: a race to its end, the two item buttons with an item |
 
 **Nothing here is published.** An APK with `--translations` holds compiled code of the game. Only TOCA 2 and TOCA 3 have the owner's permission for that.
 
@@ -36,7 +36,7 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 | `files` | Files that only this game's disc has |
 | `switches` | Switches of the runtime |
 | `drawing` | The renderer's mode ([`ordered_strip.hpp`](../ordered_strip.hpp)) |
-| `buttons` | What the touch controls press while driving, and their labels |
+| `buttons` | What the touch controls press while driving, and their labels. A button that covers one of the game's displays gets another place in `clear_places()` of [`touch/host.hpp`](../touch/host.hpp) |
 | `vectors` | Registers the translated vector programs |
 
 `*.patch` in the folder comes on top of the shared renderer, for faults that only this game has.

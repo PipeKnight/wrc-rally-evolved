@@ -220,8 +220,13 @@ TEST(clear_places_keep_the_instruments_free) {
     struct Box { float l, t, r, b; };
     const std::vector<Box> toca{{1470, 45, 1865, 260}, {540, 45, 760, 180}, {1550, 725, 1865, 1035}};
     const std::vector<Box> rally{{1490, 34, 1880, 150}, {525, 34, 795, 112}, {1526, 703, 1920, 1080}};     // time, stage, rev counter
+    const std::vector<Box> zero{{1560, 650, 1880, 985}}, rumble{{1568, 752, 1872, 1000}};                // speedometer
+    const std::vector<Box> wangan{{1116, 48, 1284, 172}, {528, 56, 1864, 104}, {1740, 140, 1880, 250}};  // time, gauges, the rival
     const auto run = [&](std::string_view game, bool clear) {
-        mobile::Touch t(game);
+        // The games of ../games bring their own buttons; here only the places count. Wangan Midnight has no look back.
+        auto buttons = mobile::bindings(mobile::bindings(game).empty() ? "WRC" : game);
+        if (game == "WMN") std::erase_if(buttons, [](auto &b) { return b.key == std::string_view("drive.look"); }), buttons.push_back({"drive.look", PadButton::L2, "", true});
+        mobile::Touch t(game, buttons);
         t.configure(clear ? "[touch]\nsteering = drag\nclear = on\n" : "[touch]\nsteering = drag\n");
         t.screen(2400, 1080, 0, 0, 0, 0);
         t.driving(true);
@@ -243,7 +248,12 @@ TEST(clear_places_keep_the_instruments_free) {
     CHECK(covered(after.first, toca) == 0);
     CHECK(covered(run("WRC", false).first, rally) == 2);
     CHECK(covered(run("WRC", true).first, rally) == 0);
-    for (const char *game : {"RD2", "WRC"}) {
+    const std::pair<const char *, const std::vector<Box> *> shared[] = {{"TXRZ", &zero}, {"RUM", &rumble}, {"WMN", &wangan}};
+    for (auto &[game, drawn] : shared) {
+        CHECK(covered(run(game, false).first, *drawn) > 0);
+        CHECK(covered(run(game, true).first, *drawn) == 0);
+    }
+    for (const char *game : {"RD2", "WRC", "TXRZ", "RUM", "WMN"}) {
         const auto before = run(game, false), after = run(game, true);
         CHECK(before.second == after.second && before.first.size() == after.first.size());
         int moved = 0;
@@ -254,7 +264,7 @@ TEST(clear_places_keep_the_instruments_free) {
                 if (a[1] == 1 && b[1] == 1) CHECK(std::hypot(a[2] - b[2], a[3] - b[3]) > a[4] + b[4] + 12);
             }
         }
-        CHECK(moved == 2);
+        CHECK(moved == (game == std::string_view("TXRZ") || game == std::string_view("RUM") ? 1 : 2));
     }
     CHECK(run("RDH", true).first == run("RDH", false).first);                    // TOCA 3 stays as it is
 }

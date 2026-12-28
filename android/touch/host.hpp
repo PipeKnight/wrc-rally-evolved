@@ -159,6 +159,11 @@ inline std::vector<Place> clear_places(std::string_view game) {
     if (game == "RD2") return {{"drive.look", "center -46 top 15"}, {"drive.handbrake", "right 162.7 bottom 130"}};
     // WRC: Rally Evolved the same, with the handbrake a little higher: the rev counter is taller.
     if (game == "WRC") return {{"drive.look", "center -46 top 15"}, {"drive.handbrake", "right 162.7 bottom 148"}};
+    // Tokyo Xtreme Racer Zero and Rumble Racing: the high beam and the stunt button go up beside the brake, off the speedometer.
+    if (game == "TXRZ") return {{"drive.handbrake", "right 162.7 bottom 165"}};
+    if (game == "RUM") return {{"drive.handbrake", "right 162.7 bottom 130"}};
+    // Wangan Midnight counts down the time in the middle of the top edge, between the two gauges: pause and camera go to the right corner.
+    if (game == "WMN") return {{"drive.pause", "right 30 top 29"}, {"drive.camera", "right 76 top 29"}};
     return {};
 }
 }
