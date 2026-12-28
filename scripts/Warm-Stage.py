@@ -231,6 +231,8 @@ def warm(args):
             PS2_EE_CXX=str(args.compiler), PS2_VU_CXX=str(args.compiler),
             PS2_EE_LIVE_BG="0", PS2_EE_LIVE_QUICK="off",
             PS2_EE_LIVE_REPEATED_INTERPRET="1", PS2_VU_DEFER_XGKICK="1",
+            # Warm-Card prepares the other scales separately for the graphics driver.
+            PS2_PREWARM_STANDARD="0",
             PS2_INTERP_RANGE="00257220,00257600", PS2_VU_LIVE_DRAIN="1",
             # Threaded headless runs call _Exit before the VU setup drain.
             PS2_LANGUAGE="1", PS2_THREADS="0", TEMP=directory, TMP=directory, TMPDIR=directory,

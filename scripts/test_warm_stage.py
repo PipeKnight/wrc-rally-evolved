@@ -29,6 +29,7 @@ class StageTests(unittest.TestCase):
 
     def simulate(self, command, work, env, log, progress):
         self.assertEqual(env["PS2_THREADS"], "0")
+        self.assertEqual(env["PS2_PREWARM_STANDARD"], "0")
         self.assertEqual(env["PS2_VU_LIVE_DRAIN"], "1")
         for kind in ("ee", "vu"):
             (work / kind).mkdir()
