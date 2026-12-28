@@ -29,8 +29,8 @@ TRANSLATIONS = {
         "libps2game.a": "3d7b12a914a4c98fddbdd1b40b745c469117be4ba8e53298d43ccaee04f76787",
         "arm64-v8a-toca3-vu-joint.a": "d1944f7fe32008c511f185b3c162d890c2941c57c09873a6717488b3adfd93db",
     },
-    # WRC: Rally Evolved keeps the list of its private inputs beside them (manifest.json), one folder per processor.
-    "WRC": {},
+    # WRC: Rally Evolved and the games of ../games keep the list of their private inputs beside them (manifest.json), one folder per
+    # processor.
 }
 
 
@@ -114,7 +114,7 @@ def picture_skip(runtime, gs):
     return once(gs, anchor, "unsigned pictures_waiting() { return g_posted_presents - g_presented.load(); }\n\n" + anchor)
 
 
-def prepare(work, archive, translations):
+def prepare(work, archive, translations, game=None):
     dest = work / "ordered"
     runtime = dest / "runtime"
     shutil.copytree(work / "engine/runtime", runtime)
@@ -122,17 +122,19 @@ def prepare(work, archive, translations):
     shader = base / "gpu/gs.wgsl"
     shader.write_text(shader.read_text())
     patches = ["renderer.patch"]
-    if archive == "RDH":
+    if archive not in ("RD2", "WRC"):
         patches.append("vector-thread.patch")
+    if game:                                # ../games/NAME: what only this game needs, on top of the renderer
+        patches += sorted(p.resolve() for p in game.glob("*.patch"))
     if translations:
-        files = TRANSLATIONS[archive] or json.loads((translations / "manifest.json").read_text())
+        files = TRANSLATIONS.get(archive) or json.loads((translations / "manifest.json").read_text())
         for name, digest in files.items():
             path = dest / name
             shutil.copyfile(translations / name, path)
             with path.open("rb") as f:
                 if hashlib.file_digest(f, "sha256").hexdigest() != digest:
                     raise ValueError(f"Unverified {archive} translation: {name}")
-        if archive != "WRC":
+        if archive in ("RD2", "RDH"):
             patches.append("vector-2.patch" if archive == "RD2" else "vector-3.patch")
     for patch in patches:
         subprocess.run(["git", "apply", "--no-index", HERE / patch], cwd=runtime,
@@ -166,7 +168,8 @@ def prepare(work, archive, translations):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path)
-    parser.add_argument("archive", choices=TRANSLATIONS)
+    parser.add_argument("archive")
     parser.add_argument("--translations", type=Path)
+    parser.add_argument("--game", type=Path)
     args = parser.parse_args()
-    prepare(args.work.resolve(), args.archive, args.translations)
+    prepare(args.work.resolve(), args.archive, args.translations, args.game)

@@ -1,9 +1,10 @@
-# Sourced by the Android builds of TOCA 2, TOCA 3 and WRC: Rally Evolved after the standard runtime has been compiled.
+# Sourced by the Android builds of TOCA 2, TOCA 3, WRC: Rally Evolved and ../app after the standard runtime has been compiled.
 # Keep the replacement objects before the archive so the linker uses one GS.
 ordered=$work/ordered
 runtime=$ordered/runtime
 inputs=()
 if [[ -n $translations ]]; then inputs=(--translations "$translations"); fi
+if [[ -n ${game:-} ]]; then inputs+=(--game "$game"); fi       # ../app
 python3 -B "$renderer/interactive/prepare.py" "$work" "$archive" "${inputs[@]}"
 units=("$ordered/gs.cpp" "$ordered/gpu.cpp" "$runtime/src/gs/gpu/tiles.cpp" "$runtime/src/gs/queue.cpp")
 if [[ $archive != RD2 ]]; then units+=("$runtime/src/vif.cpp" "$runtime/src/gs/gif.cpp"); fi      # picture_skip.hpp, vector-thread.patch
@@ -14,8 +15,10 @@ if [[ -n $translations ]]; then
         libs+=("$ordered/libps2overlay.a" "$ordered/libps2vu.a")
     elif [[ $archive == RD2 ]]; then
         libs+=("$ordered/leaf.o" "$ordered/arm64-v8a-toca2-vu.a")
-    else
+    elif [[ $archive == RDH ]]; then
         libs+=("$ordered/arm64-v8a-toca3-vu-joint.a")
+    else
+        libs+=("$ordered/libps2vu.a")
     fi
     for more in "$ordered"/libps2game-*.a; do if [[ -s $more ]]; then libs+=("$more"); fi; done      # further boot programs of the game
     defines+=(-DPERSONAL -DOFFLINE_VU)

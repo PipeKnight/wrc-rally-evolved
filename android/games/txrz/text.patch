@@ -1,0 +1,58 @@
+--- a/src/gs/gs.cpp
++++ b/src/gs/gs.cpp
+@@ -803,6 +803,39 @@
+ }
+ 
+ // Inlined into the PACKED run (write_packed_run): as a call of its own it cost the ship about 0.15 ms of the drawing thread a frame.
++// Zero submits its counters as half-height, nearest-filtered sprites. A single
++// interlaced field otherwise loses the even rows of the digit strokes.
++static Context *txrz_text_filter(State &s) {
++    static const bool enabled = [] {
++        const auto *v = std::getenv("PS2_TXRZ_HUD");
++        return v && v[0] == '1';
++    }();
++    if (!enabled) return nullptr;
++    const auto attr = (s.prmodecont & 1u) ? s.prim : s.prmode;
++    if ((attr & 0x1f8u) != 0x110u) return nullptr; // fixed UV, opaque, unlit
++    auto &c = s.ctx[(attr >> 9) & 1u];
++    if (((c.tex0 >> 20) & 63u) != PSMT4 || (c.tex1 & 0x1fcu) || (c.clamp & 15u) != 10u)
++        return nullptr;
++    auto &a = s.queue[0];
++    auto &b = s.queue[1];
++    if (a.z || b.z || ((a.y - (c.xyoffset >> 32)) & 15u) != 8u ||
++        b.y <= a.y || b.v <= a.v || b.x <= a.x || b.u <= a.u) return nullptr;
++    const auto height = b.y - a.y;
++    if (b.v - a.v != height * 2 + 1 || b.u - a.u != b.x - a.x) return nullptr;
++    const auto atlas = (c.tex0 >> 26) & 255u;
++    if (!((atlas == 0x56 && height == 255) || (atlas == 0x76 && height == 63) ||
++          (atlas == 0x37 && height == 63) || (atlas == 0x47 && height == 127) ||
++          (atlas == 0x77 && (height == 127 || height == 255)))) return nullptr;
++
++    // Sample at horizontal texel centres and blend the two vertical rows.
++    // Sprite vertices are consumed together. Restore TEX1 immediately after drawing.
++    a.u += 8;
++    b.u += 8;
++    c.tex1 |= 0x60u;
++    ++g_setup_generation;
++    return &c;
++}
++
+ [[gnu::always_inline]] static inline void kick(bool draw) {
+     State &s = g_state;
+     const std::uint32_t prim = static_cast<std::uint32_t>(s.prim) & 7u;
+@@ -810,6 +843,7 @@
+     if (s.count < needed) return;
+     if (draw) {
+         if (!trace::any() || trace::draw(s, needed)) {
++            Context *hud = prim == 6 ? txrz_text_filter(s) : nullptr;
+             Vertex adjusted[3];
+              const Vertex *vertices = s.queue;
+              Context *clipped = nullptr;
+@@ -839,6 +873,7 @@
+             if (gpu_on()) gpu::draw(s, vertices, needed);
+ #endif
+             if (clipped) { clipped->scissor = saved; ++g_setup_generation; }
++            if (hud) { hud->tex1 &= ~0x60ull; ++g_setup_generation; }
+         }
+         ++g_primitives;
+     }

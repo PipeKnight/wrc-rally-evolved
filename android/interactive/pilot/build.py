@@ -1,17 +1,18 @@
 """Build the TEST app of the acceptance races around the unchanged libdriver.so of an APK.
-Usage: build.py REPO CANDIDATE.apk ENGINE_INCLUDE OUT.apk      REPO is a TOCA repository, ENGINE_INCLUDE the runtime's include folder.
+Usage: build.py REPO CANDIDATE.apk ENGINE_INCLUDE OUT.apk      REPO is a TOCA repository or a folder of ../../games, ENGINE_INCLUDE the runtime's include folder.
 Set ANDROID_HOME, JAVA_HOME, ANDROID_JAR (platform 35) and ANDROID_NDK_HOME. The key is made anew for every build: a TEST app is never updated."""
 import hashlib, os, re, secrets, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 repo, candidate, include, out = (Path(p).resolve() for p in sys.argv[1:])
-android, exe = repo / "android", ".exe" if os.name == "nt" else ""
+own, exe = repo if (repo / "game.hpp").is_file() else repo / "android", ".exe" if os.name == "nt" else ""
+android = HERE.parent.parent / "app" if own == repo else own              # the sources; game.env lies with the game
 tools = sorted((Path(os.environ["ANDROID_HOME"]) / "build-tools").iterdir())[0]
 java = Path(os.environ["JAVA_HOME"]) / "bin"
 llvm = next((Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt").iterdir()) / "bin"
 jar = os.environ["ANDROID_JAR"]
-game = dict(re.findall(r"^(\w+)='?([^'\n]*)'?$", (android / "game.env").read_text().replace("\r", ""), re.M))
+game = dict(re.findall(r"^(\w+)='?([^'\n]*)'?$", (own / "game.env").read_text().replace("\r", ""), re.M))
 DRIVER = "lib/arm64-v8a/libdriver.so"
 
 

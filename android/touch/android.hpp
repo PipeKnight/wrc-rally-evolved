@@ -3,8 +3,12 @@
 #include "host.hpp"
 #include <jni.h>
 
+// A game of ../games brings its own buttons (../app/driver.cpp).
+#ifndef TOUCH_BUTTONS
+#define TOUCH_BUTTONS mobile::bindings(ARCHIVE_NAME)
+#endif
 namespace mobile {
-inline Touch touch{ARCHIVE_NAME};
+inline Touch touch{ARCHIVE_NAME, TOUCH_BUTTONS};
 }
 
 #define TOUCH(type, name) extern "C" JNIEXPORT type JNICALL Java_org_pipeknight_mobile_TouchView_##name

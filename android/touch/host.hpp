@@ -20,12 +20,13 @@ inline std::vector<Place> clear_places(std::string_view game);
 
 class Touch {
 public:
-    explicit Touch(std::string_view game) : game(game) {
+    explicit Touch(std::string_view game) : Touch(game, bindings(game)) {}
+    Touch(std::string_view game, std::vector<gt3r::TouchBinding> buttons) : game(game) {
         gt3r::TouchConfig config;
         config.steering = gt3r::TouchConfig::Steering::Drag;
         config.look = false;               // the games use the right stick for other things
         controls.configure(config);
-        controls.bind(bindings(game));
+        controls.bind(std::move(buttons));
         controls.set_layout(gt3r::TouchLayout::Menu);
         controls.note_touch();
     }

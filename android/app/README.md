@@ -1,0 +1,61 @@
+# The shared Android app
+
+One app for every PS2 game of these projects: start screen, disc choice, controls, saves, sound, report and the fast renderer. A game adds a small folder
+in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their own copies; this one started as a copy of TOCA's (`toca-race-driver-3`,
+`5a1addb`), and they move here once their current versions are accepted.
+
+| Game | Folder | State on 28 December 2026 |
+|---|---|---|
+| Tokyo Xtreme Racer Zero | [`games/txrz`](../games/txrz) | first build, not yet tried on a phone |
+
+**Nothing here is published.** An APK with `--translations` holds compiled code of the game. Only TOCA 2 and TOCA 3 have the owner's permission for that.
+
+## What a game brings
+
+`game.env`, read by the build:
+
+| Key | Meaning |
+|---|---|
+| `name`, `title`, `package`, `version`, `code` | Names and version of the package |
+| `repo` | The game's repository beside this one. Its `patches`, `LICENSE` and `store-art/icon.png` are used |
+| `patches` | Patches of the backend from there, in order. Leave out what only the desktop's window, sound and setup need |
+| `archive` | A short name of the game |
+| `boot`, `elf_sha` | The reference program and its SHA-256 |
+| `half` | `true`: every second picture is left out unless the player changes it |
+| `discs` | The editions tried with their own disc, for the start screen |
+
+`game.hpp`, compiled into the app. The types are in [`app.hpp`](app.hpp):
+
+| Entry | Meaning |
+|---|---|
+| `programs` | One row for each boot program: its SHA-256 and its translation. A row with a file name is a selector: the app goes on with that file |
+| `tried` | The same editions as `discs`, for the refusal of another disc |
+| `files` | Files that only this game's disc has |
+| `switches` | Switches of the runtime |
+| `drawing` | The renderer's mode ([`ordered_strip.hpp`](../ordered_strip.hpp)) |
+| `buttons` | What the touch controls press while driving, and their labels |
+| `vectors` | Registers the translated vector programs |
+
+`*.patch` in the folder comes on top of the shared renderer, for faults that only this game has.
+
+**Every edition that the PC version accepts belongs in the app.** The boot program decides whether the app can run a disc, never the serial number. Name an edition in
+`tried` and `discs` only after a test with its own image.
+
+## Build
+
+```bash
+bash android/app/build.sh txrz                                   # without game code: it interprets, for the look of the app only
+bash android/app/build.sh txrz --translations DIR                # private: libps2game.a, libps2vu.a and manifest.json with their SHA-256
+```
+
+`NATIVE_ONLY=1` stops after `libdriver.so`. `GAME_REPO` names another place for the game's repository.
+
+- **The game's program:** the backend's `eerecomp`, compiled for the phone.
+- **The vector programs:** [`vector_starts.py`](../interactive/vector_starts.py) lists them from the boot program, [`vectors.sh`](../wrc/vectors.sh) compiles them. Compare the list with
+  recordings of a drive.
+- **Without a phone:** [`bench/host.sh`](../interactive/bench/host.sh) with `GAME=android/games/txrz` builds the same app for Linux.
+- **With the autopilot:** [`pilot/build.py`](../interactive/pilot/build.py) takes the game's folder and wraps the unchanged library of the APK.
+
+## Tests
+
+`edition_test.cpp` checks the rows of a game and the words for a wrong disc, `DiscTest.java` and `NewCardTest.java` run in every packaging, `pad_test.cpp` with `CHECK_PAD=1`.

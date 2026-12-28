@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the app's driver for Linux: same runtime, renderer, translations and bench plan, no phone. Needs lavapipe or a graphics card.
 # usage: host.sh STAGE TRANSLATIONS OUT     (STAGE: a folder prepared by the game's prepare.py and interactive/prepare.py)
-# GAME: folder of the game's Android sources, such as toca-race-driver-3/android. Without it: WRC: Rally Evolved.
+# GAME: folder of the game's Android sources, such as toca-race-driver-3/android or ../../games/txrz. Without it: WRC: Rally Evolved.
 # The translated game code is the x86-64 one of the emulator: it only calls the runtime, so it links here as well.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -13,7 +13,7 @@ game=$(realpath -e "${GAME:-$android/wrc}")
 source "$game/game.env"
 engine=$stage/engine ordered=$stage/ordered runtime=$stage/ordered/runtime build=$stage/host
 flags=(-iquote "$ordered" -std=gnu++20 -O2 -g1 -mavx2 -ffp-contract=off -DNDEBUG -DPS2_GPU -DORDERED_RENDERER -DPERSONAL -DBENCH -DBENCH_HOST -DFRAME_DROP
-    -I"$here/host" -I"$here/.." -I"$android" -I"$android/touch" -I"$android/touch/gt3" -I"$game" -I"$stage/libchdr/include"
+    -I"$here/host" -I"$here/.." -I"$android" -I"$android/touch" -I"$android/touch/gt3" -I"$game" -I"$android/app" -I"$stage/libchdr/include"
     -I"$runtime/include" -I"$runtime/src" -I"$runtime/src/gs" -I"$runtime/src/gs/gpu" -I"$wgpu/include"
     "-DBOOT_FILE=\"$boot\"" "-DARCHIVE_NAME=\"$archive\"" "-DPAL_DISC=${pal:-0}" ${DEFINES:-})
 mkdir -p "$build"
