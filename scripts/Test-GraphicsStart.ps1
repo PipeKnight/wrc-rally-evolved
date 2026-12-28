@@ -16,7 +16,20 @@ $backend = Join-Path $work 'backend'
 $sources = Expand-Backend $archive "ps2-native-recomp-$revision" (Join-Path $work 'stage')
 Install-PatchedBackend (Get-Command git.exe | Select-Object -First 1).Source $sources (Join-Path (Split-Path -Parent $PSScriptRoot) 'patches') $backend
 $tools = Join-Path $work 'tools'
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $backend 'scripts/portable.ps1') -Dir $tools
+# The five tools that a player's setup installs, without BusyBox: its server refuses GitHub's machines, and nothing here needs it.
+$install = Join-Path $work 'install.ps1'
+[IO.File]::WriteAllText($install, @'
+param([string]$Script, [string]$Folder)
+. $Script -Dir $Folder
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
+New-Item -ItemType Directory -Force -Path $Dir, $archives | Out-Null
+foreach ($tool in $tools) {
+    if ($tool.Name -eq 'busybox') { continue }
+    Write-Host $tool.Title
+    Install-Tool $tool
+}
+'@)
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $install -Script (Join-Path $backend 'scripts/portable.ps1') -Folder $tools
 if ($LASTEXITCODE) { throw 'The tools could not be installed.' }
 
 function Invoke-Tool([string]$Program) {
@@ -25,7 +38,7 @@ function Invoke-Tool([string]$Program) {
     & $Program @args 2>&1 | ForEach-Object { Write-Host $_.ToString() }
     if ($LASTEXITCODE) { throw "$(Split-Path -Leaf $Program) failed with $LASTEXITCODE." }
 }
-$env:PATH = "$tools\llvm-mingw\bin;$tools\cmake\bin;$tools\ninja;$tools\python;$tools\mingit\cmd;$tools\mingit\usr\bin;$env:PATH"
+$env:PATH = "$tools\llvm-mingw\bin;$tools\cmake\bin;$tools\ninja;$tools\python;$tools\mingit\cmd;$tools\mingit\usr\bin;$env:SystemRoot\System32"  # as in a player's setup
 $env:MSYSTEM = 'MINGW64'
 foreach ($script in 'fetch_wgpu.sh', 'fetch_sdl2.sh', 'fetch_dxc.sh') {
     Invoke-Tool "$tools\mingit\usr\bin\bash.exe" "$($backend.Replace('\', '/'))/scripts/$script"
