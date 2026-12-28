@@ -7,6 +7,7 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 | Game | Folder | State on 28 December 2026 |
 |---|---|---|
 | Tokyo Xtreme Racer Zero | [`games/txrz`](../games/txrz) | first build, not yet tried on a phone |
+| Wangan Midnight | [`games/wangan`](../games/wangan) | first build, not yet tried on a phone |
 
 **Nothing here is published.** An APK with `--translations` holds compiled code of the game. Only TOCA 2 and TOCA 3 have the owner's permission for that.
 
@@ -17,7 +18,7 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 | Key | Meaning |
 |---|---|
 | `name`, `title`, `package`, `version`, `code` | Names and version of the package |
-| `repo` | The game's repository beside this one. Its `patches`, `LICENSE` and `store-art/icon.png` are used |
+| `repo` | The game's repository beside this one. Its `patches`, `LICENSE` and icon (`store-art` or `packaging`) are used |
 | `patches` | Patches of the backend from there, in order. Leave out what only the desktop's window, sound and setup need |
 | `archive` | A short name of the game |
 | `boot`, `elf_sha` | The reference program and its SHA-256 |

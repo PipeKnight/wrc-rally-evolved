@@ -16,6 +16,7 @@ test -s "$keydir/key.p12" && test -s "$keydir/password" || { echo "Incomplete lo
 cd "$work"
 mkdir -p res/mipmap-nodpi classes dex assets
 label=$title icon="$repo/store-art/icon.png"
+if [[ ! -s $icon ]]; then icon="$repo/packaging/icon.png"; fi
 # On a phone a player sees one app per game, by its plain name. What is only for tests says so in its name and on its icon.
 if [[ $flavor == preview ]]; then label="$title preview"; fi
 if [[ $flavor == bench ]]; then
