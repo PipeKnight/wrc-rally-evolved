@@ -18,6 +18,17 @@ cannot save this part. In logs from players one resolution took 0.8 to 5.8 s wit
 **Real Direct3D 12.** The workflow "Windows graphics start" passed on GitHub on 2026-12-28, with Microsoft's software card. With DXC the shaders of the chosen resolution were ready after 2.3 s. Without DXC the game asked for
 Vulkan first, found none there and took Direct3D 12 with the old compiler: 29.4 s, of them 28.4 s for the draw program with mipmaps alone. A start without a usable card ends with an answer. The test covers the start of the graphics part, not the game.
 
+**The published files.** 1.0.1 is out since 28 December, built from `4f4bdf2`. The same files went through a full check on Linux with the real disc SCES-53247, and no fault was found.
+
+- The Linux packages hold the same files as a build made separately from the same commit. All patches from the EXE apply and give the same sources as the Linux package. The EXE (under Wine) and the Linux package take the real disc and refuse another game's.
+- The whole setup from an empty folder (1,218 s on a busy machine), two starts and every launcher setting passed; the race was looked at with the normal and the wide camera.
+- With an empty driver cache the shaders of the chosen resolution took 5.6 to 6.8 s, with the note on the screen. Half a minute of the opening was recorded with its sound, without gaps. Nobody listened to it.
+- Update over 1.0.0: memory card, changed keys, the wheel's settings and the quick save stay the same byte for byte, and the pictures after the quick save are the same.
+
+Not covered: a real Windows PC, a start on a Mac, AMD and Intel graphics, and the test by hand.
+
+**From a player's computer.** The player on Windows who had reported the long starts wrote on 28 December that 1.0.1 takes "exactly 5 seconds to boot". Whether that was the first or a later start is not known.
+
 ## 27 December 2026 · Version 1.0.0
 
 What is new since v0.2.28, and what it was tested with:
