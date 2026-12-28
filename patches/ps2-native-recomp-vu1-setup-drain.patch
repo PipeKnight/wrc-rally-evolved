@@ -20,16 +20,44 @@
      std::vector<Pending> pending;
      std::vector<Program> done;
      std::unordered_set<std::uint64_t> seen;
-@@ -74,6 +75,8 @@
+@@ -74,6 +75,9 @@
      bool stopping = false;
      bool worker = false;
      bool busy = false;
 +    bool building = false;
 +    bool build_failed = false;
++    unsigned drainers = 0;
      fs::path cache;
      fs::path compiler;
      std::uint64_t stamp = 0;
-@@ -225,6 +228,7 @@
+@@ -206,18 +210,18 @@
+     for (;;) {
+         crash::test_poll(crash::Thread::LiveVu);
+         std::vector<Pending> batch;
+-        bool delay = true;
+         {
+             std::unique_lock lock(g->mutex);
+             g->wake.wait(lock, [] { return g->stopping || !g->pending.empty(); });
+             if (g->stopping) return;
+-            delay = !g->busy;
+-        }
+-        // Wait a moment after a quiet time: a new scene brings its programs within a second or two, and one library for them is cheaper than many.
+-        if (delay) std::this_thread::sleep_for(std::chrono::milliseconds(g->delay_ms));
+-        {
+-            std::lock_guard lock(g->mutex);
+-            if (g->stopping) return;
++            // A live scene can still add programs. Once setup requests a
++            // drain, start the pending batch without the collection delay.
++            if (!g->busy && !g->drainers) {
++                g->wake.wait_for(lock, std::chrono::milliseconds(g->delay_ms), [] {
++                    return g->stopping || g->drainers;
++                });
++                if (g->stopping) return;
++            }
+             // The busiest programs first (calls counted since they were met), a chunk at a time; the rest waits for the next round.
+             std::sort(g->pending.begin(), g->pending.end(), [](const Pending &a, const Pending &b) {
+                 const auto ca = g->calls.find(a.key), cb = g->calls.find(b.key);
+@@ -225,6 +229,7 @@
              });
              const std::size_t take = std::min(g->pending.size(), g->first_taken ? g->chunk : std::min(g->chunk, g->first_chunk));
              g->first_taken = true;
@@ -37,7 +65,7 @@
              batch.assign(std::make_move_iterator(g->pending.begin()), std::make_move_iterator(g->pending.begin() + static_cast<std::ptrdiff_t>(take)));
              g->pending.erase(g->pending.begin(), g->pending.begin() + static_cast<std::ptrdiff_t>(take));
              for (const Pending &p : batch) g->calls.erase(p.key);
-@@ -240,6 +244,9 @@
+@@ -240,6 +245,9 @@
          const bool ok = build(batch, id, timing, programs);
          {
              std::lock_guard lock(g->mutex);
@@ -47,7 +75,7 @@
              if (g->stopping) return;
          }
          if (ok) {
-@@ -250,6 +257,7 @@
+@@ -250,6 +258,7 @@
              std::lock_guard lock(g->mutex);
              g->worker = false;
              g->pending.clear();
@@ -55,7 +83,7 @@
              return;
          }
      }
-@@ -324,6 +332,7 @@
+@@ -324,6 +333,7 @@
              say("cannot write into %s: no vector programs are built", ps2::os::utf8(g->cache).c_str());
              std::lock_guard lock(g->mutex);
              g->worker = false;
@@ -63,7 +91,7 @@
              return;
          }
          worker();
-@@ -331,6 +340,15 @@
+@@ -331,6 +341,18 @@
  }
  
  bool active() { return g && g->worker; }
@@ -71,9 +99,12 @@
 +bool drain() {
 +    if (!g) return false;
 +    std::unique_lock lock(g->mutex);
++    ++g->drainers;
++    g->wake.notify_one();
 +    const bool ready = g->idle.wait_for(lock, std::chrono::seconds(90), [] {
 +        return !g->worker || (!g->building && g->pending.empty());
 +    });
++    --g->drainers;
 +    return ready && g->worker && !g->build_failed;
 +}
  
