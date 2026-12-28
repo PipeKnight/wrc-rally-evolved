@@ -162,6 +162,8 @@ def prepare(work, archive, translations, game=None):
     gpu = once(gpu, marker, "")
     if archive == "WRC":
         gpu = wrc().materials(wrc().early_shadow(gpu))
+    if game and "\nframe24=1\n" in (game / "game.env").read_text():
+        gpu = ordered_shader.frame24(gpu)
     gpu = once(gpu, "extern const char kGsShader[];", 'extern const char kGsShader[]=R"GSW(' + wgsl + ')GSW";')
     (dest / "gpu.cpp").write_text(pilot_ordered.upload_trial(gpu))
 

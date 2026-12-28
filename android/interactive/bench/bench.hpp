@@ -75,6 +75,7 @@ inline void load(int fields) {
     drive.load(path("road"), uint32_t(value("player", 0)), fields);
     drive.turn(value("backwards", 0), value("mirrored", 0));
     const auto metres = [](const char *key, float other) { return keys.count(key) ? std::strtof(keys[key].c_str(), nullptr) : other; };
+    drive.scale(metres("scale", 1));
     limits = [=] { drive.race(metres("grip", 0), metres("top", 60), metres("brakes", .55f * metres("grip", 0))); };
     limits();
     drive.help(unsigned(value("rescue", 0)));       // the pad's bits: 1 is SELECT

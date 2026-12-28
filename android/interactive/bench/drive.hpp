@@ -143,11 +143,16 @@ public:
         }
         top = most, view = 220, slowing = 2 * brakes, reach = 40, racing = true;
     }
+    // Metres in a unit of the game, for a game that does not count in metres. Before race().
+    void scale(float metres) {
+        for (Point &p : road) p.x *= metres / unit, p.z *= metres / unit;
+        unit = metres;
+    }
     bool ready() const { return road.size() > 2 && address; }
     float moved() const { return metres; }
     Row operator()() {
         auto read = [&](int at) { float v; std::memcpy(&v, ps2::g_ram + address + at, 4); return v; };
-        const float x = read(48), z = read(56), fx = ahead_is * read(32), fz = ahead_is * read(40);
+        const float x = unit * read(48), z = unit * read(56), fx = ahead_is * read(32), fz = ahead_is * read(40);
         if (!std::isfinite(x + z + fx + fz) || std::hypot(fx, fz) < .75f) return {};
         if (!started) started = true, lastX = x, lastZ = z, lastFx = fx, lastFz = fz;
         float step = std::hypot(x - lastX, z - lastZ);
@@ -210,6 +215,7 @@ public:
     }
 
 private:
+    float unit = 1;
     std::vector<Point> road;
     std::vector<Body> bodies;
     std::vector<Line> lines;

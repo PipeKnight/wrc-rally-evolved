@@ -11,7 +11,9 @@ inline constexpr Program programs[] = {
 };
 inline constexpr char tried[] = "SLUS-20174";
 inline constexpr const char *files[] = {"GLBLDATA.PS2"};
-inline constexpr std::array<Switch, 0> switches{};
+// The game looks at a depth value of an older picture in every picture (late-depth.patch), so it never gets two fields ahead of the drawing: one
+// field that is late has to be enough to leave out a picture.
+inline constexpr std::array switches{Switch{"PS2_FRAME_DROP_BEHIND", "1"}};
 #ifdef ORDERED_RENDERER
 inline constexpr auto drawing = ordered_strip::TourStack;
 #endif

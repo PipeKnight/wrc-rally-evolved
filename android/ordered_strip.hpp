@@ -214,7 +214,7 @@ inline bool dual_material(const u32* setups,u32 count){
 // vertex interpolation, both depth tests, FBMSK and ZMSK in issue order.
 inline bool accepts_solid(const u32* s){
     const u32 f=s[0]&~0x6001u,m=s[7],z=(m>>8)&3u,eq=(m>>12)&255u;
-    if(s[3] || s[6]!=0x31 || (m>>28) || (z!=1 && z!=2)) return false;
+    if(s[3]>1 || s[6]!=0x31 || (m>>28) || (z!=1 && z!=2)) return false;        // 1: a 24-bit frame, see frame24() in ordered_shader.py
     return f==0xa00 || f==0xa20 || (f==0xa28 && (eq==0x29 || eq==0xa1));
 }
 

@@ -34,6 +34,7 @@ translated game code: keep it local.
   processor time of these fields, and `host-profile.py` names the samples.
 - For long routes on a slow chip: `blind N` draws nothing before field N, `every N` draws only the last fields before each multiple
   of N, and `mute 1` (`host.sh` only) sends nothing to the chip at all. `write FILE` records a driven race as a tape.
+- `scale`: metres in a unit of the game (1 without it). Rumble Racing: 5.
 - `track`, `track_count` and `track_stride` take the racing line from the game's memory, from a start to a finish. `backwards` and
   `mirrored` describe the car's matrix.
   Where the addresses change from track to track, `track_gap METRES` finds the line by the distance of its points, and without `player` the

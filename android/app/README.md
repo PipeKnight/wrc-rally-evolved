@@ -8,7 +8,7 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 |---|---|---|
 | Tokyo Xtreme Racer Zero | [`games/txrz`](../games/txrz) | on the phone, 28 December 2026: 20 minutes on the motorway at 100.0 %, no sound gap, 36 of 69,238 pictures left out. Not tried: the touch buttons, saving |
 | Wangan Midnight | [`games/wangan`](../games/wangan) | on the phone, 28 December 2026: 12 minutes of races at 100.0 %, no sound gap, 58 of 42,439 pictures left out. Not tried: the touch buttons, saving |
-| Rumble Racing | [`games/rumble`](../games/rumble) | sources only, compiles, not yet built with the game |
+| Rumble Racing | [`games/rumble`](../games/rumble) | on the phone, 28 December 2026: a minute of racing at 99.9 to 100.1 %, one sound gap, about 40 % of the pictures left out. Not tried: a long race, the touch buttons, saving |
 
 **Nothing here is published.** An APK with `--translations` holds compiled code of the game. Only TOCA 2 and TOCA 3 have the owner's permission for that.
 
@@ -21,6 +21,7 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 | `name`, `title`, `package`, `version`, `code` | Names and version of the package |
 | `repo` | The game's repository beside this one. Its `patches`, `LICENSE` and icon (`store-art` or `packaging`) are used |
 | `patches` | Patches of the backend from there, in order. Leave out what only the desktop's window, sound and setup need |
+| `frame24=1` | Only for a game that draws into a 24-bit frame: the fast drawing programs take it too, and the memory of a texture with mipmaps is worked out level by level. See `frame24()` in [`ordered_shader.py`](../ordered_shader.py) |
 | `archive` | A short name of the game |
 | `boot`, `elf_sha` | The reference program and its SHA-256 |
 | `half` | `true`: every second picture is left out unless the player changes it |

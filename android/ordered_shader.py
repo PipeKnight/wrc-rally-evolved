@@ -1233,3 +1233,138 @@ def specialize(code,source):
              'static const char kOrderedLevelZero[]=R"GSW('+level_zero(cached)+')GSW";\n'
              'static const char kOrderedModulate[]=R"GSW('+level_zero(cached,True)+')GSW";\n'
             'static const char kOrderedOwned[]=R"GSW('+pair+')GSW";\n'+code)
+
+
+def frame24(code):
+    """For a game that draws into a 24-bit frame (PSMCT24, laid out like PSMCT32): it may use the fast programs too.
+
+    Their batches never look at the frame's alpha (ELIGIBLE), so only the last store matters: the upper byte of the word belongs to
+    somebody else and stays. The game's game.env asks for this with frame24=1; for every other game the programs stay as they are.
+    """
+    old = "        if (OWN_COLOR && owned_color != before_color) { atomicStore(&vram[pix_fl.word],owned_color); }"
+    if code.count(old) < 10 or code.count(old) != code.count("    let before_color = owned_color;"):
+        raise ValueError("review the last store of the fast programs")
+    code = code.replace(old, """        if (OWN_COLOR) {
+            let theirs = select(0u,0xFF000000u,data[setups + 3u] == 1u);
+            let word = (owned_color & ~theirs) | (before_color & theirs);
+            if (word != before_color) { atomicStore(&vram[pix_fl.word],word); }
+        }""")
+    code = once(code, "    if (!mobile_color32 || b.fpsm != PSMCT32 || (b.zpsm != PSMZ24 && b.zpsm != PSMZ32))",
+                """    if (!mobile_color32 || (b.fpsm != PSMCT32 && (b.fpsm != PSMCT24 || !ordered_strip::owns_color())) ||
+        (b.zpsm != PSMZ24 && b.zpsm != PSMZ32))""")
+    # One shape whose texture shares memory with the frame keeps its whole batch on the slow program. A big batch is cut there, a few times
+    # per picture at most. The order of the shapes does not change.
+    code = exact_levels(code)
+    code = once(code, "struct Batch {\n", "struct Batch {\n    bool shares = false;            // a texture of it lies in the frame's or the depth buffer's memory\n")
+    code = once(code, "    g_batch_reads.clear();\n    b.key = ~0ull;\n", "    g_batch_reads.clear();\n    b.shares = false;\n    b.key = ~0ull;\n")
+    code = once(code, "    const Range &tex = cache.tex;\n    if (flags & 2u) {\n        if (!b.prims.empty()) {\n            batch_ranges();\n",
+                """    const Range &tex = cache.tex;
+    if (flags & 2u) {
+        if (!b.prims.empty()) {
+            batch_ranges();
+            const bool shares = cache.meets(b.fb_range) || cache.meets(b.z_range);
+            if (shares != b.shares) {
+                static const std::size_t big = [] { const char *v = std::getenv("PS2_CUT"); return std::size_t(v ? std::atoi(v) : 256); }();
+                static std::uint64_t field = 0;
+                static unsigned cuts = 0;
+                if (field != frame_count()) field = frame_count(), cuts = 0;
+                if (big && (b.shares || b.prims.size() / kPrimWords >= big) && cuts < 16) {
+                    ++cuts;
+                    emit_all();
+                }
+                if (!b.prims.empty()) b.shares = true;
+            }
+        }
+        if (!b.prims.empty()) {
+""")
+    code = once(code, "    b.maxy = std::max(b.maxy, maxy);\n    if (b.prims.size() >= kPrimWords * 65536) {",
+                """    b.maxy = std::max(b.maxy, maxy);
+    if (fresh_batch && (flags & 2u)) {
+        batch_ranges();
+        b.shares = cache.meets(b.fb_range) || cache.meets(b.z_range);
+    }
+    if (b.prims.size() >= kPrimWords * 65536) {""")
+    return code
+
+
+def exact_levels(code):
+    """The memory of a texture with mipmaps, level by level.
+
+    The renderer takes everything from the first to the last byte of all levels. A game that keeps the small levels behind its buffers then
+    seems to read the frame: every sprite with such a texture ended its batch and copied the frame and the depth buffer first
+    (Rumble Racing: the sun's flare, 17 copies of 0.9 MB in each picture).
+    """
+    code = once(code, "Range mip_range(const std::uint32_t *setup, const std::uint32_t *mip, std::uint32_t top);\n",
+                """Range mip_range(const std::uint32_t *setup, const std::uint32_t *mip, std::uint32_t top);
+Range mip_level(const std::uint32_t *setup, const std::uint32_t *mip, std::uint32_t n);
+""")
+    code = once(code, "Range mip_range(const std::uint32_t *setup, const std::uint32_t *mip, std::uint32_t top) {\n",
+                """Range mip_level(const std::uint32_t *setup, const std::uint32_t *mip, std::uint32_t n) {
+    return mip_range(setup, mip, n, n);
+}
+
+Range mip_range(const std::uint32_t *setup, const std::uint32_t *mip, std::uint32_t top) {
+    return mip_range(setup, mip, 1, top);
+}
+
+Range mip_range(const std::uint32_t *setup, const std::uint32_t *mip, std::uint32_t from, std::uint32_t top) {
+""")
+    code = once(code, "Range mip_level(const std::uint32_t *setup, const std::uint32_t *mip, std::uint32_t n) {\n",
+                "Range mip_range(const std::uint32_t *setup, const std::uint32_t *mip, std::uint32_t from, std::uint32_t top);\n"
+                "Range mip_level(const std::uint32_t *setup, const std::uint32_t *mip, std::uint32_t n) {\n")
+    code = once(code, "    for (std::uint32_t n = 1; n <= top; ++n) {\n        const std::uint32_t lw = tw > n",
+                "    for (std::uint32_t n = from; n <= top; ++n) {\n        const std::uint32_t lw = tw > n")
+    # What a setup reads, kept with it: the base texture first, then the levels.
+    code = once(code, "    Range tex;\n    int route = 0;  // hw::live_route of this setup",
+                """    Range tex;
+    Range levels[8];
+    bool meets(const Range &r) const {
+        for (std::uint32_t n = 0; n <= mip_top; ++n)
+            if (levels[n].overlaps(r.lo, r.hi)) return true;
+        return false;
+    }
+    int route = 0;  // hw::live_route of this setup""")
+    code = once(code, "            cache.tex = region(w[12], w[13], w[14], 0, 0, tex_w - 1, tex_h - 1);\n",
+                """            cache.tex = region(w[12], w[13], w[14], 0, 0, tex_w - 1, tex_h - 1);
+            cache.levels[0] = cache.tex;
+            for (std::uint32_t n = 1; n <= cache.mip_top; ++n) cache.levels[n] = mip_level(w, cache.mip, n);
+""")
+    code = once(code, "            if (written(tex)) {\n", """            bool reads_drawn = written(cache.levels[0]);
+            for (std::uint32_t n = 1; n <= cache.mip_top; ++n) reads_drawn = reads_drawn || written(cache.levels[n]);
+            if (reads_drawn) {
+""")
+    begin = code.index("        if (g_batch_reads.empty() || g_batch_reads.back().lo != tex.lo")
+    end = code.index("            if (!known) g_batch_reads.push_back(tex);\n        }\n", begin)
+    code = code[:begin] + """        if (b.reads_serial != cache.serial) {
+            b.reads_serial = cache.serial;
+            for (std::uint32_t n = 0; n <= cache.mip_top; ++n) {
+                const Range &one = cache.levels[n];
+                bool known = false;
+                for (const Range &t : g_batch_reads) known = known || (t.lo <= one.lo && one.hi <= t.hi);
+                if (!known) g_batch_reads.push_back(one);
+            }
+        }
+""" + code[end + len("            if (!known) g_batch_reads.push_back(tex);\n        }\n"):]
+    code = once(code, "struct Batch {\n", "struct Batch {\n    std::uint32_t reads_serial = 0;  // the cache serial of the setup whose textures are the last ones in g_batch_reads\n")
+    code = once(code, "    g_batch_reads.clear();\n    b.key = ~0ull;\n", "    b.reads_serial = 0;\n    g_batch_reads.clear();\n    b.key = ~0ull;\n")
+    # snapshot_batch
+    code = once(code, "        Range t = top ? rectangle : listed ?", """        if (top) {
+            for (std::uint32_t n = 0; n <= top; ++n) {
+                const Range one = n ? mip_level(setup, mip, n) : rectangle;
+                if (b.zwrite && one.overlaps(z.lo, z.hi)) shared.add(std::max(one.lo, z.lo), std::min(one.hi, z.hi)), rect = false, reads_z = true;
+                if (one.overlaps(fb.lo, fb.hi)) shared.add(std::max(one.lo, fb.lo), std::min(one.hi, fb.hi)), rect = false;
+            }
+            continue;
+        }
+        Range t = top ? rectangle : listed ?""")
+    # and the choice of the fast programs
+    code = once(code, "                    if(fmt==0x1b || t.overlaps(color.lo,color.hi) || t.overlaps(depth.lo,depth.hi)){\n",
+                """                    const auto base=region(s[12],s[13],fmt,0,0,w-1,h-1);
+                    bool meets=base.overlaps(color.lo,color.hi) || base.overlaps(depth.lo,depth.hi);
+                    for(unsigned k=1;k<=top && !meets;++k){
+                        const auto one=mip_level(s,mip,k);
+                        meets=one.overlaps(color.lo,color.hi) || one.overlaps(depth.lo,depth.hi);
+                    }
+                    if(fmt==0x1b || meets){
+""")
+    return code
