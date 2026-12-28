@@ -5,7 +5,7 @@ install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
 revision=157e1781de61c1b338986a8f6350024838c048f1
-runner_revision=gs-native32-43
+runner_revision=gs-native32-44
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -178,7 +178,9 @@ if (( ! direct )); then
         --cache "$cache" --serial "$serial" --version "$disc_version" "${warm_options[@]}" ||
         ready_message='progress 1.0 Setup complete. Cache preparation failed. First launch will compile during play.'
     python3 -B -I "$support/Warm-Card.py" --disc "$disc" --runner "$runner" --compiler "$CXX" --cache "$cache" \
-        --revision "$runner_revision" --version "$disc_version" --video "$video" "${warm_options[@]}" || true
+        --revision "$runner_revision" --version "$disc_version" --video "$video" "${warm_options[@]}" ||
+        [[ $ready_message != 'progress 1.0 Ready to play' ]] ||
+        ready_message='progress 1.0 Setup complete. The graphics card was not prepared, so the first start takes longer.'
     # This version is ready. Remove the sources and builds of other versions, only under our own names and never through a link.
     for old in "$setup"/linux-ps2-native-recomp-* "$setup"/linux-backend-*; do
         [[ -d $old && ! -L $old && $old != "$backend" ]] || continue

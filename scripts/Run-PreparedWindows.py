@@ -11,13 +11,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
 
 BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
-RUNNER_REVISION = "gs-native32-43"
+RUNNER_REVISION = "gs-native32-44"
 BACKEND_ARCHIVE = "4548f2b3354bb7cd10a42e93b1769ac4d21f69a1f22037f41a8b12a3c146dc4e"  # SHA-256 of the pinned sources
 PATCHES = Path(__file__).resolve().parents[1] / "patches"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
@@ -214,6 +215,23 @@ def recover_graphics(logs):
     return False
 
 
+def fetch_shader_compiler(backend, runner):
+    """The setup could not download it: once more now, beside the game. The next start uses it. Nothing here may disturb the game."""
+    step = runpy.run_path(str(Path(__file__).with_name("Shader-Compiler.py")))
+    if step["complete"](runner.parent):
+        return
+    print(step["MISSING"], flush=True)
+
+    def fetch():
+        try:
+            step["provide"](backend, runner)
+            print("Microsoft's shader compiler is here now. The next start uses it.", flush=True)
+        except Exception as error:  # no network, a full disk, a changed file
+            print(f"Microsoft's shader compiler: {type(error).__name__}", file=sys.stderr, flush=True)
+
+    threading.Thread(target=fetch, daemon=True).start()
+
+
 def launch(args, disc, backend, identity, slot):
     runner_dir = backend / "build" / f"native-{slot}"
     runner = runner_dir / "ps2run.exe"
@@ -307,6 +325,8 @@ def launch(args, disc, backend, identity, slot):
     stderr_path = logs / f"runner-{stamp}.stderr.log"
     print(f"WRC: Rally Evolved {identity['serial']} {identity['version']} ({identity['video']})")
     print(f"Runner log: logs/{stderr_path.name}", flush=True)
+    if not args.Headless:
+        fetch_shader_compiler(backend, runner)
     with stderr_path.open("wb") as errors, (logs / f"runner-{stamp}.stdout.log").open("wb") as output:
         status = subprocess.run(command, cwd=player, env=env, stdout=output, stderr=errors,
                                 creationflags=subprocess.CREATE_NO_WINDOW, check=False).returncode

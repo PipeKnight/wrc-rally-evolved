@@ -19,7 +19,8 @@ class LowSpecTests(unittest.TestCase):
             build.mkdir(parents=True)
             (build / ".wrc-ready").write_text(module["RUNNER_REVISION"])
             (build / "ps2run.exe").touch()
-            (build / "SDL2.dll").touch()
+            for name in "SDL2.dll", "dxcompiler.dll", "dxil.dll":
+                (build / name).write_bytes(b"fixture")
             compiler = folder / "portable/llvm-mingw/bin/clang++.exe"
             compiler.parent.mkdir(parents=True)
             compiler.touch()

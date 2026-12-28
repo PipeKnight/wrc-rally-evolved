@@ -24,8 +24,8 @@ class CameraLauncherTests(unittest.TestCase):
             (build / ".wrc-ready").write_text(runner["RUNNER_REVISION"], encoding="utf-8")
             compiler = root / "portable" / "llvm-mingw" / "bin" / "clang++.exe"
             compiler.parent.mkdir(parents=True)
-            for path in (build / "ps2run.exe", build / "SDL2.dll", compiler):
-                path.touch()
+            for path in (build / "ps2run.exe", build / "SDL2.dll", build / "dxcompiler.dll", build / "dxil.dll", compiler):
+                path.write_bytes(b"fixture")
             compiler.with_name("libwinpthread-1.dll").write_bytes(b"fixture")
             args = SimpleNamespace(ToolsDirectory=None, SetupDirectory=root, DataDirectory=root / "player",
                                    WindowSize="3440x1440", Widescreen=legacy, WideCamera=wide,

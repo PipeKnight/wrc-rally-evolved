@@ -35,7 +35,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
 $backendRevision = '157e1781de61c1b338986a8f6350024838c048f1'
-$runnerRevision = 'gs-native32-43'
+$runnerRevision = 'gs-native32-44'
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
     Join-Path $setup "ps2-native-recomp-$backendRevision.zip"
@@ -176,6 +176,10 @@ try {
         Add-VectorPrograms -Python $python -Script (Join-Path $PSScriptRoot 'Vector-Programs.py') `
             -Bash (Join-Path $toolchain 'mingit/usr/bin/bash.exe') -Stager (Join-Path $PSScriptRoot 'Run-PreparedWindows.py') `
             -Backend $backend -Disc $discPath -Game $game -Runner $runner -Compiler $compiler -Progress:($Mode -eq 'Prepare')
+        & $python -B -I (Join-Path $PSScriptRoot 'Shader-Compiler.py') --backend $backend --runner $runner
+        if ($LASTEXITCODE) {
+            $readyMessage = 'progress 1.0 Setup complete. The shader compiler of Microsoft is missing, so the game uses Vulkan. It tries the download again later.'
+        }
         $warmOptions = @('--disc', $discPath, '--runner', $runner, '--compiler', $compiler,
             '--cache', $runtime, '--serial', $identity.serial, '--version', $identity.version)
         if ($Mode -eq 'Prepare') { $warmOptions += '--progress' }
@@ -189,6 +193,9 @@ try {
             '--revision', $runnerRevision, '--version', $identity.version, '--video', $identity.video)
         if ($Mode -eq 'Prepare') { $cardOptions += '--progress' }
         & $python -B -I (Join-Path $PSScriptRoot 'Warm-Card.py') @cardOptions
+        if ($LASTEXITCODE -and $readyMessage -eq 'progress 1.0 Ready to play') {
+            $readyMessage = 'progress 1.0 Setup complete. The graphics card was not prepared, so the first start takes longer.'
+        }
         $global:LASTEXITCODE = 0
         Remove-OldBackends $setup $backend
     }
