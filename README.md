@@ -1,5 +1,17 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v1.0.2
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.2)
+
+A setup that was closed at the wrong moment works again. If 1.0.1 or an older version was closed while it unpacked the graphics library, half a file stayed behind and every later start of the setup failed. Now the setup unpacks each download aside and puts it in place only when it is complete. If you are stuck there, this version starts with a new folder, so nothing has to be deleted by hand.
+
+The progress of the setup moves while it downloads and compiles, and says what it is doing. Before, it could stand still for minutes.
+
+The setup compiles with as many jobs as the processor has threads, at most eight, and with one job for every 2 GB of memory. Before, it always took eight.
+
+On Linux with an NVIDIA card, uploads to the card can become extremely slow. 1.0.1 already found a way around that for large uploads. Now the textures have it too.
+
 ## Changes in v1.0.1
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.1)

@@ -2,7 +2,22 @@
 
 Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slow-stages.md).
 
-## After 1.0.1 · Not released yet
+## 29 December 2026 · Version 1.0.2
+
+**A setup closed while it unpacks.** The backend's scripts took a half-unpacked wgpu-native for complete. The published Linux package of 1.0.1 was killed with everything it had
+started while `libwgpu_native.a` was being written: both later starts stopped while linking, and the same after the library's folder alone had been deleted. With
+`patches/speed-52-complete-downloads.patch` (from the Tokyo Xtreme Racer ports, adapted) each download is loaded, checked and unpacked in a folder of its own and moved into place at the end.
+
+| Case, Linux, the real disc | Next start |
+| --- | --- |
+| 1.0.1, closed while unpacking | Fails, and again |
+| 1.0.2, closed at the same moment | Builds the runner |
+| 1.0.1, closed at that moment, then 1.0.2 over it | Builds the runner in a new folder |
+
+`scripts/test_setup_steps.py` checks the same scripts without the internet. SDL2 and DXC on Windows have the same new way.
+
+**Progress of the setup.** Each download, the translator and every step of the compiler move the bar (`patches/speed-53-setup-progress.patch`), as do the build tools and the preparation of the
+first stage. **Compile jobs:** one for each thread and for every 2 GB of memory, at most eight.
 
 **Slow textures.** `patches/speed-51-textures-ordinary-memory.patch` brings `host-uploads` to the form that WRC 3, WRC 4 and other ports already use. In 1.0.1 only the large
 uploads change over to ordinary memory when an NVIDIA card on Linux becomes extremely slow; now the textures are watched and change over too. Tested with textures slowed on purpose,
@@ -12,7 +27,7 @@ on a busy machine with an NVIDIA card under Vulkan:
 - 15 pictures of the race with the changeover are the same as 15 of 1.0.1.
 - The start takes about as long with slow textures as without them, in 1.0.1 too (27.5 and 26.5 s). At the start the delays stay below the limit, so nothing changes over there.
 
-Not covered: the real fault, which was only imitated; textures much slower than the imitated ones; an update over 1.0.1.
+Not covered: the real fault of the slow uploads, which was only imitated, and textures much slower than the imitated ones.
 
 ## 28 December 2026 · Version 1.0.1
 
