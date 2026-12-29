@@ -87,6 +87,20 @@ try {
         if ([IO.Directory]::Exists($stale)) { throw 'Old game SDK was not cleaned up.' }
         if ([IO.Directory]::GetDirectories($update, '.old-*').Length) { throw 'Cleanup left a retired folder.' }
         if ([IO.File]::ReadAllText($sentinel) -cne 'untouched') { throw 'Cleanup followed a junction.' }
+        # A DLL in use must leave a recognizable folder for the next cleanup.
+        $busy = Join-Path $update ('.old-' + ('4' * 32))
+        [void][IO.Directory]::CreateDirectory($busy)
+        [IO.File]::WriteAllLines((Join-Path $busy 'PIPEKNIGHT'), [string[]]@('wrc-rally-evolved', ('a' * 40)))
+        $handle = [IO.File]::Open((Join-Path $busy 'busy.dll'), 'Create', 'Write', 'None')
+        try {
+            Remove-OldBackends $update $current
+            $left = [IO.Directory]::GetDirectories($update, '.old-*')
+            if ($left.Length -ne 1 -or ![IO.File]::Exists((Join-Path $left[0] 'PIPEKNIGHT'))) {
+                throw 'Cleanup cannot retry a busy SDK.'
+            }
+        } finally { $handle.Dispose() }
+        Remove-OldBackends $update $current
+        if ([IO.Directory]::GetDirectories($update, '.old-*').Length) { throw 'Cleanup did not retry a busy SDK.' }
         foreach ($dir in $current, $old, $foreign, $unknown, $mismatch, $saved[0]) {
             if (![IO.Directory]::Exists($dir)) { throw "Cleanup touched $dir" }
         }

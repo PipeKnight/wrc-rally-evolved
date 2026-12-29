@@ -1,6 +1,26 @@
 # Once this version is ready: removes the sources and builds of other versions. Only folders with our own names, directly in the setup folder, and
 # never through a link. One that is in use stays until the next setup.
 function Remove-OldBackends([string]$SetupFolder, [string]$Current) {
+    # Windows PowerShell can try to unmount a junction during recursive
+    # deletion. Unlink it directly. Keep the root marker until all other
+    # files are gone, so a busy build can be retried on the next setup.
+    function Clear-RetiredSdk([string]$Path, [string]$Keep) {
+        if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'The retired directory has become a link.'
+        }
+        foreach ($child in [IO.Directory]::GetFileSystemEntries($Path)) {
+            if ($child -eq $Keep) { continue }
+            $attributes = [IO.File]::GetAttributes($child)
+            if ($attributes -band [IO.FileAttributes]::Directory) {
+                if (!($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    Clear-RetiredSdk $child $Keep
+                }
+                [IO.Directory]::Delete($child, $false)
+            } else {
+                [IO.File]::Delete($child)
+            }
+        }
+    }
     foreach ($folder in [IO.Directory]::GetDirectories($SetupFolder)) {
         $name = [IO.Path]::GetFileName($folder)
         if ($name -eq [IO.Path]::GetFileName($Current) -or $name -cnotmatch '^(ps2-native-recomp-[0-9a-f]{40}-[0-9a-f]{12}|\.old-[0-9a-f]{32})$') { continue }
@@ -16,12 +36,10 @@ function Remove-OldBackends([string]$SetupFolder, [string]$Current) {
                 $gone = Join-Path $SetupFolder ('.old-' + [Guid]::NewGuid().ToString('N'))
                 [IO.Directory]::Move($folder, $gone)
             }
-            try { [IO.Directory]::Delete($gone, $true) }
-            catch [UnauthorizedAccessException] {
-                # Windows PowerShell can report access denied after removing a junction.
-                # Finish only if this marked directory is now empty.
-                [IO.Directory]::Delete($gone, $false)
-            }
+            $keep = Join-Path $gone 'PIPEKNIGHT'
+            Clear-RetiredSdk $gone $keep
+            [IO.File]::Delete($keep)
+            [IO.Directory]::Delete($gone, $false)
         } catch { Write-Warning 'The files of an older version are still in use. The next setup removes them.' }
     }
 }
