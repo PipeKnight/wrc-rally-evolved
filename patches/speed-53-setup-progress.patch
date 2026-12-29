@@ -1,0 +1,148 @@
+Show the steps of the setup while it downloads and compiles
+
+With PS2_PROGRESS=1 the scripts write lines "progress NUMBER TEXT" for a launcher: each download, and the compiler's own count of its steps for the
+translator, the runtime and the game (scripts/setup_progress.sh). Until now one number stood still for minutes, and a player took that for a hang.
+PS2_PROGRESS_SPAN="FROM WIDTH" in hundredths says which part of the bar belongs to port.sh. After the form of Tokyo Xtreme Racer: Drift 2.
+
+diff --git a/scripts/build_units.sh b/scripts/build_units.sh
+index a312315..9bf4b08 100644
+--- a/scripts/build_units.sh
++++ b/scripts/build_units.sh
+@@ -107,7 +107,11 @@ ps2_ninja() {
+   [ "$half" -ge 2 ] || half=2
+   while :; do
+     rc=0
+-    ninja -C "$dir" $jobs $keep "$@" > "$log" 2>&1 || rc=$?
++    if [ "${PS2_PROGRESS:-}" = 1 ]; then
++      ninja -C "$dir" $jobs $keep "$@" 2>&1 | ninja_steps "$build_from" "$build_width" 'Building the game' 3>&1 > "$log" || rc=${PIPESTATUS[0]}
++    else
++      ninja -C "$dir" $jobs $keep "$@" > "$log" 2>&1 || rc=$?
++    fi
+     [ "$rc" != 0 ] || return 0
+     round=$((round + 1))
+     ps2_ninja_report "$log"
+diff --git a/scripts/fetch_dxc.sh b/scripts/fetch_dxc.sh
+index 6a5ee2d..9a90aed 100755
+--- a/scripts/fetch_dxc.sh
++++ b/scripts/fetch_dxc.sh
+@@ -11,6 +11,7 @@ here=$(cd "$(dirname "$0")/.." && (pwd -W 2>/dev/null || pwd))
+ # fetch_download retries, and uses a file saved by hand in downloads/ (scripts/fetch_lib.sh, docs/fetch-retry.md).
+ . "$here/scripts/fetch_lib.sh"
+ fetch_begin dxc
++fetch_step 0.20 'Downloading the shader compiler for Direct3D 12'
+ fetch_download dxc "$target" dxc.zip "https://github.com/microsoft/DirectXShaderCompiler/releases/download/$version/$file" "$sha256" || exit 1
+ got=$(fetch_sha256 "$target/dxc.zip")
+ if [ "$got" != "$sha256" ]; then rm -f "$target/dxc.zip"; echo "dxc: wrong SHA-256 $got (expected $sha256)" >&2; exit 1; fi
+diff --git a/scripts/fetch_lib.sh b/scripts/fetch_lib.sh
+index 1e6ae44..5175994 100644
+--- a/scripts/fetch_lib.sh
++++ b/scripts/fetch_lib.sh
+@@ -38,6 +38,9 @@ fetch_keep() {
+     mv -f "$here/../downloads/$fd_name.part" "$here/../downloads/$fd_name"; } 2> /dev/null || true
+ }
+ 
++# fetch_step <number 0 to 1> <words>: a line for a launcher that shows the progress of the setup (PS2_PROGRESS=1)
++fetch_step() { [ "${PS2_PROGRESS:-}" != 1 ] || printf 'progress %s %s\n' "$1" "$2"; }
++
+ # fetch_download <label> <folder> <file name to write there> <url> <expected sha256>
+ # Returns 0 when <folder>/<file name> exists afterwards, 1 (after a message that says what to do by hand) when not.
+ # curl runs inside <folder> with a plain file name: curl from Git for Windows reads its command line in the ANSI code page
+diff --git a/scripts/fetch_sdl2.sh b/scripts/fetch_sdl2.sh
+index d97e586..da344f3 100755
+--- a/scripts/fetch_sdl2.sh
++++ b/scripts/fetch_sdl2.sh
+@@ -15,6 +15,7 @@ url="https://github.com/libsdl-org/SDL/releases/download/release-$version/SDL2-d
+ # fetch_download retries, and uses a file saved by hand in downloads/ (scripts/fetch_lib.sh, docs/fetch-retry.md).
+ . "$here/scripts/fetch_lib.sh"
+ fetch_begin sdl2
++fetch_step 0.18 'Downloading the library for windows, sound and controllers'
+ fetch_download SDL2 "$target" sdl2.zip "$url" "$sha256" || exit 1
+ got=$(fetch_sha256 "$target/sdl2.zip")
+ if [ "$got" != "$sha256" ]; then rm -f "$target/sdl2.zip"; echo "SDL2: wrong SHA-256 $got (expected $sha256)" >&2; exit 1; fi
+diff --git a/scripts/fetch_wgpu.sh b/scripts/fetch_wgpu.sh
+index 9813b74..59e8098 100755
+--- a/scripts/fetch_wgpu.sh
++++ b/scripts/fetch_wgpu.sh
+@@ -27,6 +27,7 @@ url="https://github.com/gfx-rs/wgpu-native/releases/download/$version/wgpu-$os-$
+ # fetch_download retries, and uses a file saved by hand in downloads/ (scripts/fetch_lib.sh, docs/fetch-retry.md).
+ . "$here/scripts/fetch_lib.sh"
+ fetch_begin wgpu-native
++fetch_step 0.16 'Downloading the graphics library'
+ fetch_download wgpu-native "$target" wgpu.zip "$url" "$sha256" || exit 1
+ got=$(fetch_sha256 "$target/wgpu.zip")
+ if [ "$got" != "$sha256" ]; then rm -f "$target/wgpu.zip"; echo "wgpu-native: wrong SHA-256 $got (expected $sha256)" >&2; exit 1; fi
+diff --git a/scripts/port.sh b/scripts/port.sh
+index f9bdcdc..d0b5ad8 100755
+--- a/scripts/port.sh
++++ b/scripts/port.sh
+@@ -217,6 +217,7 @@ if [ -n "${PS2_JOBS:-}" ]; then
+   case "$PS2_JOBS" in ''|*[!0-9]*|0*) echo "PS2_JOBS=$PS2_JOBS: expected a positive number" >&2; exit 2 ;; esac
+   ninja_jobs="-j$PS2_JOBS"
+ fi
++. "$here/setup_progress.sh"
+ . "$here/runtime.sh"
+ . "$here/build_units.sh"
+ 
+diff --git a/scripts/runtime.sh b/scripts/runtime.sh
+index 5a1d160..910dc92 100644
+--- a/scripts/runtime.sh
++++ b/scripts/runtime.sh
+@@ -31,7 +31,15 @@ runtime_build() {
+     mkdir -p "$dir"
+     cmake -S "$ROOT" -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE="$build_type" "${cxx_flags[@]}" > "$dir/cmake.log" 2>&1 || { tail -30 "$dir/cmake.log"; return 1; }
+   fi
+-  ninja -C "$dir" ${ninja_jobs:-} ps2runtime > "$dir/ninja.log" 2>&1 || { tail -30 "$dir/ninja.log"; return 1; }
++  if [ "${PS2_PROGRESS:-}" = 1 ]; then
++    ninja -C "$dir" ${ninja_jobs:-} ps2runtime 2>&1 | ninja_steps "$build_from" "$((build_width * 6 / 10))" 'Building the runtime' 3>&1 > "$dir/ninja.log" ||
++      { tail -30 "$dir/ninja.log"; return 1; }
++    if grep -q '^\[[0-9]*/[0-9][0-9]' "$dir/ninja.log"; then
++      build_from=$((build_from + build_width * 6 / 10)); build_width=$((build_width * 4 / 10))
++    fi
++  else
++    ninja -C "$dir" ${ninja_jobs:-} ps2runtime > "$dir/ninja.log" 2>&1 || { tail -30 "$dir/ninja.log"; return 1; }
++  fi
+   local built
+   built=$(grep -c ' Building ' "$dir/ninja.log" || true)
+   [ "$built" = 0 ] || echo "runtime: built $built files in ${dir#$ROOT/}"
+diff --git a/scripts/setup.sh b/scripts/setup.sh
+index 5698d34..37c9112 100755
+--- a/scripts/setup.sh
++++ b/scripts/setup.sh
+@@ -57,5 +57,10 @@ esac
+ cxx_tools=1  # the tools get no AVX2 flags
+ . "$ROOT/scripts/cxx.sh"
+ cmake -S "$ROOT" -B "$ROOT/build/tools" -G Ninja -DCMAKE_BUILD_TYPE=Release "${cxx_flags[@]}" > /dev/null
+-ninja -C "$ROOT/build/tools" eerecomp vurecomp
++if [ "${PS2_PROGRESS:-}" = 1 ]; then
++  . "$ROOT/scripts/setup_progress.sh"
++  ninja -C "$ROOT/build/tools" eerecomp vurecomp 2>&1 | ninja_steps 22 6 'Building the translator' 3>&1
++else
++  ninja -C "$ROOT/build/tools" eerecomp vurecomp
++fi
+ echo "== ready"
+diff --git a/scripts/setup_progress.sh b/scripts/setup_progress.sh
+new file mode 100644
+index 0000000..940adc2
+--- /dev/null
++++ b/scripts/setup_progress.sh
+@@ -0,0 +1,20 @@
++# Sourced by setup.sh and port.sh: the compiler's own count of its steps as progress for a launcher (PS2_PROGRESS=1).
++# Without it one number stood still for minutes, and a player took that for a hang.
++#
++# ninja_steps <from> <width> <words>: takes ninja's output on stdin, hands it on to stdout, and writes "progress 0.NN <words>, step X of Y" to
++# descriptor 3, from <from> to <from> + <width> hundredths, once for each. A run of a few steps names them, but does not move the number: a
++# longer one follows, and the bar must not go back.
++ninja_steps() {
++  local line at shown=
++  while IFS= read -r line || [ -n "$line" ]; do
++    printf '%s\n' "$line"
++    [[ "$line" =~ ^\[([0-9]+)/([0-9]+)\] ]] || continue
++    if [ "${BASH_REMATCH[2]}" -lt 10 ]; then at=$1; shown=
++    else at=$(( $1 + $2 * 10#${BASH_REMATCH[1]} / 10#${BASH_REMATCH[2]} )); fi
++    [ "$at" != "$shown" ] || continue
++    shown=$at
++    printf 'progress 0.%02d %s, step %s of %s\n' "$at" "$3" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" >&3
++  done
++}
++# The part of the bar that belongs to port.sh, "<from> <width>": the runtime takes the first six tenths when it has to be built, the game the rest.
++read -r build_from build_width <<< "${PS2_PROGRESS_SPAN:-28 60}"

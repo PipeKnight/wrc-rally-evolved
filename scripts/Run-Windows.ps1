@@ -30,18 +30,25 @@ $ErrorActionPreference = 'Stop'
 # before the launcher sends the player's display settings.
 if ($RenderScale -in @('low-spec', 'low-spec-single') -or ([Environment]::ProcessorCount -le 2 -and !$PSBoundParameters.ContainsKey('Jobs'))) {
     $Jobs = [Math]::Min(2, $Jobs)
+} elseif (!$PSBoundParameters.ContainsKey('Jobs')) {
+    # One compiler for each thread of the processor, and never more than the memory can hold: 2 GB for each.
+    $Jobs = [Math]::Min($Jobs, [Environment]::ProcessorCount)
+    try {
+        $memory = (Get-WmiObject Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory
+        $Jobs = [Math]::Max(1, [Math]::Min($Jobs, [int][Math]::Round($memory / 2GB)))
+    } catch { $Jobs = [Math]::Min(4, $Jobs) }
 }
 $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root 'local'
 $setup = if ($SetupDirectory) { [IO.Path]::GetFullPath($SetupDirectory) } else { Join-Path $local 'setup' }
-$backendRevision = '66b45270e204a3ab83f134ead6c286b1915c12f9'
-$runnerRevision = 'gs-native32-43'
-$backend = Join-Path $setup "ps2-native-recomp-$backendRevision-64a886301541"
+$backendRevision = '4814ac0986bfa44f2387a50639f03c59c9d61b11'
+$runnerRevision = 'gs-native32-45'
+$backend = Join-Path $setup "ps2-native-recomp-$backendRevision-c50ff722b0a6"
 $toolchain = Join-Path $setup 'portable'
 $archive = if ($BackendArchive) { (Resolve-Path -LiteralPath $BackendArchive).Path } else {
-    Join-Path $setup "ps2-native-recomp-$backendRevision-64a886301541.zip"
+    Join-Path $setup "ps2-native-recomp-$backendRevision-c50ff722b0a6.zip"
 }
-$archiveHash = '64A886301541E1575FEB926E3E0059700F8166FEC462C7656635CFDEFB1CD60B'
+$archiveHash = 'C50FF722B0A6B61B921B216CF4EF4073CD0ECDD56B85B740C84486452027757D'
 $discPath = (Resolve-Path -LiteralPath $Disc).Path
 if (![IO.File]::Exists($discPath) -or [IO.Path]::GetExtension($discPath) -ine '.iso') {
     throw 'Choose an extracted PS2 DVD ISO.'
@@ -65,7 +72,7 @@ try {
         throw
     }
     $discHandle = [IO.File]::OpenRead($discPath)
-    if ($Mode -eq 'Prepare') { Write-Output 'progress 0.05 Preparing the local tools' }
+    if ($Mode -eq 'Prepare') { Write-Output 'progress 0.05 Checking the build tools' }
     $env:TEMP = [IO.Directory]::CreateDirectory((Join-Path $setup 'temp')).FullName
     $env:TMP = $env:TEMP
     # Never publish a partial extraction. Older installers extracted directly into the cache.
@@ -140,7 +147,8 @@ try {
     if ($PSVersionTable.PSVersion.Major -le 5) { $helperPath = [Management.Automation.WildcardPattern]::Escape($helperPath) }
     . $helperPath
     $environment = Join-Path $toolchain 'env.ps1'
-    Initialize-VerifiedTools $toolchain (Join-Path $backend 'scripts/portable.ps1') $LauncherAssembly -ReadOnly:$Direct
+    Initialize-VerifiedTools $toolchain (Join-Path $backend 'scripts/portable.ps1') $LauncherAssembly -ReadOnly:$Direct -Progress:($Mode -eq 'Prepare')
+    $env:GIT_CEILING_DIRECTORIES = $setup
     $python = Join-Path $toolchain 'python/python.exe'
     $identityJson = & $python -B -I (Join-Path $PSScriptRoot 'Inspect-Disc.py') $backend $discPath
     if ($LASTEXITCODE) { throw 'Disc inspection failed.' }
@@ -154,7 +162,12 @@ try {
 
     $env:MSYSTEM = 'MINGW64'
     $env:PS2_JOBS = [string]$Jobs
-    & $environment -Quiet -Keep 'MSYSTEM', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_EE_INTERACTIVE', 'PS2_VU_LIVE_DRAIN', 'PS2_LANGUAGE',
+    $env:PS2_KEEP_DOWNLOADS = '1'
+    if ($Mode -eq 'Prepare') {
+        $env:PS2_PROGRESS = '1'
+        $env:PS2_PROGRESS_SPAN = '28 30'
+    }
+    & $environment -Quiet -Keep 'MSYSTEM', 'PS2_KEEP_DOWNLOADS', 'PS2_PROGRESS', 'PS2_PROGRESS_SPAN', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_EE_INTERACTIVE', 'PS2_VU_LIVE_DRAIN', 'PS2_LANGUAGE',
         'PS2_SCALE', 'PS2_ROAD_AF', 'PS2_ROAD_COVERAGE', 'PS2_ROAD_MIPS', 'PS2_MIP_FILTER', 'PS2_PREWARM_ULTRA', 'PS2_INTERP_RANGE', 'PS2_TILE_THREAD', 'PS2_GPU_SUBMIT_THREAD', 'PS2_GPU_LOW_POWER', 'PS2_PAD_PROFILE',
         'PS2_WHEEL_FFB', 'PS2_WHEEL_FFB_INVERT', 'PS2_FAST_OPENING', 'PS2_OPENING_FRAMES', 'PS2_START_HINT', 'PS2_LOOK',
         'PS2_GS_NATIVE32', 'PS2_GS_NATIVE_TRIANGLES', 'PS2_GS_DECODE_SPRITE', 'PS2_GS_TILE_BOUNDS'
@@ -221,6 +234,11 @@ try {
         Add-VectorPrograms -Python $python -Script (Join-Path $PSScriptRoot 'Vector-Programs.py') `
             -Bash (Join-Path $toolchain 'mingit/usr/bin/bash.exe') -Stager (Join-Path $PSScriptRoot 'Run-PreparedWindows.py') `
             -Backend $backend -Disc $discPath -Game $game -Runner $runner -Compiler $compiler -Progress:($Mode -eq 'Prepare')
+        Remove-Item -Path Env:PS2_KEEP_DOWNLOADS, Env:PS2_PROGRESS, Env:PS2_PROGRESS_SPAN -ErrorAction SilentlyContinue
+        & $python -B -I (Join-Path $PSScriptRoot 'Shader-Compiler.py') --backend $backend --runner $runner
+        if ($LASTEXITCODE) {
+            $readyMessage = 'progress 1.0 Setup complete. The shader compiler of Microsoft is missing, so the game uses Vulkan. It tries the download again later.'
+        }
         $warmOptions = @('--disc', $discPath, '--runner', $runner, '--compiler', $compiler,
             '--cache', $runtime, '--serial', $identity.serial, '--version', $identity.version)
         if ($Mode -eq 'Prepare') { $warmOptions += '--progress' }
@@ -234,6 +252,9 @@ try {
             '--revision', $runnerRevision, '--version', $identity.version, '--video', $identity.video)
         if ($Mode -eq 'Prepare') { $cardOptions += '--progress' }
         & $python -B -I (Join-Path $PSScriptRoot 'Warm-Card.py') @cardOptions
+        if ($LASTEXITCODE -and $readyMessage -eq 'progress 1.0 Ready to play') {
+            $readyMessage = 'progress 1.0 Setup complete. The graphics card was not prepared, so the first start takes longer.'
+        }
         $global:LASTEXITCODE = 0
         $helperPath = Join-Path $PSScriptRoot 'Backend.ps1'
         if ($PSVersionTable.PSVersion.Major -le 5) { $helperPath = [Management.Automation.WildcardPattern]::Escape($helperPath) }

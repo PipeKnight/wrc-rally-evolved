@@ -66,6 +66,16 @@ def build_counts(work):
     return ready, objects
 
 
+shown = 0.75
+
+
+def share(done=0):
+    """The place in the setup's bar, from 0.75 to 0.98. It moves only with finished work. How much there will be is not known beforehand."""
+    global shown
+    shown = max(shown, 0.75 + 0.23 * done / (done + 250))
+    return f"progress {shown:.2f} "
+
+
 def needed_kinds(runner):
     """The caches a warm-up has to fill. A runner with the game's vector programs built in (Vector-Programs.py) compiles none of them later."""
     game = runner.parents[2] / "games" / runner.parent.name.removeprefix("native-")
@@ -142,6 +152,7 @@ def run_bounded(command, work, env, log, progress=False):
             # can exceed twenty minutes on the first run. Everything is lost then.
             last_change = start
             previous = None
+            done = last_ready = last_objects = 0
             while True:
                 try:
                     status = wait_with_shell(process, shell, 20)
@@ -152,10 +163,13 @@ def run_bounded(command, work, env, log, progress=False):
                     state = (os.fstat(output.fileno()).st_size, ready, objects)
                     if state != previous:
                         previous, last_change = state, now
+                    # The object files of a batch go away when its library is ready.
+                    done += max(0, objects - last_objects) + 10 * max(0, ready - last_ready)
+                    last_ready, last_objects = ready, objects
                     report = log.read_bytes()
                     crashed = b"[crash] the program crashed:" in report
                     if not crashed and now - start < 3600 and now - last_change < 240:
-                        prefix = "progress 0.90 " if progress else ""
+                        prefix = share(done) if progress else ""
                         detail = f", {ready} cache files, {objects} object files"
                         print(f"{prefix}{setup_phase(report)} ({int(now - start)}s{detail})", flush=True)
                         continue
@@ -209,7 +223,7 @@ def warm(args):
         retry_busy(lambda: marker.unlink(missing_ok=True))
 
     if args.progress:
-        print("progress 0.90 Preparing Monte Carlo code caches", flush=True)
+        print(share() + "Preparing Monte Carlo code caches", flush=True)
     else:
         print("Preparing the first stage. The game window will open after setup. "
               "This may take several minutes.", flush=True)
@@ -285,7 +299,7 @@ def warm(args):
             retry.mkdir()
             command[command.index("--game-dir") + 1] = str(retry)
             shutil.copyfile(log, cache / "easy-setup-first-pass.log")
-            prefix = "progress 0.90 " if args.progress else ""
+            prefix = share() if args.progress else ""
             if driver_fault or (automatic and "on Direct3D 12" in output):
                 env.pop("PS2_WRC_CACHE_ONLY", None)
                 env.pop("PS2_GS", None)

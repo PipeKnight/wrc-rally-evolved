@@ -2,6 +2,63 @@
 
 Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slow-stages.md).
 
+## 29 December 2026 · Version 1.0.2
+
+**A setup closed while it unpacks.** The backend's scripts took a half-unpacked wgpu-native for complete. The published Linux package of 1.0.1 was killed with everything it had
+started while `libwgpu_native.a` was being written: both later starts stopped while linking, and the same after the library's folder alone had been deleted. With
+`patches/speed-52-complete-downloads.patch` (from the Tokyo Xtreme Racer ports, adapted) each download is loaded, checked and unpacked in a folder of its own and moved into place at the end.
+
+| Case, Linux, the real disc | Next start |
+| --- | --- |
+| 1.0.1, closed while unpacking | Fails, and again |
+| 1.0.2, closed at the same moment | Builds the runner |
+| 1.0.1, closed at that moment, then 1.0.2 over it | Builds the runner in a new folder |
+
+`scripts/test_setup_steps.py` checks the same scripts without the internet. SDL2 and DXC on Windows have the same new way.
+
+Windows, on GitHub's machines, without a disc (run 52421927072): the scripts of the published 1.0.1 do not link after they were closed while unpacking. Those of 1.0.2 end with
+complete libraries in all eight cases, closed while loading, unpacking or copying each of the three. An update of a stuck 1.0.1 works too.
+
+**Progress of the setup.** Each download and the compiler's own count of its steps move the bar (`patches/speed-53-setup-progress.patch`), as do the build tools and the preparation of the
+first stage. **Compile jobs:** one for each thread and for every 2 GB of memory, at most eight.
+
+**Slow textures.** `patches/speed-51-textures-ordinary-memory.patch` brings `host-uploads` to the form that WRC 3, WRC 4 and other ports already use. In 1.0.1 only the large
+uploads change over to ordinary memory when an NVIDIA card on Linux becomes extremely slow; now the textures are watched and change over too. Tested with textures slowed on purpose,
+on a busy machine with an NVIDIA card under Vulkan:
+
+- In the race the log showed the changeover of the textures and of the other uploads. 1.0.1 does not notice slow textures alone.
+- 15 pictures of the race with the changeover are the same as 15 of 1.0.1.
+- The start takes about as long with slow textures as without them, in 1.0.1 too (27.5 and 26.5 s). At the start the delays stay below the limit, so nothing changes over there.
+
+Not covered: the real fault of the slow uploads, which was only imitated, and textures much slower than the imitated ones.
+
+## 28 December 2026 · Version 1.0.1
+
+A player on Windows waited minutes behind a black window with 1.0.0. The game built the shaders of four resolutions before its first picture. Under
+Direct3D 12 they first go through Microsoft's DXC or, without it, the old FXC of Windows. Nothing keeps that result, so the step of the setup
+cannot save this part. In logs from players one resolution took 0.8 to 5.8 s with DXC and 12 to 14 s with FXC.
+
+| Change | Tested | Not tested |
+| --- | --- | --- |
+| Only the chosen resolution is prepared before the first picture, the others in the background; a note in the window | Linux, NVIDIA card, Vulkan, a busy machine, eight starts each. Empty shader cache: first picture after 8.9 s (median) instead of 32.6 s, with the note on the screen. Filled cache: 1.9 s, before 2.1 s. In a paused stage a switch to 3× and back to 1×, with the background work finished and in the middle of it: the same picture as in 1.0.0 except for the pulsing mark of the menu. `ps2padtest` | A real Windows PC, a Mac |
+| Without DXC, Vulkan comes before FXC | Under Wine with Microsoft's FXC, 1.0.0's order had not one of the four resolutions ready after 280 s. The new order is only compiled so far; its test on Windows is `scripts/Test-GraphicsStart.ps1` | A real Windows PC |
+| DXC: a second way to download it, a clear message, once more in the background at a start | `scripts/test_shader_compiler.py` | A real failed download on Windows |
+| The shader step of the setup counts as done only when it worked | `scripts/test_warm_card.py` | |
+
+**Real Direct3D 12.** The workflow "Windows graphics start" passed on GitHub on 2026-12-28, with Microsoft's software card. With DXC the shaders of the chosen resolution were ready after 2.3 s. Without DXC the game asked for
+Vulkan first, found none there and took Direct3D 12 with the old compiler: 29.4 s, of them 28.4 s for the draw program with mipmaps alone. A start without a usable card ends with an answer. The test covers the start of the graphics part, not the game.
+
+**The published files.** 1.0.1 is out since 28 December, built from `4f4bdf2`. The same files went through a full check on Linux with the real disc SCES-53247, and no fault was found.
+
+- The Linux packages hold the same files as a build made separately from the same commit. All patches from the EXE apply and give the same sources as the Linux package. The EXE (under Wine) and the Linux package take the real disc and refuse another game's.
+- The whole setup from an empty folder (1,218 s on a busy machine), two starts and every launcher setting passed; the race was looked at with the normal and the wide camera.
+- With an empty driver cache the shaders of the chosen resolution took 5.6 to 6.8 s, with the note on the screen. Half a minute of the opening was recorded with its sound, without gaps. Nobody listened to it.
+- Update over 1.0.0: memory card, changed keys, the wheel's settings and the quick save stay the same byte for byte, and the pictures after the quick save are the same.
+
+Not covered: a real Windows PC, a start on a Mac, AMD and Intel graphics, and the test by hand.
+
+**From a player's computer.** The player on Windows who had reported the long starts wrote on 28 December that 1.0.1 takes "exactly 5 seconds to boot". Whether that was the first or a later start is not known.
+
 ## 27 December 2026 · Version 1.0.0
 
 What is new since v0.2.28, and what it was tested with:
@@ -12,7 +69,7 @@ What is new since v0.2.28, and what it was tested with:
 | A controller that comes back gets its old port | The same test. In Spain SS1 the game stops with its own message when the controller is pulled out, and goes on afterwards | Real controllers |
 | Full screen on Linux without a window manager | `ps2fullscreentest` | |
 | Source folders named after their patches | Linux: setup with the disc over the folder of v0.2.28, two direct starts, a second setup. Windows PowerShell 5.1: `scripts/Test-WindowsUpdate.ps1`, without a disc | A whole update on Windows; a setup on a Mac |
-| Setup fills the graphics driver's shader cache | Linux, NVIDIA card: first picture after 2.2 to 2.7 s instead of 17 s or more; the setup goes on without a card | Windows, Mac, AMD, Intel; an update of the driver |
+| Setup fills the graphics driver's shader cache | Linux, NVIDIA card: first picture after 2.2 to 2.7 s instead of 17 s or more; the setup goes on without a card. **Does not cover Direct3D 12's compiler, see 1.0.1** | Windows, Mac, AMD, Intel; an update of the driver |
 
 **Fast opening** (F1, RecompLauncher, `--fast-opening`; off by default). The game shows logos for 985 frames and takes no button there. With the setting it
 runs them without a speed limit and without sound. Measured on Linux with an NVIDIA card, four starts each: 3.3 to 4.7 s to the language choice instead of
@@ -46,19 +103,17 @@ and 640x480: it stands above the text of the logos, and without a usable graphic
 
 **The packaging on macOS** names the step that failed and tries the disk image three times. From the Tokyo Xtreme Racer 3 port; `scripts/test_macos_package.py`.
 
-## What the release of 1.0.0 still needs
+## The check of the finished 1.0.0 files, 27 and 28 December 2026
 
-1. Done: the version in `scripts/WrcRecomp.cs` and the README, and the [release text](RELEASE-1.0.0.md). Nothing in the program or the packages compares versions.
-2. Packages for Windows, Linux and macOS from GitHub, all of one commit, with their checksums checked.
-3. **The full update on Windows over v0.2.28 with the disc**, under Wine as far as it goes: set up v0.2.28, put a memory card, changed keys and a quick
-   save there, then run the setup of the new version. It passes when
-   - the new source folder is built and the old one is gone,
-   - the memory card, keys and settings are byte for byte the same, and the quick save still loads,
-   - the game starts, also with `--direct`, and a second setup builds nothing again.
+On Linux, with the files that were published, built from `83f8349`:
 
-   Under Wine this shows nothing about real Windows drivers. If a part cannot run there, the release text says so.
-4. **The finished EXE with the right disc and with a wrong one.** With the right disc it sets up and starts the game. A wrong or damaged image gets a clear
-   message and leaves neither a half-built folder nor a changed card.
-5. The new setup step on Windows: `easy-setup-card.log` says that a card drew the two pictures, or the setup goes on without it.
-6. The finished AppImage on Linux: setup, start in a window, direct start, and the update over v0.2.28 once more with this very file.
-7. After publishing: download the files again, compare the checksums, and check the page in RecompLauncher.
+- **Whole setup** from the tar.gz in an empty folder, 20 minutes on a busy machine; two starts after it translated nothing. The real disc is taken, the disc of WRC 4 refused.
+- **Update** with the AppImage over v0.2.28, 13 minutes: memory card, changed keys, a wheel file, a quick save and the chosen disc were byte for byte the same, and only one build was left.
+  Old keys that nobody had changed became the new ones. The quick save of v0.2.28 loads, and two pictures after it equal those of v0.2.28. The saved profile loads; with an empty card the game asks for a new one.
+- **All 39 choices of the RecompLauncher settings** started. On an empty shader cache "Quality" took 25 to 37 seconds on the busy machine until its programs were compiled; setup prepares only the default.
+- **Spain SS1 on an NVIDIA card,** with the wide camera and in 4:3: pictures looked at.
+- **The files:** the AppImage equals a package built here from the same commit, the tar.gz holds the same. The 143 files in the Windows EXE equal the commit. Under Wine its disc check takes the
+  right disc and refuses a wrong one, an empty file and a missing one. GitHub's Windows run tested the new source folders in Windows PowerShell.
+
+**Not done:** building or starting the game with the Windows EXE of this version, not even under Wine; anything on a Mac beyond GitHub's build; the French edition.
+

@@ -85,6 +85,12 @@ class StageTests(unittest.TestCase):
         (self.root / "ee/12345678-unit.dll").touch()
         self.assertEqual(stage.build_counts(self.root), (1, 2))
 
+    def test_the_bar_moves_with_finished_work_and_never_back(self):
+        with patch.object(stage, "shown", 0.75):
+            steps = [float(stage.share(done).split()[1]) for done in (0, 50, 200, 100, 700, 100000)]
+        self.assertEqual(steps, sorted(steps))
+        self.assertEqual((steps[0], steps[2], steps[3], steps[-1]), (0.75, 0.85, 0.85, 0.98))
+
     def test_progress_distinguishes_worker_drain_and_shutdown(self):
         stopped = b"[ee] stopped after 15000 frames, frame limit reached"
         self.assertEqual(stage.setup_phase(b"[iop-tty] Init Level"), "Preparing Monte Carlo caches")

@@ -5,10 +5,34 @@
 Keep a local checkout of `PipeKnight/ps2nr` beside this repository or set
 `PIPEKNIGHT_PS2_SOURCE` to its path. Git and Python 3.10+ are required to export the SDK.
 Run `python scripts/ps2nr_sdk.py local/backend.zip` to create and check the archive for this game.
-The helper pins `66b45270e204a3ab83f134ead6c286b1915c12f9` and verifies SHA-256. The SDK includes the game profile;
+The helper pins `4814ac0986bfa44f2387a50639f03c59c9d61b11` and verifies SHA-256. The SDK includes the game profile;
 skip the historical patch series. Original PS2 runtime by exoteric33 and contributors,
 adapted for this game by PipeKnight. Earlier release and gameplay notes refer to their
 respective builds.
+
+## Changes in v1.0.2
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.2)
+
+A setup that was closed at the wrong moment works again. If 1.0.1 or an older version was closed while it unpacked the graphics library, half a file stayed behind and every later start of the setup failed. Now the setup unpacks each download aside and puts it in place only when it is complete. If you are stuck there, this version starts with a new folder, so nothing has to be deleted by hand.
+
+The progress of the setup moves while it downloads and compiles, and says what it is doing. Before, it could stand still for minutes.
+
+The setup compiles with as many jobs as the processor has threads, at most eight, and with one job for every 2 GB of memory. Before, it always took eight.
+
+On Linux with an NVIDIA card, uploads to the card can become extremely slow. 1.0.1 already found a way around that for large uploads. Now the textures have it too.
+
+## Changes in v1.0.1
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.1)
+
+The window no longer stays black for a long time at the start. The game used to prepare the shaders of 1×, 2×, 3× and 4× before it drew anything. On Windows with Direct3D 12 a part of that work comes back at every start, and setup cannot do it in advance. Now the game waits only for the resolution you chose. If that takes a moment, the window says **Preparing the graphics card** and keeps answering. The other resolutions are prepared in the background while the game runs. If you switch to one of them before it is ready, a message says so.
+
+On Windows the game compiles its shaders with Microsoft's DXC, which setup downloads. If that download failed, the game took the old compiler of Windows, which can need minutes at every start, and setup did not say so clearly. Now the game uses Vulkan then, and the old compiler only if nothing else works. Setup tries a second way to download DXC and tells you if it is still missing. A start from RecompLauncher tries again in the background, and the next start uses it.
+
+Setup counts the preparation of the graphics card as done only when it worked. Otherwise it is tried again.
+
+On a Mac, RecompLauncher can now prepare and start the game itself, with the ZIP beside the DMG. Memory cards then stay in the launcher's folder for the game, where it can back them up.
 
 ## Changes in v1.0.0
 
@@ -35,7 +59,7 @@ If you have changed keys, your `keys.ini` stays as it is. Otherwise the new keys
 
 At the start the game says for five seconds how to leave it: **F1: menu and quit**.
 
-The first start after setup no longer waits for the graphics driver. The driver compiles the game's shaders once and keeps them; setup now lets it do that, so the first picture comes after about 2 seconds instead of 17 or more (measured on Linux with an NVIDIA card). Setup takes about 20 seconds longer for this, and goes on without it if no graphics card can be used. After an update of the graphics driver the driver may compile them again at the next start.
+The first start after setup no longer waits for the graphics driver. The driver compiles the game's shaders once and keeps them; setup now lets it do that, so the first picture came after about 2 seconds instead of 17 or more. That was measured on Linux with an NVIDIA card only. On Windows with Direct3D 12 the game compiles a part of its shaders at every start, which setup cannot do in advance, so the window could still stay black there; v1.0.1 changes that. Setup takes about 20 seconds longer for this, and goes on without it if no graphics card can be used. After an update of the graphics driver the driver may compile them again at the next start.
 
 The game needs a graphics card with Direct3D 12 or Vulkan (on a Mac: Metal). Without one, Windows offers a stand-in called Microsoft Basic Render Driver, and the game could crash with it at the start. Now it starts there, says so for a few seconds, and lets the processor draw the picture. That is usually too slow to play. Intel graphics of the 4th Core generation (2013) and older are such a case on Windows.
 

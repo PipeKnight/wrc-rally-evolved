@@ -4,9 +4,9 @@ set -euo pipefail
 install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 support="$install/support"
 version=$(<"$support/version.txt")
-revision=66b45270e204a3ab83f134ead6c286b1915c12f9
+revision=4814ac0986bfa44f2387a50639f03c59c9d61b11
 export PS2_GS_PCSX2=0
-runner_revision=gs-native32-43
+runner_revision=gs-native32-45
 
 fail() { local code=$1; shift; printf '%s\n' "$*" >&2; exit "$code"; }
 progress() { printf 'progress %s %s\n' "$1" "$2"; }
@@ -98,7 +98,7 @@ setup=${setup:-"$data/cache/setup"}
 mkdir -p -- "$setup"
 setup=$(realpath -- "$setup")
 # The SDK digest separates games sharing the same checkout and setup directory.
-backend="$setup/linux-ps2-native-recomp-$revision-64a886301541-$runner_revision"
+backend="$setup/linux-ps2-native-recomp-$revision-c50ff722b0a6-$runner_revision"
 
 exec 9>"$setup/.wrc-linux.lock"
 flock 9
@@ -111,13 +111,13 @@ if [[ $mode != inspect ]]; then
 fi
 if [[ ! -x "$backend/scripts/port.sh" ]]; then
     [[ $direct == 0 ]] || fail 3 'Run --prepare with this disc before using --direct.'
-    if [[ $mode == prepare ]]; then echo 'progress 0.05 Preparing the local tools'; fi
+    if [[ $mode == prepare ]]; then echo 'progress 0.11 Preparing the source code'; fi
     (
         export LC_ALL=C
         staging=$(mktemp -d -- "$setup/.wrc-stage.XXXXXXXX")
         trap '[[ -z $staging ]] || rm -rf -- "$staging"' EXIT
         export GIT_CEILING_DIRECTORIES="$staging"
-        printf '%s  %s\n' 64a886301541e1575feb926e3e0059700f8166fec462c7656635cfdefb1cd60b "$support/backend.zip" | sha256sum --check --status
+        printf '%s  %s\n' c50ff722b0a6b61b921b216cf4ef4073cd0ecdd56b85b740c84486452027757d "$support/backend.zip" | sha256sum --check --status
         unzip -q "$support/backend.zip" -d "$staging"
         cd -- "$staging/ps2-native-recomp-$revision"
         cd -- "$setup"
@@ -128,19 +128,30 @@ identity=$(python3 -B -I "$support/Inspect-Disc.py" "$backend" "$disc")
 if [[ $mode == inspect ]]; then printf '%s\n' "$identity"; exit; fi
 read -r serial disc_version video slot < <(python3 -c 'import json,sys; v=json.load(sys.stdin); print(*(v[k] for k in ("serial","version","video","runner_slot")))' <<<"$identity")
 runner_dir="$backend/build/native-$slot"
+steps=  # 1: the build writes progress lines for the launcher
+if [[ $mode == prepare ]]; then steps=1; fi
 runner="$runner_dir/ps2run"
 ready="$runner_dir/.wrc-ready"
 if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; then
     [[ $direct == 0 ]] || fail 3 'Run --prepare with this disc before using --direct.'
     if [[ $mode == prepare ]]; then echo 'progress 0.15 Building the native runner'; fi
-    export PS2_JOBS=${PS2_JOBS:-8}
+    # One compiler for each thread of the processor, and never more than the memory can hold: 2 GB for each.
+    if [[ -z "${PS2_JOBS:-}" ]]; then
+        jobs=$(nproc 2>/dev/null || echo 4)
+        memory=$(awk '/^MemTotal:/ { printf "%.0f", $2 / 1048576 / 2 }' /proc/meminfo 2>/dev/null ||
+            sysctl -n hw.memsize 2>/dev/null | awk '{ printf "%.0f", $1 / 2147483648 }' || true)
+        if [[ -n "$memory" ]] && (( memory < jobs )); then jobs=$memory; fi
+        if (( jobs > 8 )); then jobs=8; fi
+        if (( jobs < 1 )); then jobs=1; fi
+        export PS2_JOBS=$jobs
+    fi
     # An earlier setup may have found no ar, and that build folder never looks for it again.
     for stale in "$backend"/build/*/CMakeCache.txt; do
         if [[ -f $stale ]] && grep -q '^CMAKE_AR:.*-NOTFOUND$' -- "$stale"; then
             rm -rf -- "${stale%/*}"
         fi
     done
-    "$backend/scripts/port.sh" "$slot" "$disc" --native-only --no-explore </dev/null
+    PS2_KEEP_DOWNLOADS=1 PS2_PROGRESS=$steps PS2_PROGRESS_SPAN='28 30' "$backend/scripts/port.sh" "$slot" "$disc" --native-only --no-explore </dev/null
     [[ -x "$runner" ]] || fail 3 'Native runner build failed.'
     printf '%s' "$runner_revision" >"$ready"
 fi
@@ -153,7 +164,7 @@ if (( ! direct )); then
     if (( code == 3 )); then
         if [[ $mode == prepare ]]; then echo 'progress 0.60 Compiling the vector programs'; fi
         cp -p -- "$runner" "$runner.first"
-        if ! PS2_JOBS=${PS2_JOBS:-8} "$backend/scripts/port.sh" "$slot" "$disc" --native-only --no-explore </dev/null || [[ ! -x "$runner" ]]; then
+        if ! PS2_JOBS=${PS2_JOBS:-4} PS2_PROGRESS=$steps PS2_PROGRESS_SPAN='60 14' "$backend/scripts/port.sh" "$slot" "$disc" --native-only --no-explore </dev/null || [[ ! -x "$runner" ]]; then
             # A failed link removes the runner. The first one is good. The next setup tries again.
             mv -f -- "$runner.first" "$runner"
             rm -f -- "$backend/games/$slot/.vector-programs"
@@ -167,7 +178,9 @@ if (( ! direct )); then
         --cache "$cache" --serial "$serial" --version "$disc_version" "${warm_options[@]}" ||
         ready_message='progress 1.0 Setup complete. Cache preparation failed. First launch will compile during play.'
     python3 -B -I "$support/Warm-Card.py" --disc "$disc" --runner "$runner" --compiler "$CXX" --cache "$cache" \
-        --revision "$runner_revision" --version "$disc_version" --video "$video" "${warm_options[@]}" || true
+        --revision "$runner_revision" --version "$disc_version" --video "$video" "${warm_options[@]}" ||
+        [[ $ready_message != 'progress 1.0 Ready to play' ]] ||
+        ready_message='progress 1.0 Setup complete. The graphics card was not prepared, so the first start takes longer.'
     # This version is ready. Remove the sources and builds of other versions, only under our own names and never through a link.
     for old in "$setup"/linux-ps2-native-recomp-*; do
         [[ -d $old && ! -L $old && $old != "$backend" ]] || continue

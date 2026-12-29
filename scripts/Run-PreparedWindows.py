@@ -10,13 +10,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
 
-BACKEND_REVISION = "66b45270e204a3ab83f134ead6c286b1915c12f9"
-RUNNER_REVISION = "gs-native32-43"
+BACKEND_REVISION = "4814ac0986bfa44f2387a50639f03c59c9d61b11"
+RUNNER_REVISION = "gs-native32-45"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."
 INSPECTOR = Path(__file__).with_name("Inspect-Disc.py")
 
@@ -212,6 +213,23 @@ def recover_graphics(logs):
     return False
 
 
+def fetch_shader_compiler(backend, runner):
+    """The setup could not download it: once more now, beside the game. The next start uses it. Nothing here may disturb the game."""
+    step = runpy.run_path(str(Path(__file__).with_name("Shader-Compiler.py")))
+    if step["complete"](runner.parent):
+        return
+    print(step["MISSING"], flush=True)
+
+    def fetch():
+        try:
+            step["provide"](backend, runner)
+            print("Microsoft's shader compiler is here now. The next start uses it.", flush=True)
+        except Exception as error:  # no network, a full disk, a changed file
+            print(f"Microsoft's shader compiler: {type(error).__name__}", file=sys.stderr, flush=True)
+
+    threading.Thread(target=fetch, daemon=True).start()
+
+
 def launch(args, disc, backend, identity, slot):
     runner_dir = backend / "build" / f"native-{slot}"
     runner = runner_dir / "ps2run.exe"
@@ -302,6 +320,8 @@ def launch(args, disc, backend, identity, slot):
 
     (player / "disc.txt").write_text(str(disc), encoding="utf-8")
     print(f"WRC: Rally Evolved {identity['serial']} {identity['version']} ({identity['video']})")
+    if not args.Headless:
+        fetch_shader_compiler(backend, runner)
     for attempt in range(2):
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         stderr_path = logs / f"runner-{stamp}.stderr.log"
@@ -344,7 +364,7 @@ def main():
     if not 0 <= args.FrameLimit <= 100000:
         parser.error("Frame limit must be between 0 and 100000.")
 
-    backend = args.SetupDirectory / f"ps2-native-recomp-{BACKEND_REVISION}-64a886301541"
+    backend = args.SetupDirectory / f"ps2-native-recomp-{BACKEND_REVISION}-c50ff722b0a6"
     disc = args.Disc.resolve()
     if not backend.is_dir():
         parser.exit(3, PREPARE_FIRST + "\n")

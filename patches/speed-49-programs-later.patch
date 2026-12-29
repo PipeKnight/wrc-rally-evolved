@@ -1,0 +1,701 @@
+Show the first picture as soon as the chosen resolution is ready, and prepare the others later
+
+The start built the graphics programs of all four resolutions, one after the other, before the window showed anything. With an empty cache of the
+graphics driver that is a black window for seconds on a fast computer and for a minute on a slow one. Now:
+
+- Only the programs of the resolution in use are built first, and the window gets its surface at the same time. When it takes longer than 0.4 s, a note says
+  "Preparing the graphics card", and the window goes on answering.
+- The others are built in one thread with a lower priority after the third picture (rest_programs.hpp). A switch to another resolution in the quick
+  menu pauses that thread. It waits only when the wanted resolution is not ready yet, and says so over the picture.
+- PS2_PREWARM_STANDARD=1 builds all of them before the first picture, as before. The setup must use it where it fills the driver's cache: a run of
+  two pictures would otherwise prepare one resolution only. PS2_PREWARM_STANDARD=0 builds only the one in use, as before.
+- A start at 6x or 8x no longer waits for 1x. The other one of 6x and 8x still comes before the first picture.
+
+The helper thread with the answering window is after ps2-native-recomp 3f20af64 and 38160817 by exoteric33 (MIT). Test: ps2padtest.
+
+diff --git a/host/pad_test.cpp b/host/pad_test.cpp
+index 4f07de2..15d22c2 100644
+--- a/host/pad_test.cpp
++++ b/host/pad_test.cpp
+@@ -17,6 +17,7 @@
+ #include "keymap.hpp"
+ #include "start_hint.hpp"
+ #include "pad_ports.hpp"
++#include "../runtime/src/gs/gpu/rest_programs.hpp"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -579,6 +580,59 @@ void test_start_hint() {
+     check(shown(1000, false, 0, 0).first == 0, "PS2_START_HINT=0 leaves it out");
+ }
+ 
++// the graphics programs of the other resolutions, built beside the game (without a graphics card here)
++void test_rest_programs() {
++    using ps2::gs::gpu::RestPrograms;
++    const auto until = [](const std::function<bool()> &is) {
++        for (int i = 0; i < 2000 && !is(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
++        return is();
++    };
++    // `step`: how many programs the thread may still finish; a build has three
++    auto &step = *new std::atomic<int>(0);
++    auto &begun = *new std::atomic<int>(0);
++    auto &kept = *new std::vector<std::pair<unsigned, bool>>;
++    auto &count = *new std::atomic<int>(0);
++    const auto build = [&](unsigned scale, const std::atomic<bool> &stop) {
++        begun.store(static_cast<int>(scale));
++        for (int i = 0; i < 3; ++i) {
++            if (stop.load()) return false;
++            while (step.load() <= 0 && !stop.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
++            if (stop.load()) return false;
++            --step;
++        }
++        return scale != 4;  // 4x cannot be built here
++    };
++    const auto keep = [&](unsigned scale, bool built) { kept.push_back({scale, built}), ++count; };
++    RestPrograms &idle = *new RestPrograms;
++    check(!idle.start(build, keep) && idle.hold(2), "nothing planned: no thread, and a switch does not wait");
++    idle.release(2);
++    RestPrograms &rest = *new RestPrograms;
++    rest.plan({1, 3, 4});
++    check(rest.hold(2), "before the first picture a switch does not wait either");
++    rest.release(2);
++    check(rest.start(build, keep) && !rest.start(build, keep), "one thread, once");
++    check(until([&] { return begun.load() == 1; }) && !count.load(), "it begins with the first planned one");
++    check(!rest.hold(3), "a switch to another one while it builds");
++    rest.wait();
++    check(!count.load(), "leaves the unfinished one");
++    std::this_thread::sleep_for(std::chrono::milliseconds(20));
++    begun.store(0);
++    rest.release(3);
++    check(until([&] { return begun.load() == 1; }), "and it is built again after the switch");
++    check(!rest.hold(1), "a switch to the one that is being built");
++    step.store(3);
++    rest.wait();
++    check(count.load() == 1 && kept[0] == std::pair<unsigned, bool>{1, true}, "waits until it is complete");
++    begun.store(0);
++    std::this_thread::sleep_for(std::chrono::milliseconds(20));
++    check(!begun.load(), "nothing new is begun during the switch");
++    rest.release(1);
++    step.store(6);
++    check(until([&] { return count.load() == 2; }) && kept[1] == std::pair<unsigned, bool>{4, false}, "then the rest, without 3x, which the player chose; one that fails is not tried again");
++    check(rest.hold(3), "at the end a switch never waits");
++    rest.release(3);
++}
++
+ // the driving layout, and that it replaces the old default keys only where nobody has changed them
+ void test_key_layout() {
+     using namespace keymap;
+@@ -911,6 +965,7 @@ int main() {
+     test_opening_line();
+     test_key_layout();
+     test_start_hint();
++    test_rest_programs();
+     std::printf("pad test: %d checks, %d failed\n", g_checks, g_failed);
+     SDL_Quit();
+     return g_failed ? 1 : 0;
+diff --git a/host/window.cpp b/host/window.cpp
+index 976da51..42f346d 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -46,6 +46,7 @@
+ #include <cstdlib>
+ #include <string>
+ #include <thread>
++#include <utility>
+ #include <vector>
+ 
+ #include "full_screen.hpp"
+@@ -200,6 +201,8 @@ bool g_sharp_locked = false;
+ // A short note drawn over the picture for a moment after the menu is closed ("Saved", "Loaded"): the menu asked for a quick save or load
+ bool g_note_wanted = false;  // a save or load was asked by the menu: the next message about it is shown over the picture
+ std::string g_note_text;  // not empty while the note is up
++bool g_attach_wanted = false;  // the start: the window has no surface of the card yet
++bool g_prepare_rest = false;  // build the graphics programs of the other resolutions once the first pictures are up
+ Uint32 g_note_until = 0;
+ bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
+ std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the menu is open (the game's frames stand still)
+@@ -1580,6 +1583,9 @@ void show_notice() {
+             menu_paint(false);
+         }
+     }
++#endif
++#ifdef PS2_GPU
++    if (static int pictures = 0; g_prepare_rest && pictures < 3 && ++pictures == 3) ps2::gs::gpu::prepare_rest();
+ #endif
+     static start_hint::Hint hint;
+     static const bool hint_wanted = ps2::os::env("PS2_START_HINT") != "0";
+@@ -2386,6 +2392,43 @@ void finish_audio() {
+ 
+ void poll_input() { poll(); }
+ 
++// A long wait of the window's own thread, the one that draws: building the graphics programs at the first start or for another resolution.
++// The work runs in a helper thread. This one goes on taking the window's messages, or Windows marks the window "not responding" after 5 s,
++// and after a moment it says in the window what is going on. SDL_PumpEvents only queues the events, so a close request waits for run_window.
++// (After while_window_answers by exoteric33, ps2-native-recomp 3f20af64 and 38160817, MIT.)
++void while_window_answers(const std::function<void()> &work, const char *what) {
++    std::atomic<bool> finished{false};
++    ps2::host::BigStackThread helper([&] {
++        work();
++        finished.store(true);
++    });
++    const Uint32 start = SDL_GetTicks();
++    if (std::exchange(g_attach_wanted, false)) g_gpu_present = attach_gpu();
++    Uint32 painted = 0;
++    bool told = false;
++    while (!finished.load()) {
++        SDL_PumpEvents();
++#ifdef PS2_GPU
++        const Uint32 now = SDL_GetTicks();
++        if (g_gpu_present && now - start > 400 && (!told || now - painted > 300)) {  // again and again: the window may change its size meanwhile
++            if (!told) std::fprintf(stderr, "[window] the player is told: %s\n", std::string(what).substr(0, std::string(what).find('\n')).c_str());
++            told = true;
++            painted = now;
++            int w = 0, h = 0;
++            window_pixels(w, h);
++            ps2::gs::gpu::resize_surface(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
++            quickmenu::Picture note;
++            quickmenu::Menu::draw_note(w, h, what, note);
++            ps2::gs::gpu::set_overlay(note.rgba.data(), static_cast<std::uint32_t>(note.width), static_cast<std::uint32_t>(note.height), static_cast<std::uint32_t>(note.x), static_cast<std::uint32_t>(note.y));
++            ps2::gs::gpu::present_note();
++        }
++#endif
++        std::this_thread::sleep_for(std::chrono::milliseconds(5));
++    }
++    helper.join();
++    if (told) menu_paint(false);  // the menu, another note or nothing
++}
++
+ bool open_window(bool fullscreen) {
+     const std::string script = ps2::os::env("PS2_PAD_SCRIPT"), pad_log = ps2::os::env("PS2_PAD_LOG"), no_beep = ps2::os::env("PS2_NO_BEEP");
+     g_beep_on = no_beep.empty() || no_beep == "0";
+@@ -2646,8 +2689,13 @@ void watchdog() {
+ #endif
+ 
+ int run_window(const std::function<int()> &emulate) {
++    ps2::g_options.while_busy = while_window_answers;
++    g_attach_wanted = true;  // while the programs are being built, so the window can say so
+     ps2::init_graphics();
+-    g_gpu_present = attach_gpu();
++    if (std::exchange(g_attach_wanted, false)) g_gpu_present = attach_gpu();
++#ifdef PS2_GPU
++    if (ps2::gs::gpu::mode() == ps2::gs::gpu::Mode::off) g_gpu_present = false;
++#endif
+     std::fprintf(stderr, "[window] %s\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL");
+     if (!g_gpu_present && !create_renderer()) return 1;
+     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
+@@ -2689,6 +2737,7 @@ int run_window(const std::function<int()> &emulate) {
+             waits().emulation_frame();
+         }
+     };
++    g_prepare_rest = true;  // this run ends with _Exit, so the thread may still be at work then
+     ps2::start_render_thread();
+     if (!std::getenv("PS2_NO_VU_THREAD")) {
+         ps2::start_vu_thread();
+diff --git a/runtime/include/ps2/system.hpp b/runtime/include/ps2/system.hpp
+index 98aae72..03a25b2 100644
+--- a/runtime/include/ps2/system.hpp
++++ b/runtime/include/ps2/system.hpp
+@@ -62,6 +62,10 @@ struct Options {
+     // that has the game on the window thread (--frames-dir, PS2_ONE_THREAD): that thread must go on taking window messages, or Windows marks the
+     // window "not responding" after 5 s and ends the program when the player closes it (no crash line: nothing crashed). Empty when the window has a thread of its own.
+     std::function<void()> keep_alive;
++    // Runs one long stop of the drawing thread (building the graphics programs at the start or for another resolution): `work` in a helper
++    // thread, while the calling thread, the window's, goes on taking messages and says `what` in the window. Set by a window run; empty
++    // elsewhere, and then the work runs where it is.
++    std::function<void(const std::function<void()> &work, const char *what)> while_busy;
+     std::function<void(const std::string &name, const std::uint8_t *code, std::size_t size)> on_vu_program;
+     std::string memcard_path;
+     std::function<void()> on_memcard_saved;
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+index 5b71fb2..e9d47f7 100644
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -44,6 +44,19 @@
+ #endif
+ 
+ #include "trusted.hpp"
++#include "rest_programs.hpp"
++#if defined(__APPLE__)
++#include <pthread.h>
++#elif defined(__linux__)
++#include <sys/resource.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++#elif defined(_WIN32)
++extern "C" {
++void *__stdcall GetCurrentThread(void);
++int __stdcall SetThreadPriority(void *, int);
++}
++#endif
+ #include "hwcache.hpp"
+ #include "hwstat.hpp"
+ 
+@@ -102,6 +115,7 @@ bool g_limit_readback = false;
+ WGPURenderPipeline g_blit_ref = nullptr;
+ WGPUBindGroupLayout g_blit_layout = nullptr;
+ WGPUBindGroup g_blit_group = nullptr;
++bool g_note_picture = false;  // present_note: the last picture is still there to stand under the note
+ WGPUBuffer g_blit_params = nullptr;
+ DisplaySource g_last_src = {};
+ // The overlay (overlay.hpp): the quick menu's panel, drawn over the game's picture in the present pass with alpha blending. Its pixels
+@@ -3535,7 +3549,9 @@ void flush_all() {
+     emit_all();
+ }
+ 
++std::atomic<std::uint32_t> g_device_errors{0};
+ void on_error(WGPUDevice const *, WGPUErrorType type, WGPUStringView message, void *, void *) {
++    ++g_device_errors;
+     std::fprintf(stderr, "[gpu] error %d: %.*s\n", static_cast<int>(type), static_cast<int>(message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length), message.data);
+ }
+ 
+@@ -3886,7 +3902,8 @@ void ensure_capacity() {
+ 
+ // The picture onto the window's texture: the blit (blit.wgsl) and the overlay panel, one render pass. With `pipeline` (PS2_BLIT_CHECK)
+ // that present pass instead of g_blit, and no overlay.
+-void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPassTimestampWrites *timestamps, WGPURenderPipeline pipeline = nullptr) {
++// Without `picture` only the overlay on black.
++void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPassTimestampWrites *timestamps, WGPURenderPipeline pipeline = nullptr, bool picture = true) {
+     WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+     color.view = view;
+     color.loadOp = WGPULoadOp_Clear;
+@@ -3901,9 +3918,11 @@ void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPass
+     const float aspect = wide::aspect(g_options.widescreen);
+     const float vw = std::min(w, h * aspect), vh = vw / aspect;
+     wgpuRenderPassEncoderSetViewport(rp, (w - vw) * 0.5f, (h - vh) * 0.5f, vw, vh, 0.0f, 1.0f);
+-    wgpuRenderPassEncoderSetPipeline(rp, pipeline ? pipeline : g_blit);
+-    wgpuRenderPassEncoderSetBindGroup(rp, 0, g_blit_group, 0, nullptr);
+-    wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
++    if (picture) {
++        wgpuRenderPassEncoderSetPipeline(rp, pipeline ? pipeline : g_blit);
++        wgpuRenderPassEncoderSetBindGroup(rp, 0, g_blit_group, 0, nullptr);
++        wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
++    }
+     if (!pipeline && g_overlay.on && g_overlay.group && g_surface_width && g_surface_height) {
+         // the panel's own rectangle, cut to the window (a window made smaller than the panel shows its top left part)
+         const std::uint32_t ox = std::min(g_overlay.x, g_surface_width - 1), oy = std::min(g_overlay.y, g_surface_height - 1);
+@@ -5324,7 +5343,9 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
+     return true;
+ }
+ 
+-static bool compile_pipelines(std::uint32_t scale);
++struct NativePrograms;
++// `side`: build into it, in this thread and without touching the programs in use; `stop` ends that early.
++static bool compile_pipelines(std::uint32_t scale, NativePrograms *side = nullptr, const std::atomic<bool> *stop = nullptr);
+ 
+ // Keep the fallback programs on the same device and pipeline layout.
+ // Only Auto pays the additional compilation cost at initialization.
+@@ -5402,6 +5423,25 @@ static bool reserve_scale(unsigned requested, NativeBuffers &pending) {
+     return true;
+ }
+ 
++// The present pass reads the scratch buffer, which is a new one after a change of the resolution.
++static void rebuild_blit_group() {
++    if (g_blit_layout && g_blit_params) {
++        if (g_blit_group) wgpuBindGroupRelease(g_blit_group);
++        WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
++        be[0].binding = 0;
++        be[0].buffer = g_scratch;
++        be[0].size = WGPU_WHOLE_SIZE;
++        be[1].binding = 1;
++        be[1].buffer = g_blit_params;
++        be[1].size = 32;
++        WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
++        bd.layout = g_blit_layout;
++        bd.entryCount = 2;
++        bd.entries = be;
++        g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
++    }
++}
++
+ static void install_scale(NativeBuffers &pending) {
+     g_vram = pending.vram;
+     g_scratch = pending.scratch;
+@@ -5448,6 +5488,15 @@ static NativePrograms ultra_programs[6];
+ static NativePrograms &fixed_programs(unsigned scale) {
+     return ultra_programs[scale <= 4 ? scale - 1 : scale == 6 ? 4 : 5];
+ }
++// The regular resolutions that are not in use: built after the first pictures (prepare_rest).
++static RestPrograms &rest_programs = *new RestPrograms;  // never destroyed: its thread may still run when the program ends
++
++// The caller's wait, with the window answering and saying what is going on.
++static void while_busy(const std::function<void()> &work, const char *what) {
++    if (g_options.while_busy) g_options.while_busy(work, what);
++    else work();
++}
++
+ static bool activate_scale(unsigned scale) {
+     if (os::env("PS2_GS_SHADER").empty() && os::env("PS2_AUTO_SCALE") != "1") {
+         auto &slot = fixed_programs(scale);
+@@ -5670,6 +5719,7 @@ bool init(Mode m) {
+     pld.bindGroupLayouts = &g_layout;
+     g_pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
+ 
++    g_mode = m;  // the window can have its surface now: it takes it while the programs are being built (while_busy)
+     native_programs.clear();
+     if (g_scale == 2 && os::env("PS2_AUTO_SCALE") == "1" &&
+         !hw::enabled() && !g_bench.configured && os::env("PS2_GS_SHADER").empty()) {
+@@ -5680,7 +5730,10 @@ bool init(Mode m) {
+     }
+     for (auto &slot : ultra_programs) slot.clear();
+     for (auto &failed : invalid_ultra) failed = false;
+-    if (g_scale >= 6 && !checked_programs(g_scale)) {
++    const char *const preparing = "Preparing the graphics card.\nThis takes longer at the first start.";
++    bool built = true;
++    if (g_scale >= 6) while_busy([&] { built = checked_programs(g_scale); }, preparing);
++    if (!built) {
+         NativePrograms failed;
+         failed.exchange();
+         failed.clear();
+@@ -5696,13 +5749,25 @@ bool init(Mode m) {
+         g_field_words = 1u << 19;
+         tiles::configure(1, g_tile, g_strips, g_strip_ratio);
+         std::fprintf(stderr, "[gpu] startup pipeline rollback to 1x\n");
++        rebuild_blit_group();
++        built = true;
++    }
++    if (g_scale <= 4) while_busy([&] { built = compile_pipelines(g_scale); }, preparing);
++    if (!built) {
++        if (g_surface) wgpuSurfaceRelease(g_surface);
++        g_surface = nullptr;
++        g_mode = Mode::off;
++        return false;
+     }
+-    if (g_scale <= 4 && !compile_pipelines(g_scale)) return false;
+     const auto warm = os::env("PS2_PREWARM_ULTRA");
+     // The first switch in the pause menu otherwise compiles the new pipelines
+     // on the audio producer. Keep Low Spec and QA overrides on a single scale.
++    // They come after the first pictures, in a thread (prepare_rest). PS2_PREWARM_STANDARD=1 builds them here, before any picture: for
++    // the setup, which fills the driver's own cache that way.
+     const bool regular = g_scale <= 4 && os::env("PS2_NO_VU_THREAD") != "1" &&
+         os::env("PS2_PREWARM_STANDARD") != "0" && warm != "0";
++    const bool later = os::env("PS2_PREWARM_STANDARD") != "1";
++    std::vector<unsigned> rest;
+     if ((regular || warm == "1" || (warm.empty() && g_scale >= 6)) && !hw::enabled() && !g_bench.configured &&
+         os::env("PS2_GS_SHADER").empty() && os::env("PS2_AUTO_SCALE") != "1") {
+         WGPULimits limits = WGPU_LIMITS_INIT;
+@@ -5716,6 +5781,10 @@ bool init(Mode m) {
+                 const auto bytes = 2ull * kMemorySize * scale * scale;
+                 if (scale == g_scale || unavailable_program(scale) ||
+                     bytes > limits.maxStorageBufferBindingSize || bytes > limits.maxBufferSize) continue;
++                if (later && scale <= 4) {
++                    rest.push_back(scale);
++                    continue;
++                }
+                 auto &slot = fixed_programs(scale);
+                 slot.ready = checked_programs(scale);
+                 slot.exchange();
+@@ -5725,6 +5794,7 @@ bool init(Mode m) {
+             active.exchange();
+         }
+     }
++    rest_programs.plan(std::move(rest));
+     ensure_capacity();
+     if (hw::enabled() && !g_bench.configured && os::env("PS2_GPU_HW_LIVE") != "0") {  // PS2_GPU_HW=1 without the bench draws the running game's plain shapes on the card
+         hw::Context hc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_cache, g_layout, {}, kUpload, kLoadClut, kRaster, kDecode, kSnapshot, g_scale, nullptr, bytes_of_vram(), kGsShader};
+@@ -5751,15 +5821,15 @@ bool init(Mode m) {
+         wgpuCommandBufferRelease(cmd);
+ #endif
+     }
+-    g_mode = m;
+ #ifdef _WIN32
+     if (std::getenv("PS2_SDL_RENDERER")) prime_startup_uploads();
++    else if (g_surface) prime_startup_uploads();  // the window had its surface before these uploads
+ #endif
+     g_current_mode = m;
+     return true;
+ }
+ 
+-static bool compile_pipelines(std::uint32_t requested_scale) {
++static bool compile_pipelines(std::uint32_t requested_scale, NativePrograms *side, const std::atomic<bool> *stop) {
+     // PS2_GS_SHADER=<file>: use this WGSL text instead of the built-in one (shader experiments without a rebuild)
+     std::string shader_text;
+     if (const std::string path = os::env("PS2_GS_SHADER"); !path.empty()) {
+@@ -5835,8 +5905,8 @@ static bool compile_pipelines(std::uint32_t requested_scale) {
+         g_split = false;
+     }
+     if (g_split) std::fprintf(stderr, "[gpu] split tiles: a workgroup per two rows, lists per tile (%s)\n", g_split_why);
+-    g_upload_blocks = os::env("PS2_GPU_UPLOAD_BLOCKS") != "0" && (shader_text.empty() || shader_text.find("PS2_GPU_UPLOAD_BLOCKS") != std::string::npos);
+-    if (g_upload_blocks) std::fprintf(stderr, "[gpu] uploads in 8 x 8 squares (PS2_GPU_UPLOAD_BLOCKS=0 turns it off)\n");
++    if (!side) g_upload_blocks = os::env("PS2_GPU_UPLOAD_BLOCKS") != "0" && (shader_text.empty() || shader_text.find("PS2_GPU_UPLOAD_BLOCKS") != std::string::npos);
++    if (g_upload_blocks && !side) std::fprintf(stderr, "[gpu] uploads in 8 x 8 squares (PS2_GPU_UPLOAD_BLOCKS=0 turns it off)\n");
+     if (g_strips && !has_strips) {  // a shader from a file that cannot read lists per strip: back to lists per tile (no list is built yet)
+         std::fprintf(stderr, "[gpu] the shader has no STRIPS, so the tile lists are kept per tile\n");
+         g_strips = false;
+@@ -5880,6 +5950,28 @@ static bool compile_pipelines(std::uint32_t requested_scale) {
+         cd.compute.constants = constants;
+         return wgpuDeviceCreateComputePipeline(g_device, &cd);
+     };
++    if (side) {  // only the embedded shader comes here, so it has every constant
++        const std::uint32_t errors = g_device_errors.load();
++        const bool strip_lists = g_strips || g_split;
++        const auto make = [&](WGPUComputePipeline &out, int entry, bool mip, bool strip, bool native32 = false, bool triangles = false) {
++            if (!stop || !stop->load()) out = make_pipeline(entry, mip, strip, native32, triangles);
++            return out != nullptr;
++        };
++        bool all = true;
++        for (int i = 0; i < kPipelines && all; ++i) all = make(side->plain[i], i, false, false);
++        all = all && make(side->mip, kRaster, true, false);
++        if (strip_lists) all = all && make(side->strips, kRaster, false, true) && make(side->strips_mip, kRaster, true, true);
++        // the shorter programs for 32-bit pictures on Intel graphics, as below; 6x never comes here
++        if (g_intel_vulkan && scale == 1 && os::env("PS2_GS_NATIVE32") != "0") {
++            all = all && make(side->native32[0], kRaster, false, false, true) && (!strip_lists || make(side->native32[1], kRaster, false, true, true));
++            if (os::env("PS2_GS_NATIVE_TRIANGLES") != "0")
++                all = all && make(side->triangles[0], kRaster, false, false, true, true) &&
++                      (!strip_lists || make(side->triangles[1], kRaster, false, true, true, true));
++        }
++        wgpuShaderModuleRelease(module);
++        side->ready = all && g_device_errors.load() == errors;
++        return side->ready;
++    }
+     // The mipmap variant of the draw program: most games never use it, and on FXC it would double the start. Built in a thread beside the
+     // plain programs and the game's own start (the browser build has none and does it after them); a batch with a mipmap table waits for
+     // it (pipeline_of).
+@@ -6016,6 +6108,41 @@ static bool compile_pipelines(std::uint32_t requested_scale) {
+     return true;
+ }
+ 
++// Background work: behind the game's own threads, but not at the very bottom, because it may hold a lock of the driver for a moment.
++static void step_back() {
++#if defined(_WIN32)
++    SetThreadPriority(GetCurrentThread(), -1);  // THREAD_PRIORITY_BELOW_NORMAL
++#elif defined(__APPLE__)
++    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
++#elif defined(__linux__)
++    setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10);
++#endif
++}
++
++void prepare_rest() {
++    if (g_mode == Mode::off || !g_device) return;
++    // Both run in the thread. What is built waits here until it is complete; set_scale holds the thread before it touches the slots.
++    static NativePrograms &made = *new NativePrograms;
++    static double &took = *new double(0);
++    const bool started = rest_programs.start([](unsigned scale, const std::atomic<bool> &stop) {
++        static bool first = true;
++        if (first) step_back();
++        first = false;
++        const auto start = std::chrono::steady_clock::now();
++        const bool built = compile_pipelines(scale, &made, &stop);
++        took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
++        if (!built) made.clear();
++        return built;
++    }, [](unsigned scale, bool built) {
++        auto &slot = fixed_programs(scale);
++        slot.clear();
++        slot = made;
++        made = {};
++        std::fprintf(stderr, built ? "[gpu] prepared %ux programs in the background in %.0f ms\n" : "[gpu] %ux programs could not be prepared (%.0f ms)\n", scale, took);
++    });
++    if (started) std::fprintf(stderr, "[gpu] the other resolutions are prepared in the background\n");
++}
++
+ namespace {
+ // The setup of the shapes drawn with the registers as they are now; made again only when one of them changed.
+ [[gnu::always_inline]] inline SetupCache &current_setup(const State &st, std::uint64_t attr) {
+@@ -7031,7 +7158,7 @@ bool attach_surface(const SurfaceTarget &target) {
+     bd.entries = be;
+     g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
+ #ifdef _WIN32
+-    if (g_blit && g_blit_group) prime_startup_uploads();
++    if (g_blit && g_blit_group && g_current_mode != Mode::off) prime_startup_uploads();  // else init() does it at its end
+ #endif
+     return g_blit != nullptr;
+ }
+@@ -7190,6 +7317,14 @@ void set_scale(std::uint32_t new_scale) {
+         ps2::set_video_scale(g_scale);
+         return;
+     }
++    // The thread of prepare_rest pauses for the switch. If it is at another resolution, it ends the program it is building first.
++    struct Hold {
++        unsigned scale;
++        ~Hold() { rest_programs.release(scale); }
++    } hold{new_scale};
++    const char *const preparing = "Preparing the new resolution";
++    g_note_picture = g_have_previous;
++    if (!rest_programs.hold(new_scale)) while_busy([] { rest_programs.wait(); }, preparing);
+     if (g_pending.busy) finish_download(g_pending.serial);
+     bool on_device = false;
+ #ifdef _WIN32
+@@ -7252,7 +7387,12 @@ void set_scale(std::uint32_t new_scale) {
+         // Keep the old pipelines and every byte of VRAM until compilation succeeds.
+         NativePrograms previous;
+         previous.exchange();
+-        if (!activate_scale(new_scale)) {
++        bool active = false;
++        g_note_picture = g_have_previous && !on_device && !expand;  // else the scratch buffer no longer holds the picture
++        const auto activate = [&] { active = activate_scale(new_scale); };
++        if (fixed_programs(new_scale).ready) activate();
++        else while_busy(activate, preparing);
++        if (!active) {
+             previous.exchange();
+             previous.clear();
+             pending.clear();
+@@ -7302,21 +7442,7 @@ void set_scale(std::uint32_t new_scale) {
+     }
+ 
+     rebuild_group();
+-    if (g_blit_layout && g_blit_params) {
+-        if (g_blit_group) wgpuBindGroupRelease(g_blit_group);
+-        WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+-        be[0].binding = 0;
+-        be[0].buffer = g_scratch;
+-        be[0].size = WGPU_WHOLE_SIZE;
+-        be[1].binding = 1;
+-        be[1].buffer = g_blit_params;
+-        be[1].size = 32;
+-        WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+-        bd.layout = g_blit_layout;
+-        bd.entryCount = 2;
+-        bd.entries = be;
+-        g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
+-    }
++    rebuild_blit_group();
+ 
+     if (g_scale == 1 && native_programs.ready) {
+         native_programs.exchange();
+@@ -7643,6 +7769,31 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
+     g_overlay.on = g_overlay.group != nullptr;
+ }
+ 
++bool present_note() {
++    if (!g_surface) return false;
++    post::drain();
++    WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
++    wgpuSurfaceGetCurrentTexture(g_surface, &st);
++    if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
++        if (st.texture) wgpuTextureRelease(st.texture);
++        if (st.status == WGPUSurfaceGetCurrentTextureStatus_Outdated || st.status == WGPUSurfaceGetCurrentTextureStatus_Lost) configure_surface();
++        return false;
++    }
++    WGPUTextureView target = wgpuTextureCreateView(st.texture, nullptr);
++    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
++    encode_present(enc, target, nullptr, nullptr, g_note_picture && g_blit && g_blit_group);
++    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
++    wgpuQueueSubmit(g_queue, 1, &cmd);
++    wgpuCommandBufferRelease(cmd);
++    wgpuCommandEncoderRelease(enc);
++#ifndef __EMSCRIPTEN__
++    wgpuSurfacePresent(g_surface);
++#endif
++    wgpuTextureViewRelease(target);
++    wgpuTextureRelease(st.texture);
++    return true;
++}
++
+ bool present_again() {
+     if (!g_surface) return false;
+     post::drain();
+diff --git a/runtime/src/gs/gpu/gpu.hpp b/runtime/src/gs/gpu/gpu.hpp
+index 65f534c..d10bf39 100644
+--- a/runtime/src/gs/gpu/gpu.hpp
++++ b/runtime/src/gs/gpu/gpu.hpp
+@@ -64,6 +64,10 @@ bool attach_surface(const SurfaceTarget &target);
+ void resize_surface(std::uint32_t width, std::uint32_t height);
+ bool has_surface();
+ bool present(const DisplaySource &src);
++// The overlay alone, on black or on the last picture: for a wait before the game's first picture, or while a resolution is being prepared.
++bool present_note();
++// Builds the programs of the other resolutions in a thread. Called by the window once the game's first pictures are up.
++void prepare_rest();
+ std::uint32_t scale();
+ void set_scale(std::uint32_t s);
+ double busy_ms();
+diff --git a/runtime/src/gs/gpu/rest_programs.hpp b/runtime/src/gs/gpu/rest_programs.hpp
+new file mode 100644
+index 0000000..10c8f3a
+--- /dev/null
++++ b/runtime/src/gs/gpu/rest_programs.hpp
+@@ -0,0 +1,80 @@
++#pragma once
++
++#include <algorithm>
++#include <atomic>
++#include <condition_variable>
++#include <functional>
++#include <mutex>
++#include <thread>
++#include <vector>
++
++namespace ps2::gs::gpu {
++
++// The graphics programs of the resolutions that are not in use, built one after the other in a thread while the game already runs. A switch
++// to one of them holds the thread first: what it is building is either waited for (the wanted one) or left and built again later.
++// Never destroyed while its thread runs: gpu.cpp keeps the only one for the life of the program.
++class RestPrograms {
++public:
++    using Build = std::function<bool(unsigned scale, const std::atomic<bool> &stop)>;  // in the thread; false: not finished or not possible
++    using Keep = std::function<void(unsigned scale, bool built)>;                      // in the thread too, but never during a hold
++
++    void plan(std::vector<unsigned> scales) {
++        std::lock_guard<std::mutex> lock(lock_);
++        plan_ = std::move(scales);
++    }
++    // Starts the thread once, if anything is planned.
++    bool start(Build build, Keep keep) {
++        std::lock_guard<std::mutex> lock(lock_);
++        if (started_ || plan_.empty()) return false;
++        started_ = true;
++        std::thread([this, build = std::move(build), keep = std::move(keep)] { run(build, keep); }).detach();
++        return true;
++    }
++    // Nothing new is begun until release(). True: nothing is being built either, so wait() returns at once.
++    bool hold(unsigned wanted) {
++        std::lock_guard<std::mutex> lock(lock_);
++        held_ = true;
++        if (building_ && building_ != wanted) stop_.store(true);
++        return !building_;
++    }
++    void wait() {
++        std::unique_lock<std::mutex> lock(lock_);
++        changed_.wait(lock, [&] { return !building_; });
++    }
++    // `done` is in use now, or could not be built: it is no longer planned.
++    void release(unsigned done) {
++        std::lock_guard<std::mutex> lock(lock_);
++        held_ = false;
++        stop_.store(false);
++        plan_.erase(std::remove(plan_.begin(), plan_.end(), done), plan_.end());
++        changed_.notify_all();
++    }
++
++private:
++    void run(const Build &build, const Keep &keep) {
++        std::unique_lock<std::mutex> lock(lock_);
++        for (;;) {
++            changed_.wait(lock, [&] { return !held_; });
++            if (plan_.empty()) return;
++            const unsigned scale = building_ = plan_.front();
++            lock.unlock();
++            const bool built = build(scale, stop_);
++            lock.lock();
++            if (built || !stop_.load()) {  // else it was left for a switch, and its turn comes again
++                keep(scale, built);
++                plan_.erase(std::remove(plan_.begin(), plan_.end(), scale), plan_.end());
++            }
++            building_ = 0;
++            changed_.notify_all();
++        }
++    }
++
++    std::mutex lock_;
++    std::condition_variable changed_;
++    std::vector<unsigned> plan_;
++    unsigned building_ = 0;
++    bool held_ = false, started_ = false;
++    std::atomic<bool> stop_{false};
++};
++
++}  // namespace ps2::gs::gpu
+diff --git a/runtime/src/gs/gs.cpp b/runtime/src/gs/gs.cpp
+index a8acc9d..eddd4e2 100644
+--- a/runtime/src/gs/gs.cpp
++++ b/runtime/src/gs/gs.cpp
+@@ -2125,7 +2125,7 @@ bool interlaced_odd_field() { return g_odd_field; }
+ 
+ bool attach_window(int kind, void *display, std::uint64_t window, void *surface, const char *selector, std::uint32_t width, std::uint32_t height) {
+ #ifdef PS2_GPU
+-    if (gpu::mode() != gpu::Mode::primary) return false;
++    // (attach_surface refuses without the card; mode() still says off here, because the window comes while the programs are being built)
+     const gpu::SurfaceTarget target{static_cast<gpu::SurfaceTarget::Kind>(kind), display, window, surface, selector, width, height};
+     return gpu::attach_surface(target);
+ #else

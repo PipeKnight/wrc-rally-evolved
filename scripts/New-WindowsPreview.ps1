@@ -6,8 +6,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$backend = 'ps2-native-recomp-66b45270e204a3ab83f134ead6c286b1915c12f9.zip'
-$archiveHash = '64A886301541E1575FEB926E3E0059700F8166FEC462C7656635CFDEFB1CD60B'
+$backend = 'ps2-native-recomp-4814ac0986bfa44f2387a50639f03c59c9d61b11.zip'
+$archiveHash = 'C50FF722B0A6B61B921B216CF4EF4073CD0ECDD56B85B740C84486452027757D'
 if (!$BackendArchive) {
     $BackendArchive = Join-Path $root "local/setup/$backend"
     if (!(Test-Path -LiteralPath $BackendArchive -PathType Leaf)) {
@@ -34,6 +34,7 @@ $resources = [ordered]@{
     'support/scripts/Run-PreparedWindows.py' = (Join-Path $PSScriptRoot 'Run-PreparedWindows.py')
     'support/scripts/Warm-Stage.py' = (Join-Path $PSScriptRoot 'Warm-Stage.py')
     'support/scripts/Warm-Card.py' = (Join-Path $PSScriptRoot 'Warm-Card.py')
+    'support/scripts/Shader-Compiler.py' = (Join-Path $PSScriptRoot 'Shader-Compiler.py')
     'support/scripts/Vector-Programs.py' = (Join-Path $PSScriptRoot 'Vector-Programs.py')
     'support/scripts/VectorPrograms.ps1' = (Join-Path $PSScriptRoot 'VectorPrograms.ps1')
     'support/recomplauncher.json' = (Join-Path $root 'recomplauncher.json')

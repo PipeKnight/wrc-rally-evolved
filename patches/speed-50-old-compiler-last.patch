@@ -1,0 +1,70 @@
+Use Direct3D 12's old shader compiler only when nothing else works
+
+Without Microsoft's DXC beside the game (the setup could not download it), or when Direct3D 12 does not start with it, the game took FXC, the old
+compiler of Windows. For our programs that needs many times as long, up to minutes for one resolution on a slow computer, and nothing keeps the
+result for the next start. Now Vulkan comes first in these cases: its driver keeps what it compiled, and the setup can do it in advance.
+With DXC nothing changes. PS2_GPU_BACKEND and PS2_DX12_COMPILER=fxc still pick by hand.
+
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+index e9d47f7..814cbbb 100644
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -5522,8 +5522,10 @@ bool init(Mode m) {
+     struct Try {
+         std::uint32_t backends;  // WGPUInstanceBackend flags (the web build has none)
+         const char *name;
++        int compiler = 0;  // Direct3D 12: 0 DXC and then FXC, 1 only DXC, 2 only FXC
+     };
+     std::vector<Try> order;
++    const std::string dxc = find_dxc();
+     bool forced = false;
+ #ifdef __EMSCRIPTEN__
+     order.push_back({0, "WebGPU"});
+@@ -5543,9 +5545,15 @@ bool init(Mode m) {
+             order.push_back({WGPUInstanceBackend_Vulkan, "Vulkan"});
+             order.push_back({WGPUInstanceBackend_DX12, "Direct3D 12"});
+         } else
+-        {
++        if (std::string want = os::env("PS2_DX12_COMPILER"); want == "fxc" || want == "FXC") {
+             order.push_back({WGPUInstanceBackend_DX12, "Direct3D 12"});
+             order.push_back({WGPUInstanceBackend_Vulkan, "Vulkan"});
++        } else {
++            // The old compiler of Windows (FXC) needs many times as long as DXC for our programs, up to minutes, and nothing keeps its work for the
++            // next start. What a driver compiles for Vulkan it keeps. So without DXC, or when Direct3D 12 cannot start with it, Vulkan comes before FXC.
++            if (!dxc.empty()) order.push_back({WGPUInstanceBackend_DX12, "Direct3D 12", 1});
++            order.push_back({WGPUInstanceBackend_Vulkan, "Vulkan"});
++            order.push_back({WGPUInstanceBackend_DX12, "Direct3D 12", 2});
+         }
+ #else
+         order.push_back({WGPUInstanceBackend_Primary, "the best API"});
+@@ -5555,7 +5563,6 @@ bool init(Mode m) {
+     // First round: real graphics chips only; second round, only where software adapters are welcome: those too.
+     const bool software_ok = software_adapters();
+     const Try *chosen = nullptr;
+-    const std::string dxc = find_dxc();
+     for (int round = 0; round < (software_ok ? 2 : 1) && !chosen; ++round) {
+         for (const Try &t : order) {
+ #ifdef __EMSCRIPTEN__
+@@ -5564,9 +5571,10 @@ bool init(Mode m) {
+             const bool dx12 = (t.backends & WGPUInstanceBackend_DX12) != 0;
+ #endif
+             // DXC where Direct3D 12 may run; if that cannot start with it, the same API is tried again with FXC before the next API.
+-            bool opened = dx12 && !dxc.empty() && open_backend(t.backends, t.name, software_ok && (round == 1 || order.size() == 1), dxc);
+-            if (!opened) {
+-                if (dx12 && !dxc.empty()) std::fprintf(stderr, "[gpu] Direct3D 12 could not start with DXC: trying FXC\n");
++            bool opened = dx12 && t.compiler != 2 && !dxc.empty() && open_backend(t.backends, t.name, software_ok && (round == 1 || order.size() == 1), dxc);
++            if (!opened && t.compiler == 1) std::fprintf(stderr, "[gpu] Direct3D 12 could not start with DXC: trying Vulkan before FXC\n");
++            else if (!opened) {
++                if (dx12 && t.compiler == 0 && !dxc.empty()) std::fprintf(stderr, "[gpu] Direct3D 12 could not start with DXC: trying FXC\n");
+                 opened = open_backend(t.backends, t.name, software_ok && (round == 1 || order.size() == 1), std::string());
+             }
+             if (opened) {
+@@ -5578,6 +5586,8 @@ bool init(Mode m) {
+     }
+     if (!chosen) return false;
+     if (forced) std::fprintf(stderr, "[gpu] graphics API: %s (asked for by PS2_GPU_BACKEND)\n", chosen->name);
++    else if (chosen->compiler == 2) std::fprintf(stderr, "[gpu] graphics API: Direct3D 12 (Vulkan could not be used, see above; the old shader compiler can need minutes)\n");
++    else if (order.back().compiler == 2 && chosen == &order[0] && !chosen->compiler) std::fprintf(stderr, "[gpu] graphics API: Vulkan (Microsoft's shader compiler DXC is missing; PS2_GPU_BACKEND=dx12 picks Direct3D 12 all the same)\n");
+     else if (chosen == &order[0] && order.size() > 1) std::fprintf(stderr, "[gpu] graphics API: %s (the default on Windows%s; PS2_GPU_BACKEND=vulkan or dx12 picks)\n", chosen->name,
+                  hw::enabled() ? " with PS2_GPU_HW=1" :
+                  "");

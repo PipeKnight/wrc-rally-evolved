@@ -2,7 +2,7 @@
 # environment script on the strength of a ready marker alone.
 function Initialize-VerifiedTools {
     param([string]$RootPath, [string]$Installer, [string]$LauncherAssembly,
-          [switch]$ReadOnly, [switch]$AutoModellista)
+          [switch]$ReadOnly, [switch]$AutoModellista, [switch]$Progress)
 
     if (-not ('ToolIntegrity' -as [type])) {
         if ($LauncherAssembly) {
@@ -39,7 +39,26 @@ function Initialize-VerifiedTools {
     [void][IO.Directory]::CreateDirectory($Dir)
     $scratch = Join-Path $Dir '.unpack'
     try {
+        $step = 0
+        if ($Progress) {
+            # With $ForApp the installer reports its bytes twice a second. Each hundredth of the whole and each tenth of a file goes to the launcher.
+            $ForApp = $true
+            $shown = @{ Text = '' }
+            function Say([string]$text) {
+                if ($text -notmatch '^@app download (\d+) (\d+)$') { if ($text -notlike '@app *') { Write-Host $text }; return }
+                $part = [double]$Matches[1] / [double]$Matches[2]
+                $line = 'progress {0} Downloading build tool {1} of {2}: {3}, {4} %' -f (
+                    (0.05 + 0.1 * ($step - 1 + 0.8 * $part) / $pending.Count).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)),
+                    $step, $pending.Count, $tool.Name, ([Math]::Floor($part * 10) * 10)
+                if ($line -ne $shown.Text) { $shown.Text = $line; Write-Host $line }
+            }
+        }
         foreach ($tool in $pending) {
+            $step++
+            if ($Progress) {
+                $at = (0.05 + 0.1 * ($step - 1) / $pending.Count).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
+                Write-Host "progress $at Downloading and unpacking build tool $step of $($pending.Count): $($tool.Name)"
+            }
             Write-Host "Restoring $($tool.Name) from its verified archive"
             try { Install-Tool $tool }
             catch {

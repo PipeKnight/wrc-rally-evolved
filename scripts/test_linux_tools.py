@@ -40,6 +40,19 @@ linux_sdk_core() { :; }; fail() { shift; echo "$*"; exit 3; }; progress() { :; }
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return run.stdout.split("\n")[:-1]
 
+    def test_says_how_far_the_downloads_and_the_packages_are(self):
+        said = self.bash("""
+spec=$support/linux-sdk.explicit tools_root=$setup/tools sdk=$setup/tools/sdk
+mkdir -p "$tools_root/.install-12345678/packages/https"
+progress() { printf '%s|%s\\n' "$1" "$2"; }
+truncate -s 151113720 "$tools_root/.install-12345678/packages/https/a.conda.part"
+sleep 4 & worker=$!
+(sleep 2; mkdir -p "$sdk/conda-meta"; touch "$sdk/conda-meta/a.json") &
+show_linux_sdk "$worker"; wait
+""")
+        self.assertEqual(said[0], "0.03|Downloading the build tools, 151 of 302 MB")
+        self.assertRegex(said[1], r"^0\.06\|Installing the build tools, 1 of \d+$")
+
     def test_accepted_at_every_start_after_the_setup(self):
         manager = self.root / "manager"
         base = Path(sys.executable).resolve()

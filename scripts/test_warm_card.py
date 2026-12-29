@@ -31,7 +31,7 @@ class WarmCardTests(unittest.TestCase):
                 "--revision", "r1", "--version", "1.01", "--video", "PAL", *more]
         out = io.StringIO()
         with mock.patch.dict(os.environ, settings), mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            card.main()
+            self.code = card.main()
         return out.getvalue()
 
     def test_a_working_card(self):
@@ -41,6 +41,7 @@ class WarmCardTests(unittest.TestCase):
         text = (self.cache / "easy-setup-card.log").read_text()
         self.assertIn("'--frames', '2'", text)
         self.assertIn("PS2_GPU_BACKEND", text)
+        self.assertIn("PS2_PREWARM_STANDARD", text)  # all resolutions, not only the first
         self.assertNotIn("PS2_SCALE", text)
         self.assertEqual([p.name for p in self.cache.iterdir()], ["easy-setup-card.log"])  # its own folder is gone
 
@@ -60,13 +61,34 @@ class WarmCardTests(unittest.TestCase):
         self.assertFalse(self.warm(sys.executable, "-c", GAME + ";sys.stdout.flush();import time;time.sleep(60)", limit=2))
         self.assertLess(time.monotonic() - start, 30)
 
-    def test_the_setup_goes_on_and_a_start_tries_only_once(self):
-        self.assertIn("was not prepared", self.main("--progress"))  # the program is missing: no marker
-        self.assertIn("was not prepared", self.main())
-        with mock.patch.object(card, "warm", return_value=False):
-            self.assertIn("was not prepared", self.main())
-        self.assertEqual(self.main(), "")
-        self.assertIn("progress 0.99", self.main("--progress"))
+    def test_a_failure_is_not_done(self):
+        self.assertIn("was not prepared", self.main("--progress"))  # the program is missing
+        self.assertEqual(self.code, 1)
+        with mock.patch.object(card, "warm", return_value=False) as warm:
+            self.assertIn("was not prepared", self.main())  # the next starts try again
+            self.assertEqual(warm.call_args.args[-1], card.LIMIT // 3)  # and wait less than a setup
+            self.main()
+            self.assertEqual((self.main(), self.code, warm.call_count), ("", 0, card.TRIES - 1))  # but not for ever
+            self.assertIn("progress 0.99", self.main("--progress"))  # a setup always does it
+            self.assertEqual(warm.call_args.args[-1], card.LIMIT)
+
+    def test_done_only_once(self):
+        for result in (True, None):  # a card, or none that could be prepared
+            with self.subTest(result), mock.patch.object(card, "warm", return_value=result) as warm:
+                self.main("--progress")
+                self.assertEqual((self.main(), self.code, warm.call_count), ("", 0, 1))
+
+    def test_again_with_the_newer_shader_compiler(self):
+        runner = self.cache.parent / "ps2run.exe"
+        runner.parent.mkdir()
+        with mock.patch.object(card, "warm", return_value=True) as warm, mock.patch.object(card.sys, "platform", "win32"):
+            self.main("--progress", runner=str(runner))
+            self.main(runner=str(runner))
+            self.assertEqual(warm.call_count, 1)
+            (runner.parent / "dxcompiler.dll").write_text("here now")
+            self.main(runner=str(runner))
+            self.main(runner=str(runner))
+            self.assertEqual(warm.call_count, 2)
 
     def test_the_software_renderer_needs_no_card(self):
         self.assertEqual(self.main("--progress", PS2_GS="soft"), "")

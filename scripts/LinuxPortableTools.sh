@@ -87,6 +87,25 @@ install_linux_sdk() (
     fi
 )
 
+# Says how far the tools have come while install_linux_sdk (process $1) works: first the downloads, then the packages in place.
+show_linux_sdk() {
+    local count bytes=302227439 have=0 now done at said=
+    count=$(grep -c '^https://' "$spec")
+    while kill -0 "$1" 2>/dev/null; do
+        # While files come and go, find complains; the next look is better.
+        now=$(find "$tools_root"/.install-*/packages -type f \( -name '*.conda*' -o -name '*.tar.bz2*' \) -printf '%s\n' 2>/dev/null |
+            awk '{ n += $1 } END { printf "%.0f", n }') || now=0
+        if ((now > have)); then have=$now; fi
+        if ((have > bytes)); then have=$bytes; fi
+        done=$(find "$sdk/conda-meta" -name '*.json' 2>/dev/null | wc -l) || done=0
+        if ((done > count)); then done=$count; fi
+        if ((done)); then at="0.0$((6 + 3 * done / count)) Installing the build tools, $done of $count"
+        else at="0.0$((1 + 4 * have / bytes)) Downloading the build tools, $((have / 1000000)) of $((bytes / 1000000)) MB"; fi
+        if [[ $at != "$said" ]]; then said=$at; progress "${at%% *}" "${at#* }"; fi
+        sleep 3
+    done
+}
+
 select_linux_tools() {
     local spec package_key wrapper_key tools_root sdk manager log spec_hash prefix_hash
     spec="$support/linux-sdk.explicit"
@@ -106,7 +125,7 @@ select_linux_tools() {
     if ! linux_sdk_valid; then
         ((prepare)) || fail 3 'Linux tools are missing, outdated or damaged. Run --prepare to repair them.'
         mkdir -p -- "$tools_root"
-        progress 0.1 'Preparing verified Linux build tools'
+        progress 0.01 'Preparing verified Linux build tools'
         manager="$tools_root/micromamba"
         local url='https://github.com/mamba-org/micromamba-releases/releases/download/2.9.0-0/micromamba-linux-64'
         local sha='366cd9cd8be14df1ab8ed50352a82111082a36686b2d389fdb79a92c3fafb3e3'
@@ -125,7 +144,9 @@ select_linux_tools() {
         # a function invoked as an if-condition.
         local status=0
         install_linux_sdk > "$log" 2>&1 &
-        wait "$!" || status=$?
+        local worker=$!
+        show_linux_sdk "$worker" || true
+        wait "$worker" || status=$?
         if ((status)); then
             tail -n 8 -- "$log" >&2
             fail 3 'Unable to verify or install the Linux build tools. See logs/linux-tools.log.'

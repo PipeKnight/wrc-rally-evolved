@@ -1,0 +1,186 @@
+Unpack downloads aside and move them into place only when they are complete
+
+setup.sh asks for one file of wgpu-native, SDL2 and DXC. The download scripts unpacked straight into that place, so a setup that was closed at that
+moment left half a library there. Every later start took it for finished and stopped while linking, until the player deleted the folder by hand.
+Now everything is loaded and unpacked in a folder of its own and gets its real name at the end. Made for the Tokyo Xtreme Racer ports, adapted to the scripts here.
+
+diff --git a/scripts/fetch_dxc.sh b/scripts/fetch_dxc.sh
+index 7356feb..6a5ee2d 100755
+--- a/scripts/fetch_dxc.sh
++++ b/scripts/fetch_dxc.sh
+@@ -8,10 +8,9 @@ version=${1:-v1.9.2609}
+ file=${2:-dxc_2026_09_29.zip}
+ sha256=${3:-ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1}
+ here=$(cd "$(dirname "$0")/.." && (pwd -W 2>/dev/null || pwd))
+-target="$here/third_party/dxc"
+-mkdir -p "$target"
+ # fetch_download retries, and uses a file saved by hand in downloads/ (scripts/fetch_lib.sh, docs/fetch-retry.md).
+ . "$here/scripts/fetch_lib.sh"
++fetch_begin dxc
+ fetch_download dxc "$target" dxc.zip "https://github.com/microsoft/DirectXShaderCompiler/releases/download/$version/$file" "$sha256" || exit 1
+ got=$(fetch_sha256 "$target/dxc.zip")
+ if [ "$got" != "$sha256" ]; then rm -f "$target/dxc.zip"; echo "dxc: wrong SHA-256 $got (expected $sha256)" >&2; exit 1; fi
+@@ -26,4 +25,5 @@ for f in dxcompiler.dll dxil.dll; do
+ done
+ cp "$target/unpacked/"LICEN[CS]E*.txt "$target/"
+ rm -rf "$target/unpacked" "$target/dxc.zip"
+-echo "DXC $version in $target"
++fetch_finish
++echo "DXC $version in $final"
+diff --git a/scripts/fetch_lib.sh b/scripts/fetch_lib.sh
+index 5d4eab9..1e6ae44 100644
+--- a/scripts/fetch_lib.sh
++++ b/scripts/fetch_lib.sh
+@@ -5,6 +5,25 @@
+ #  2. A file that the player saved by hand into <repo>/downloads/ (under the exact name from the URL) is used instead of
+ #     downloading, when its SHA-256 is the expected one.
+ 
++# Everything is loaded and unpacked in a folder of its own, third_party/.<name>-new-<number>, and gets its real name only when it
++# is complete. setup.sh asks for one file in the real folder: a setup that was closed while unpacking left half a library there,
++# and every later setup took it for finished.
++fetch_begin() { # <name>: sets $final and $target
++  final="$here/third_party/$1"
++  rm -rf "$here/third_party/.$1-new-"* 2> /dev/null || true   # left by a closed setup; one still in use stays
++  target="$here/third_party/.$1-new-$$"
++  mkdir -p "$target"
++}
++fetch_finish() {
++  rm -rf "$final"
++  # A virus scanner can hold new files for a moment.
++  fd_try=1
++  until mv "$target" "$final"; do
++    [ "$fd_try" -lt 10 ] || return 1
++    fd_try=$((fd_try + 1)); sleep 1
++  done
++}
++
+ # SHA-256 of a file: sha256sum on Linux, Git Bash and BusyBox, shasum on macOS, Python as the last resort.
+ fetch_sha256() {
+   if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -d' ' -f1
+@@ -12,6 +31,13 @@ fetch_sha256() {
+   else python -I -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$1"; fi
+ }
+ 
++# Keeps a complete download for the next version. That it cannot be kept is no fault.
++fetch_keep() {
++  [ "${PS2_KEEP_DOWNLOADS:-}" = 1 ] && [ "$(fetch_sha256 "$fd_dir/$fd_out")" = "$fd_sha" ] || return 0
++  { mkdir -p "$here/../downloads" && cp "$fd_dir/$fd_out" "$here/../downloads/$fd_name.part" &&
++    mv -f "$here/../downloads/$fd_name.part" "$here/../downloads/$fd_name"; } 2> /dev/null || true
++}
++
+ # fetch_download <label> <folder> <file name to write there> <url> <expected sha256>
+ # Returns 0 when <folder>/<file name> exists afterwards, 1 (after a message that says what to do by hand) when not.
+ # curl runs inside <folder> with a plain file name: curl from Git for Windows reads its command line in the ANSI code page
+@@ -20,6 +46,14 @@ fetch_download() {
+   fd_label=$1; fd_dir=$2; fd_out=$3; fd_url=$4; fd_sha=$5
+   fd_name=${fd_url##*/}
+   fd_hand="$here/downloads/$fd_name"
++  # A launcher that keeps the sources of each version in a folder of its own asks for the downloads to stay beside them.
++  if [ "${PS2_KEEP_DOWNLOADS:-}" = 1 ] && [ ! -f "$fd_hand" ]; then
++    fd_kept="$here/../downloads/$fd_name"
++    if [ -f "$fd_kept" ] && [ "$(fetch_sha256 "$fd_kept")" = "$fd_sha" ] && cp "$fd_kept" "$fd_dir/$fd_out"; then
++      echo "$fd_label: already downloaded"
++      return 0
++    fi
++  fi
+   if [ -f "$fd_hand" ]; then
+     if [ "$(fetch_sha256 "$fd_hand")" = "$fd_sha" ] && cp "$fd_hand" "$fd_dir/$fd_out"; then
+       echo "$fd_label: using the file you saved by hand: $fd_hand"
+@@ -33,7 +67,7 @@ fetch_download() {
+     fd_flags="$fd_flags --retry-all-errors"
+   fi
+   # shellcheck disable=SC2086
+-  if (cd "$fd_dir" && curl -fL $fd_flags -o "$fd_out" "$fd_url"); then return 0; fi
++  if (cd "$fd_dir" && curl -fL $fd_flags -o "$fd_out" "$fd_url"); then fetch_keep; return 0; fi
+   rm -f "$fd_dir/$fd_out"
+   fd_show="$here/downloads"
+   if command -v cygpath > /dev/null; then fd_show=$(cygpath -w "$fd_show"); fi
+diff --git a/scripts/fetch_sdl2.sh b/scripts/fetch_sdl2.sh
+index 5f8b525..d97e586 100755
+--- a/scripts/fetch_sdl2.sh
++++ b/scripts/fetch_sdl2.sh
+@@ -9,17 +9,17 @@ sha256=${2:-}
+ [ -n "$sha256" ] || [ "$version" != "$pinned" ] || sha256=f15cff5fca62ec9381a016ef1d42a95c638cd72d2f226ba5781c76fe43dbd1ac
+ [ -n "$sha256" ] || { echo "SDL2: no SHA-256 known for $version: pass it as the second argument" >&2; exit 1; }
+ here=$(cd "$(dirname "$0")/.." && (pwd -W 2>/dev/null || pwd))
+-target="$here/third_party/sdl2"
+-mkdir -p "$target"
+ url="https://github.com/libsdl-org/SDL/releases/download/release-$version/SDL2-devel-$version-mingw.zip"
+ # curl from Git for Windows and tar.exe read their command line in the ANSI code page and cannot open a folder with letters
+ # outside it (Chinese on a Western Windows), so both run inside the folder with a plain file name. MinGit has no unzip.
+ # fetch_download retries, and uses a file saved by hand in downloads/ (scripts/fetch_lib.sh, docs/fetch-retry.md).
+ . "$here/scripts/fetch_lib.sh"
++fetch_begin sdl2
+ fetch_download SDL2 "$target" sdl2.zip "$url" "$sha256" || exit 1
+ got=$(fetch_sha256 "$target/sdl2.zip")
+ if [ "$got" != "$sha256" ]; then rm -f "$target/sdl2.zip"; echo "SDL2: wrong SHA-256 $got (expected $sha256)" >&2; exit 1; fi
+ if command -v unzip > /dev/null; then unzip -o -q "$target/sdl2.zip" -d "$target"; else (cd "$target" && tar -xmf sdl2.zip); fi
+ cp -R "$target/SDL2-$version/x86_64-w64-mingw32/." "$target"
+ rm -rf "$target/SDL2-$version" "$target/sdl2.zip"
+-echo "SDL2 $version in $target"
++fetch_finish
++echo "SDL2 $version in $final"
+diff --git a/scripts/fetch_wgpu.sh b/scripts/fetch_wgpu.sh
+index 2d8f8ec..9813b74 100755
+--- a/scripts/fetch_wgpu.sh
++++ b/scripts/fetch_wgpu.sh
+@@ -6,7 +6,6 @@ pinned=v29.0.1.1
+ version=${1:-$pinned}
+ sha256=${2:-}
+ here=$(cd "$(dirname "$0")/.." && (pwd -W 2>/dev/null || pwd))
+-target="$here/third_party/wgpu-native"
+ os=$(uname -s | sed "s/Darwin/macos/;s/Linux/linux/;s/MINGW.*/windows/;s/MSYS.*/windows/")
+ arch=$(uname -m | sed "s/arm64/aarch64/")
+ [ "$os" = windows ] && arch=$arch-gnu
+@@ -22,15 +21,16 @@ if [ -z "$sha256" ] && [ "$version" = "$pinned" ]; then
+   esac
+ fi
+ [ -n "$sha256" ] || { echo "wgpu-native: no SHA-256 known for $version: pass it as the second argument" >&2; exit 1; }
+-mkdir -p "$target"
+ url="https://github.com/gfx-rs/wgpu-native/releases/download/$version/wgpu-$os-$arch-release.zip"
+ # curl from Git for Windows and tar.exe read their command line in the ANSI code page and cannot open a folder with letters
+ # outside it (Chinese on a Western Windows), so both run inside the folder with a plain file name. MinGit has no unzip.
+ # fetch_download retries, and uses a file saved by hand in downloads/ (scripts/fetch_lib.sh, docs/fetch-retry.md).
+ . "$here/scripts/fetch_lib.sh"
++fetch_begin wgpu-native
+ fetch_download wgpu-native "$target" wgpu.zip "$url" "$sha256" || exit 1
+ got=$(fetch_sha256 "$target/wgpu.zip")
+ if [ "$got" != "$sha256" ]; then rm -f "$target/wgpu.zip"; echo "wgpu-native: wrong SHA-256 $got (expected $sha256)" >&2; exit 1; fi
+ if command -v unzip > /dev/null; then unzip -o -q "$target/wgpu.zip" -d "$target"; else (cd "$target" && tar -xmf wgpu.zip); fi
+ rm "$target/wgpu.zip"
+-echo "wgpu-native $version in $target"
++fetch_finish
++echo "wgpu-native $version in $final"
+diff --git a/scripts/port.sh b/scripts/port.sh
+index 66175f2..f9bdcdc 100755
+--- a/scripts/port.sh
++++ b/scripts/port.sh
+@@ -81,7 +81,8 @@ export EMSDK="${EMSDK:-$ROOT/tools/emsdk}"
+ [ -e "$source_path" ] || [ -e "$game/disc.iso" ] || { echo "$source_path: no such file" >&2; exit 1; }
+ setup=()
+ [ "$web" = 1 ] || setup=(--native-only)
+-if { [ "$web" = 1 ] && [ ! -f "$EMSDK/emsdk_env.sh" ]; } || [ ! -x "$tools/eerecomp" ] || [ ! -x "$tools/vurecomp" ]; then "$here/setup.sh" "${setup[@]}"; fi
++unfinished=$(ls -d "$ROOT"/third_party/{wgpu-native/wgpu,sdl2/sdl2,dxc/dxc}.zip 2> /dev/null || true)  # see setup.sh
++if [ -n "$unfinished" ] || { [ "$web" = 1 ] && [ ! -f "$EMSDK/emsdk_env.sh" ]; } || [ ! -x "$tools/eerecomp" ] || [ ! -x "$tools/vurecomp" ]; then "$here/setup.sh" "${setup[@]}"; fi
+ # An update can bring a newer translator (the app replaces recomp/ but keeps build/): ninja compiles the tools again when their
+ # sources changed, about a second when nothing did. Without this, games built after an update would still use the old translator.
+ if [ -f "$tools/build.ninja" ]; then
+diff --git a/scripts/setup.sh b/scripts/setup.sh
+index 5408472..5698d34 100755
+--- a/scripts/setup.sh
++++ b/scripts/setup.sh
+@@ -29,6 +29,14 @@ if [ "$web" = 1 ] && [ ! -f "$EMSDK/emsdk_env.sh" ]; then
+   "$EMSDK/emsdk" activate "$EMSDK_VERSION"
+ fi
+ 
++# The archive goes last: where it is still there, an older setup was closed while unpacking and the folder may hold half a library.
++for half in wgpu-native/wgpu.zip sdl2/sdl2.zip dxc/dxc.zip; do
++  if [ -e "$ROOT/third_party/$half" ]; then
++    echo "== replacing ${half%%/*}, which an earlier setup did not finish"
++    rm -rf "$ROOT/third_party/${half%%/*}"
++  fi
++done
++
+ if [ ! -f "$ROOT/third_party/wgpu-native/lib/libwgpu_native.a" ]; then
+   echo "== fetching wgpu-native for the native runner"
+   "$ROOT/scripts/fetch_wgpu.sh"

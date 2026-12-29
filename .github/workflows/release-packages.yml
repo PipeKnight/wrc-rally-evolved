@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           repository: PipeKnight/ps2nr
-          ref: 66b45270e204a3ab83f134ead6c286b1915c12f9
+          ref: 4814ac0986bfa44f2387a50639f03c59c9d61b11
           persist-credentials: false
           path: .ps2nr
       - name: Locate ps2nr SDK
@@ -127,7 +127,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           repository: PipeKnight/ps2nr
-          ref: 66b45270e204a3ab83f134ead6c286b1915c12f9
+          ref: 4814ac0986bfa44f2387a50639f03c59c9d61b11
           persist-credentials: false
           path: .ps2nr
       - name: Locate ps2nr SDK
@@ -152,6 +152,7 @@ jobs:
           python3 -B scripts/test_linux_tools.py
           python3 -B scripts/test_backend_name.py
           python3 -B scripts/test_warm_card.py
+          RECOMP_BACKEND_ARCHIVE=$PWD/build/ci/backend.zip python3 -B scripts/test_setup_steps.py
       - name: Build and verify the AppImage and tarball
         shell: bash
         run: bash scripts/Package-Linux.sh build/ci/backend.zip build/ci/release build/ci/appimagetool build/ci/runtime-x86_64

@@ -26,7 +26,7 @@ This is version 1.0.0 of my independent port of WRC: Rally Evolved, one of the N
 
 You need your own PlayStation 2 disc image as an ISO file, of the European edition `SCES-53247`. The program also recognizes the French edition `SCES-53680`, but I have not tried it.
 
-Setup builds the game on your computer. On my test machine, busy with other work, that took 7 to 9 minutes; a slower PC needs longer.
+Setup builds the game on your computer. On my test machine, busy with other work, that took 13 to 20 minutes; a slower PC needs longer.
 
 - **Windows x64:** [download the portable EXE](https://github.com/PipeKnight/wrc-rally-evolved/releases/download/v1.0.0/WrcRecomp-Windows-x64.exe), run it and choose the disc image. The [Easy Setup ZIP](https://github.com/PipeKnight/wrc-rally-evolved/releases/download/v1.0.0/WrcRecomp-v1.0.0-Windows-x64.zip) is for RecompLauncher.
 - **Linux x64:** [AppImage](https://github.com/PipeKnight/wrc-rally-evolved/releases/download/v1.0.0/WrcRecomp-v1.0.0-Linux-x64.AppImage) or [tar.gz](https://github.com/PipeKnight/wrc-rally-evolved/releases/download/v1.0.0/WrcRecomp-v1.0.0-Linux-x64.tar.gz).
@@ -62,6 +62,7 @@ I tested with programs that press the buttons and compare pictures, on Linux.
 
 ### Known limits
 
+- **Anisotropic filtering, "Quality":** the first start with it can show a black window for up to a minute while the graphics driver prepares it. Later starts are quick.
 - **Nobody has driven with the new keys by hand yet.** Please tell me how they feel. F1, Change keys changes them.
 - Not tried: the game on a real Windows PC with this version, a Mac, a Steam Deck, AMD and Intel graphics cards, real controllers and wheels.
 - With the wide camera the displays stay near the middle of a wide screen. Things at the far edges can appear late.
