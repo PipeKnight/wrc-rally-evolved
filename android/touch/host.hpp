@@ -32,13 +32,9 @@ public:
     }
     // [touch] section, see TouchConfig. Missing keys keep the defaults above.
     void configure(const std::string &text) {
-        auto ini = gt3r::IniDocument::parse(text);
-        if (!ini.get("touch", "steering")) ini.set("touch", "steering", "drag");
-        ini.set("touch", "look", "off");
-        if (auto clear = ini.get("touch", "clear"); clear && *clear == "on")
-            for (const Place &p : clear_places(game)) if (!ini.get("touch", p.key)) ini.set("touch", p.key, p.where);
         std::lock_guard hold(lock);
-        controls.configure(gt3r::TouchConfig::load(ini));
+        settings = text;
+        apply();
     }
     // 360 units are the height of the view. The picture is 4:3 in its middle.
     void screen(float width, float height, float left, float top, float right, float bottom) {
@@ -51,6 +47,7 @@ public:
         controls.set_screen(-origin, 0, width * scale - origin, 360);
         edge = left * scale, ceiling = top * scale;
         controls.set_insets(left * scale, top * scale, right * scale, bottom * scale);
+        apply();                           // whether there are strips beside the picture is known now
     }
     void driving(bool on) {
         std::lock_guard hold(lock);
@@ -120,16 +117,34 @@ public:
     }
 
 private:
-    // Changes between the buttons for menus and those for driving. Top left, beside L1, over the steering area.
+    void apply() {
+        auto ini = gt3r::IniDocument::parse(settings);
+        if (!ini.get("touch", "steering")) ini.set("touch", "steering", "drag");
+        ini.set("touch", "look", "off");
+        gt3r::TouchConfig config = gt3r::TouchConfig::load(ini);
+        // Accelerator right, brake left where both thumbs are free. Steering with the left thumb: only if the player asks for it, "brake = left".
+        if (!ini.get("touch", "brake")) config.apart = config.steering == gt3r::TouchConfig::Steering::Tilt;
+        controls.configure(config);
+        // Only a button over the picture can cover an instrument.
+        if (auto clear = ini.get("touch", "clear"); clear && *clear == "on" && !controls.strip()) {
+            for (const Place &p : clear_places(game))
+                if (!ini.get("touch", p.key) && !(config.apart && std::string_view(p.key) == "drive.handbrake")) config.set_placement(p.key, gt3r::TouchPlacement::parse(p.where));
+            controls.configure(config);
+        }
+    }
+    // Changes between the buttons for menus and those for driving. Top left, beside L1; while driving never over the picture if there is a strip.
     gt3r::TouchRect switcher() const {
         const float size = controls.config().size, left = std::max(14.0f, edge + 4);
-        return {left - origin + 52 * size, std::max(14.0f, ceiling + 4), 48 * size, 20 * size};
+        float x = 52 * size;
+        if (controls.layout() == gt3r::TouchLayout::Driving && controls.strip()) x = std::clamp(origin - left - 52 * size, 0.0f, x);
+        return {left - origin + x, std::max(14.0f, ceiling + 4), 48 * size, 20 * size};
     }
     void flip(bool on) {
         controls.set_layout(on ? gt3r::TouchLayout::Driving : gt3r::TouchLayout::Menu);
         paused = false;
     }
     const std::string game;
+    std::string settings;
     std::mutex lock;
     gt3r::TouchControls controls;
     float scale = 1, origin = 0, roll = 0, edge = 0, ceiling = 0;

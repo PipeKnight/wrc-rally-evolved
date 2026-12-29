@@ -215,6 +215,127 @@ int main() {
     std::printf("%zu touch tests, %d failures\n", tests().size(), failures());
     return failures() != 0;
 }
+// The accelerator on the right, the brake on the left (the owner's wish of 29 December 2026), in each way to steer.
+static TouchControls apart(TouchConfig::Steering steering, std::string_view game = "RD2") {
+    TouchConfig config;
+    config.steering = steering, config.look = false, config.apart = true;
+    TouchControls t;
+    t.configure(config);
+    t.set_game_area(480, 360);
+    t.set_screen(-160, 0, 640, 360);            // 20:9 with a 4:3 picture
+    t.bind(mobile::bindings(game));
+    t.set_layout(TouchLayout::Driving);
+    return t;
+}
+// Nothing lies on the picture as long as there are strips beside it, no two controls share a place, and the pedals stay large.
+TEST(brake_left_and_accelerator_right) {
+    using S = TouchConfig::Steering;
+    for (float side : {160.0f, 150.0f, 120.0f, 80.0f, 0.0f}) for (S steering : {S::Tilt, S::Drag, S::Buttons}) for (const char *game : {"RD2", "RDH", "WRC"}) {
+        auto t = apart(steering, game);
+        t.set_screen(-side, 0, 480 + side, 360);
+        CHECK((t.strip() > 0) == (side > 0));
+        const Widget gas = at(t, "drive.gas"), brake = at(t, "drive.brake"), up = at(t, "drive.up"), down = at(t, "drive.down"), hand = at(t, "drive.handbrake");
+        CHECK(gas.x + gas.w / 2 > 400 && brake.x + brake.w / 2 < 85 && gas.w >= 60 && gas.h >= 130 && brake.w >= 60 && brake.h >= 55);
+        CHECK((hand.x < 240) == (steering == S::Tilt));                                      // only where the left thumb is free
+        CHECK(side > 0 ? up.y == down.y && down.x < up.x && up.y + up.w < gas.y : up.x == down.x && up.y < down.y);
+        for (const Widget &a : t.widgets()) {
+            if (a.hidden || a.kind == Widget::Kind::Steering) continue;
+            const auto box = [](const Widget &w) { return w.shape == Widget::Shape::Circle ? TouchRect{w.x - w.w, w.y - w.w, 2 * w.w, 2 * w.w} : TouchRect{w.x, w.y, w.w, w.h}; };
+            const auto p = box(a);
+            CHECK(p.x >= -side && p.x + p.w <= 480 + side && p.y >= 0 && p.y + p.h <= 360);
+            if (side > 0) CHECK(p.x + p.w <= 0 || p.x >= 480);
+            for (const Widget &b : t.widgets()) {
+                if (&a >= &b || b.hidden || b.kind == Widget::Kind::Steering) continue;
+                const auto q = box(b);
+                CHECK(p.x + p.w <= q.x + .01f || q.x + q.w <= p.x + .01f || p.y + p.h <= q.y + .01f || q.y + q.h <= p.y + .01f);
+            }
+        }
+    }
+}
+TEST(brake_goes_left_with_tilt_only) {
+    const auto brake = [](const char *text) {
+        mobile::Touch t("RD2");
+        t.configure(text);
+        t.screen(2400, 1080, 0, 0, 0, 0);
+        t.driving(true);
+        std::string labels;
+        const auto v = t.widgets(labels);
+        for (size_t i = 0; i + 13 <= v.size(); i += 13)
+            if (int(v[i]) == int(Widget::Kind::Pedal) && int(v[i + 6]) == int(PadButton::Square)) return v[i + 2];
+        return -1.0f;
+    };
+    CHECK(brake("[touch]\nsteering = tilt\nclear = on\n") < 200 && brake("[touch]\nsteering = drag\nclear = on\n") > 1900);
+    CHECK(brake("[touch]\nsteering = buttons\n") > 1900 && brake("[touch]\nsteering = drag\nbrake = left\n") < 200);
+    CHECK(brake("[touch]\nbrake = right\nsteering = tilt\n") > 1900);
+    CHECK(brake("[touch]\ndrive.brake = right 300 bottom 90\nsteering = tilt\n") > 1000);       // a line of the player's own file
+}
+// The same for what the view draws, the host's MENU included, on the owner's phone and with a camera cutout.
+TEST(the_picture_stays_free) {
+    for (const char *steering : {"tilt", "drag", "buttons"}) for (const char *game : {"RD2", "RDH", "WRC", "WMN"}) for (float cutout : {0.0f, 100.0f}) {
+        mobile::Touch t(game, mobile::bindings(mobile::bindings(game).empty() ? "WRC" : game));
+        t.configure(std::string("[touch]\nsteering = ") + steering + "\nbrake = left\nclear = on\n");
+        t.screen(2400, 1080, cutout, 0, 0, 0);
+        t.driving(true);
+        std::string labels;
+        const auto v = t.widgets(labels);
+        for (size_t i = 0; i + 13 <= v.size(); i += 13) {
+            if (int(v[i]) == int(Widget::Kind::Steering)) continue;
+            const float l = v[i + 1] == 1 ? v[i + 2] - v[i + 4] : v[i + 2], r = v[i + 2] + v[i + 4];
+            CHECK(l >= cutout && r <= 2400 && (r <= 480 || l >= 1920));
+        }
+    }
+}
+TEST(one_thumb_steers_and_brakes) {
+    auto t = apart(TouchConfig::Steering::Drag);
+    const Widget brake = at(t, "drive.brake"), hand = at(t, "drive.handbrake");
+    const float range = .14f * 640;
+    t.finger_down(1, brake.x + brake.w / 2, brake.y + 10, 1);                       // straight onto the brake: full, straight ahead
+    t.update(.02, 0);
+    CHECK(t.pad().press(PadButton::Square) == 255 && t.pad().axis(PadAxis::LX) == 128);
+    t.finger_move(1, brake.x + brake.w / 2 + .3f * range, brake.y + 10, 1);
+    t.update(.3, 0);
+    CHECK(t.pad().press(PadButton::Square) == 255 && t.pad().axis(PadAxis::LX) > 150);
+    t.finger_move(1, brake.x + brake.w / 2 + range, brake.y + 10, 1);                // off the brake: it steers on
+    t.update(.02, 0);
+    CHECK(!t.pad().down(PadButton::Square) && t.pad().axis(PadAxis::LX) == 255);
+    t.finger_up(1);
+    t.update(.02, 0);
+    CHECK(!t.pad().down(PadButton::Square) && t.pad().axis(PadAxis::LX) == 128);
+    t.finger_down(1, brake.x + brake.w + 20, brake.y - 20, 1);                       // steering first, then down onto the brake
+    t.update(.3, 0);
+    CHECK(!t.pad().down(PadButton::Square));
+    t.finger_move(1, brake.x + brake.w - 5, brake.y + 40, 1);
+    t.update(.02, 0);
+    CHECK(t.pad().down(PadButton::Square) && t.pad().axis(PadAxis::LX) < 128);
+    t.finger_move(1, hand.x, hand.y, 1);                                             // nothing else is pressed by the way
+    t.update(.02, 0);
+    CHECK(!t.pad().down(PadButton::Circle) && !t.pad().down(PadButton::Square));
+}
+TEST(shared_edge_of_brake_and_arrows) {
+    auto t = apart(TouchConfig::Steering::Buttons);
+    const Widget brake = at(t, "drive.brake"), left = at(t, "drive.steer");
+    CHECK(left.button == PadButton::Left && left.y == brake.y + brake.h);
+    const auto press = [&](float x, float y) { t.release_all(); t.finger_down(1, x, y, 1); t.update(.02, 0); return t.pad(); };
+    auto pad = press(left.x + 20, left.y + 60);
+    CHECK(pad.down(PadButton::Left) && !pad.down(PadButton::Square));
+    pad = press(left.x + 20, left.y + 8);
+    CHECK(pad.down(PadButton::Left) && pad.press(PadButton::Square) == 255);
+    pad = press(left.x + left.w + 30, brake.y + brake.h - 8);
+    CHECK(pad.down(PadButton::Right) && !pad.down(PadButton::Left) && pad.press(PadButton::Square) == 255);
+    pad = press(left.x + 20, brake.y + 10);
+    CHECK(!pad.down(PadButton::Left) && pad.down(PadButton::Square));
+}
+TEST(tilt_leaves_the_thumbs_to_the_pedals) {
+    auto t = apart(TouchConfig::Steering::Tilt);
+    const Widget brake = at(t, "drive.brake"), hand = at(t, "drive.handbrake"), gas = at(t, "drive.gas");
+    t.finger_down(1, brake.x + 5, brake.y + 5, 1);
+    t.finger_down(2, gas.x + 5, gas.y + 5, 1);
+    t.finger_down(3, hand.x, hand.y, 1);
+    t.update(.3, .4f);
+    CHECK(t.pad().press(PadButton::Square) == 255 && t.pad().press(PadButton::Cross) == 255 && t.pad().down(PadButton::Circle));
+    CHECK(t.pad().axis(PadAxis::LX) > 160);
+}
+
 // The race at 2400 x 1080, in pixels: what TOCA 2 and WRC: Rally Evolved draw there, and the controls around it.
 TEST(clear_places_keep_the_instruments_free) {
     struct Box { float l, t, r, b; };

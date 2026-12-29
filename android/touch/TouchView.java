@@ -4,6 +4,10 @@ import android.content.Context;
 import android.graphics.*;
 import android.hardware.*;
 import android.view.*;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Collections;
 
 /** On-screen controls. The gestures are GT3 Revisited's (native, see touch/README.md); this view passes the
@@ -42,7 +46,15 @@ final class TouchView extends View implements SensorEventListener {
 
     /** steering: drag, tilt or buttons. */
     void begin(String steering) {
-        configure("[touch]\nsteering = " + steering + (clear ? "\nclear = on\n" : "\n"));
+        // touch.txt in the app's own folder: lines such as "drive.gas = right 45 bottom 70 size 1.2" or "brake = left", see gt3/input/touch_controls.h.
+        // They come first, and the first line about something counts.
+        String own = "";
+        try {
+            own = new String(Files.readAllBytes(new File(getContext().getExternalFilesDir(null), "touch.txt").toPath()), StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException none) {}
+        java.util.regex.Matcher line = java.util.regex.Pattern.compile("(?m)^\\s*steering\\s*=\\s*(\\w+)").matcher(own);
+        if (line.find()) steering = line.group(1);
+        configure("[touch]\n" + own + "\nsteering = " + steering + (clear ? "\nclear = on\n" : "\n"));
         tilting = steering.equals("tilt");
         setVisibility(VISIBLE);
     }
@@ -314,10 +326,16 @@ final class TouchView extends View implements SensorEventListener {
                 canvas.drawLine(cx - k, top - d * k * .45f, cx, top + d * k * .45f, paint);
                 canvas.drawLine(cx, top + d * k * .45f, cx + k, top - d * k * .45f, paint);
                 text(canvas, d < 0 ? "+" : "−", cx, cy - d * w * .32f, w * .5f, color, ink);
-            } else if (icons && icon(canvas, labels[i], cx, cy, Math.min(w, round ? w : h) * (round ? .5f : .3f), ink)) {
+            } else if (icons && icon(canvas, labels[i], cx, cy, Math.min(w, round ? w : h * .55f) * (round ? .5f : .3f), ink)) {
                 // drawn
             } else if (labels[i].isEmpty()) symbol(canvas, button, cx, cy, w * .42f, ink);
-            else text(canvas, labels[i], cx, cy, Math.max(9 * unit, Math.min(13 * unit, round ? w * .55f : 0)), color, ink);
+            else {
+                float size = Math.max(9 * unit, Math.min(13 * unit, round ? w * .55f : 0));
+                fill(color, ink).setTextSize(size);
+                paint.setTypeface(Typeface.DEFAULT_BOLD);
+                float wide = paint.measureText(labels[i]), space = (round ? 2 * w : w) * .84f;      // long words stay inside a small button
+                text(canvas, labels[i], cx, cy, wide > space ? size * space / wide : size, color, ink);
+            }
             paint.clearShadowLayer();
         }
         // A field can take longer than refresh() waits, while a disc loads for example. Look again until the guest has read the release.

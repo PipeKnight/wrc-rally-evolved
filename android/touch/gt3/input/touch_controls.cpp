@@ -205,6 +205,7 @@ TouchConfig TouchConfig::load(const IniDocument& ini) {
     c.opacity = parse_float(get("opacity"), c.opacity, 0.05f, 1.0f);
     c.size = parse_float(get("size"), c.size, 0.6f, 1.6f);
     if (auto v = get("left_handed")) c.left_handed = to_lower(*v) == "on" || *v == "1";
+    if (auto v = get("brake")) c.apart = to_lower(*v) == "left"; // PS2
     auto load_keys = [&](const auto& keys) {
         for (const char* k : keys)
             if (auto v = get(k)) c.set_placement(k, TouchPlacement::parse(*v));
@@ -226,6 +227,7 @@ void TouchConfig::save(IniDocument& ini) const {
     ini.set("touch", "opacity", format_float(opacity));
     ini.set("touch", "size", format_float(size));
     ini.set("touch", "left_handed", left_handed ? "on" : "off");
+    ini.set("touch", "brake", apart ? "left" : "right"); // PS2
     auto save_keys = [&](const auto& keys) {
         for (const char* k : keys) {
             if (auto it = placements.find(k); it != placements.end()) ini.set("touch", k, it->second.to_string());
@@ -320,6 +322,12 @@ TouchControls::Area TouchControls::area() const {
     return a;
 }
 
+float TouchControls::strip() const {
+    const Area a = area();
+    const float w = std::min(-a.mL, a.mR - game_w_) - kGap / 2;
+    return cfg_.apart && w >= kStrip * cfg_.size ? w : 0;
+}
+
 void TouchControls::build_layout() {
     widgets_.clear();
     const float s = cfg_.size;
@@ -347,12 +355,14 @@ void TouchControls::build_layout() {
     };
 
     if (layout_ == TouchLayout::Driving) {
+        const float room = strip(); // PS2
+        const float arrow = room > 0 ? std::min(66 * s, (room - kGap / 2) / 2) : 66 * s;
         if (cfg_.steering == TouchConfig::Steering::Buttons) {
             // Left / Right press the race pad's d-pad, which the race reads as GT3 does a DualShock 2's: full lock,
             // turned in at GT3's digital rate (race/controls.h, physics §4.4).
-            const float bw = 84 * s, bh = 96 * s;
+            const float bw = cfg_.apart ? arrow : 84 * s, bh = 96 * s, gap = cfg_.apart ? kGap / 2 : kGap; // PS2: room for a 4:3 picture
             add(rect_button(mL, mB - bh, bw, bh, PadButton::Left, ""), "drive.steer");
-            add(rect_button(mL + bw + kGap, mB - bh, bw, bh, PadButton::Right, ""), "drive.steer");
+            add(rect_button(mL + bw + gap, mB - bh, bw, bh, PadButton::Right, ""), "drive.steer");
         } else {
             // Steering zone first: everything after it takes priority in widget_at.
             Widget steer;
@@ -362,7 +372,8 @@ void TouchControls::build_layout() {
             add(steer, "");
         }
 
-        const float pw = 62 * s, ph = 132 * s;
+        const float ph = 132 * s;
+        const float pw = room > 0 ? std::min(84 * s, room) : 62 * s; // PS2: with a strip to itself a pedal is wider
         Widget gas;
         gas.kind = Widget::Kind::Pedal;
         gas.shape = Widget::Shape::Rect;
@@ -373,22 +384,48 @@ void TouchControls::build_layout() {
         brake.x = gas.x - kGap - pw;
         brake.button = PadButton::Square;
         brake.label = "BRAKE";
+        const bool buttons = cfg_.steering == TouchConfig::Steering::Buttons, tilt = cfg_.steering == TouchConfig::Steering::Tilt;
+        if (cfg_.apart) { // PS2
+            brake.x = mL;
+            if (buttons) brake.w = 2 * arrow + kGap / 2, brake.h = 60 * s, brake.y = mB - 96 * s - brake.h;
+        }
         add(gas, "drive.gas");
         add(brake, "drive.brake");
 
-        const float r = 22 * s, up_y = gas.y - kGap - r;
+        // PS2: in a narrow strip the buttons become smaller, never the pedals: two of them stand side by side there.
+        const float k = room > 0 ? std::min(1.0f, (room - kGap / 2) / ((2 + 2 * kHitScale) * 22 * s)) : 1.0f;
+        const float r = 22 * s * k, up_y = gas.y - kGap - r;
+        const float hb = 18 * s * k;
+        if (room > 0) { // PS2: everything beside the picture. Rows from the pedal up; the outer place first
+            const float step = 2 * r * kHitScale + kGap / 2, right = mR - r, left = mL + r, row = gas.y - kGap - r;
+            add(button(right, row, r, PadButton::R2, "UP"), "drive.up");
+            add(button(right - step, row, r, PadButton::L2, "DOWN"), "drive.down");
+            // The handbrake above the brake if the left thumb is free. It steers otherwise, so the right one gets the handbrake and reverse.
+            if (tilt) add(button(left, brake.y - kGap - r, r, PadButton::Circle, "HB"), "drive.handbrake");
+            else add(button(right - step, row - step, r, PadButton::Circle, "HB"), "drive.handbrake");
+        } else if (cfg_.apart) { // PS2: beside the accelerator, one above the other, and the handbrake where a thumb is free for it
+            const float x = gas.x - kGap - r, y = mB - r - kGap / 2, step = 2 * r * kHitScale + kGap / 2;
+            add(button(x, y - step, r, PadButton::R2, "UP"), "drive.up");
+            add(button(x, y, r, PadButton::L2, "DOWN"), "drive.down");
+            if (tilt) add(button(brake.x + pw + kGap + r, y, r, PadButton::Circle, "HB"), "drive.handbrake");
+            else add(button(x, y - step - (r + hb) * kHitScale - kGap / 2, hb, PadButton::Circle, "HB"), "drive.handbrake");
+        } else {
         // The race pad's buttons in GT3's meaning (race/controls.h), whatever the race layout.
         add(button(gas.x + pw / 2, up_y, r, PadButton::R2, "UP"), "drive.up");
         add(button(brake.x + pw / 2, brake.y - kGap - r, r, PadButton::L2, "DOWN"), "drive.down");
-        const float hb = 18 * s;
         add(button(brake.x - kGap - hb, mB - hb, hb, PadButton::Circle, "HB"), "drive.handbrake");
+        }
         // GT3's reverse (Triangle, held), above shift up: out of the way of the thumb on the pedals
         // (on 20:9 phones in the side bar, clear of the HUD), its touch area apart from shift up's.
         // Where the screen is too short for that (large controls), above the handbrake instead. A
         // finger sliding onto it never reverses (finger_move): only a touch put down on it.
         const float apart = (r + hb) * kHitScale + kGap / 2;
-        float rev_x = gas.x + pw / 2, rev_y = up_y - apart;
-        if (rev_y - hb < mT) rev_x = brake.x - kGap - hb, rev_y = mB - hb - (2 * hb * kHitScale + kGap / 2);
+        float rev_x = gas.x + pw / 2, rev_y = cfg_.apart ? gas.y - kGap - hb * kHitScale : up_y - apart; // PS2: apart
+        if (!cfg_.apart && rev_y - hb < mT) rev_x = brake.x - kGap - hb, rev_y = mB - hb - (2 * hb * kHitScale + kGap / 2);
+        if (room > 0) { // PS2
+            const float step = 2 * r * kHitScale + kGap / 2;
+            rev_x = tilt ? mL + r + step : mR - r, rev_y = tilt ? brake.y - kGap - r : gas.y - kGap - r - step;
+        }
         Widget rev = button(rev_x, rev_y, hb, PadButton::Triangle, "REV");
         rev.no_slide = true;
         add(rev, "drive.reverse");
@@ -396,9 +433,10 @@ void TouchControls::build_layout() {
         // The top row: pause in the middle, the camera and look back right of it, the song buttons left of it. Each
         // button's touch area is a full gap clear of its neighbor's, so a tap at the camera's or a song
         // button's near edge never pauses the race.
-        const float sr = 15 * s, step = 2 * sr * kHitScale + kGap;
-        add(button(cx_mid, mT + sr, sr, PadButton::Start, "||"), "drive.pause");
-        add(button(cx_mid + step, mT + sr, sr, PadButton::R1, "CAM"), "drive.camera");
+        const float sr = 15 * s * (room > 0 ? std::max(k, .65f) : 1), step = 2 * sr * kHitScale + kGap;
+        // PS2: in the strips pause and camera at the top right, look back at the top left under the host's MENU.
+        add(button(room > 0 ? mR - sr : cx_mid, mT + sr, sr, PadButton::Start, "||"), "drive.pause");
+        add(button(room > 0 ? std::max(mR - sr - step, game_w_ + kGap / 2 + sr) : cx_mid + step, mT + sr, sr, PadButton::R1, "CAM"), "drive.camera");
         // Ours: the song buttons, left of the pause button as the camera is right of it.
         for (TouchAction act : {TouchAction::PreviousSong, TouchAction::NextSong}) {
             Widget w = button(cx_mid - (act == TouchAction::PreviousSong ? 2 : 1) * step, mT + sr, sr,
@@ -409,7 +447,9 @@ void TouchControls::build_layout() {
         }
         // Ours: look back (L1, held: the race pad's, race/controls.h look_back_held) right of the camera, or where its touch
         // area would meet shift down's (the largest control sizes), left of the song buttons' places.
-        {
+        if (room > 0) { // PS2
+            add(button(mL + sr, mT + 20 * s + kGap + sr, sr, PadButton::L1, "REAR"), "drive.look");
+        } else {
             float look_x = cx_mid + 2 * step;
             const float hr = sr * kHitScale;
             for (const Widget& o : widgets_)
@@ -744,6 +784,26 @@ bool TouchControls::opens_look(float x, float y) const {
     return true;
 }
 
+int TouchControls::across_shared_edge(const Finger& f) const {
+    if (!cfg_.apart || layout_ != TouchLayout::Driving || cfg_.steering != TouchConfig::Steering::Buttons || f.widget < 0) return -1;
+    const Widget& w = widgets_[size_t(f.widget)];
+    const bool brake = std::string_view(w.key) == "drive.brake", steer = std::string_view(w.key) == "drive.steer";
+    if (!brake && !steer) return -1;
+    if (std::fabs(f.y - (brake ? w.y + w.h : w.y)) > kSharedEdge * cfg_.size) return -1;
+    int nearest = -1;
+    float best = 0;
+    for (int i = 0; i < int(widgets_.size()); ++i) {
+        const Widget& o = widgets_[size_t(i)];
+        if (o.hidden || std::string_view(o.key) != (brake ? "drive.steer" : "drive.brake")) continue;
+        const float d = std::fabs(f.x - (o.x + o.w / 2));
+        if (nearest < 0 || d < best) nearest = i, best = d;
+    }
+    // Only while they still touch: either may have been moved in the configuration.
+    if (nearest < 0) return -1;
+    const Widget& o = widgets_[size_t(nearest)];
+    return std::fabs((brake ? o.y : o.y + o.h) - (brake ? w.y + w.h : w.y)) < 1 ? nearest : -1;
+}
+
 int TouchControls::dpad_direction(const Widget& w, float x, float y) const {
     float dx = x - (w.x + w.w / 2), dy = y - (w.y + w.h / 2);
     float dead = w.w * 0.12f;
@@ -797,6 +857,8 @@ bool TouchControls::finger_down(u64 id, float x, float y, float pressure) {
     f.widget = look || gesture ? -1 : w;
     f.look = look;
     f.gesture = gesture;
+    f.steer = f.widget >= 0 && cfg_.steering == TouchConfig::Steering::Drag && // PS2
+              (widgets_[size_t(w)].kind == Widget::Kind::Steering || (cfg_.apart && std::string_view(widgets_[size_t(w)].key) == "drive.brake"));
     f.x = f.origin_x = x;
     f.y = f.origin_y = y;
     f.pressure = pressure;
@@ -828,10 +890,19 @@ void TouchControls::finger_move(u64 id, float x, float y, float pressure) {
     }
     f->x = x, f->y = y, f->pressure = pressure;
     if (f->look) return; // looking around until it lifts
-    if (widgets_[size_t(f->widget)].kind == Widget::Kind::Steering) {
+    if (f->steer || widgets_[size_t(f->widget)].kind == Widget::Kind::Steering) {
         // PS2: past full lock the zero point follows the thumb, so that turning back answers at once.
         const float range = cfg_.steer_range * kW;
         f->origin_x = std::clamp(f->origin_x, x - range, x + range);
+    }
+    if (f->steer && cfg_.apart) { // PS2: it goes on steering, and brakes for as long as it is on the brake
+        const int on = widget_at(x, y);
+        int next = -1;
+        for (int i = 0; i < int(widgets_.size()); ++i)
+            if (widgets_[size_t(i)].kind == Widget::Kind::Steering) next = i;
+        if (on >= 0 && std::string_view(widgets_[size_t(on)].key) == "drive.brake") next = on;
+        if (next >= 0 && next != f->widget) f->widget = next, f->age = kTap;
+        return;
     }
     // Buttons and pedals follow a sliding finger (brake -> gas, D-pad -> face
     // buttons); the steering zone and the song buttons keep theirs, and a sliding finger
@@ -930,6 +1001,22 @@ void TouchControls::update(double dt, float roll) {
             continue;
         }
         Widget& w = widgets_[size_t(f.widget)];
+        if (f.steer) { // PS2: also from the brake
+            const float range = cfg_.steer_range * kW;
+            lx = std::clamp((f.x - f.origin_x) / range, -1.0f, 1.0f);
+            for (Widget& zone : widgets_)
+                if (zone.kind == Widget::Kind::Steering) {
+                    zone.active = true;
+                    zone.value = lx;
+                    zone.origin_x = f.origin_x;
+                    zone.origin_y = f.origin_y;
+                    zone.knob_x = f.origin_x + lx * range;
+                }
+        }
+        if (const int other = across_shared_edge(f); other >= 0) { // PS2: brake and steer with one thumb
+            for (Widget* both : {&w, &widgets_[size_t(other)]}) press(pad_, both->button, 1.0f), both->active = true, both->value = 1.0f;
+            continue;
+        }
         switch (w.kind) {
         case Widget::Kind::Button:
             if (w.extra >= 0) pad_.extra |= u8(1u << unsigned(w.extra));
@@ -963,18 +1050,7 @@ void TouchControls::update(double dt, float roll) {
             w.knob_x = w.x + dx, w.knob_y = w.y + dy;
             break;
         }
-        case Widget::Kind::Steering:
-            if (cfg_.steering != TouchConfig::Steering::Drag) break;
-            {
-                float range = cfg_.steer_range * kW;
-                lx = std::clamp((f.x - f.origin_x) / range, -1.0f, 1.0f);
-                w.active = true;
-                w.value = lx;
-                w.origin_x = f.origin_x;
-                w.origin_y = f.origin_y;
-                w.knob_x = f.origin_x + lx * range;
-            }
-            break;
+        case Widget::Kind::Steering: break; // PS2: above
         }
     }
     if (layout_ == TouchLayout::Driving && cfg_.steering == TouchConfig::Steering::Tilt) {

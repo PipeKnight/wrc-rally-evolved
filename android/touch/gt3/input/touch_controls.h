@@ -35,6 +35,7 @@ class IniDocument;
 //   opacity    = 0.5       ; 0..1
 //   size       = 1.0       ; control size multiplier (0.6 .. 1.6)
 //   left_handed = off      ; mirror the layout (pedals on the left)
+//   brake      = right     ; PS2: left: brake and accelerator on opposite sides (TouchConfig::apart)
 //   drive.gas  = right 40 bottom 66 size 1.2 ; a control moved / resized / hidden in the
 //   menu.dpad  = hidden                      ; layout editor (TouchPlacement)
 //   drive.music = shown                      ; the song buttons, shown though hidden by default
@@ -133,6 +134,11 @@ struct TouchConfig {
     float opacity = 0.5f;
     float size = 1.0f;
     bool left_handed = false;
+    // PS2: the brake at the lower left edge, the accelerator at the lower right one, the gears beside it one above the other. With tilt
+    // steering the handbrake stands beside the brake. Otherwise the left thumb steers and the brake takes part in that: dragging, the
+    // thumb goes on steering while it is on the brake; with buttons the brake lies on top of them and their shared edge presses both.
+    // Where the picture leaves empty strips at both sides, everything goes into them and nothing lies on the picture (strip()).
+    bool apart = false;
     // Edited controls by key ("drive.gas", TouchControls::Widget::key); the rest keep the
     // default layout. Never holds a default placement.
     std::map<std::string, TouchPlacement, std::less<>> placements;
@@ -222,6 +228,9 @@ public:
     // Unchanged while the controls are hidden. The steering zone doesn't count.
     TouchRect clear_above(TouchRect r) const;
     TouchLayout layout() const { return layout_; }
+    // PS2: the usable width of the empty strips beside the picture, 0: too narrow for a pedal, or not TouchConfig::apart.
+    static constexpr float kStrip = 54.0f;
+    float strip() const;
     // The whole screen as set by set_screen (UI units).
     TouchRect screen() const { return {screen_x0_, screen_y0_, screen_x1_ - screen_x0_, screen_y1_ - screen_y0_}; }
 
@@ -306,6 +315,7 @@ private:
         int widget = -1;
         float x = 0, y = 0, pressure = 1.0f;
         float origin_x = 0, origin_y = 0; // steering: touch-down point
+        bool steer = false;    // PS2: steers by dragging, on the steering zone or (TouchConfig::apart) on the brake
         bool look = false;     // on the open screen: looks around (opens_look), no widget
         bool gesture = false;  // the Photo layout's open screen: drags and pinches (TouchGesture)
         double age = 0;        // PS2: seconds since it was put down
@@ -326,6 +336,8 @@ private:
     int widget_at(float x, float y, bool hidden = false) const;
     Finger* find(u64 id);
     float pedal_value(const Widget& w, const Finger& f) const;
+    static constexpr float kSharedEdge = 16.0f; // PS2: this far from the edge between the brake and the steering buttons a finger presses both
+    int across_shared_edge(const Finger& f) const; // PS2: the other widget it presses, -1: none
     int dpad_direction(const Widget& w, float x, float y) const; // -1 none, else PadButton
 
     TouchConfig cfg_;

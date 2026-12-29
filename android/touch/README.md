@@ -10,7 +10,7 @@ in `gt3/LICENSE`. The licence text goes into every APK's notices. Changes here a
 | File | Change |
 |---|---|
 | `base/config.*` | file loading and saving left out |
-| `input/touch_controls.*` | buttons and labels per game (`bind`); a tapped pedal is full for a moment; L2 and R2 under L1 and R1 in the menu buttons; the zero point of a drag follows the thumb past full lock |
+| `input/touch_controls.*` | buttons and labels per game (`bind`); a tapped pedal is full for a moment; L2 and R2 under L1 and R1 in the menu buttons; the zero point of a drag follows the thumb past full lock; brake and accelerator on opposite sides, everything in the strips beside the picture (`apart`, `strip`) |
 | `tests/test_touch.cpp` | the 32 upstream tests that need only these files |
 
 The other files are ours:
@@ -32,5 +32,24 @@ touch buttons in DRIG, whose GPL code and icon files were not used. Places and s
 
 `TouchView.clear` moves the buttons that cover a game's own instruments (`clear_places` in `host.hpp`). For TOCA 2 look back goes left of
 the pause button and the handbrake up beside the brake. The owner chose it on 24 December 2026, so it is on;
-a game without such places, like TOCA 3, keeps the usual ones. There is no layout editor yet, though
-`TouchConfig` already reads placements.
+a game without such places, like TOCA 3, keeps the usual ones. There is no layout editor yet.
+
+## Accelerator right, brake left
+
+The owner's wish of 29 December 2026: the pedals never side by side, and nothing on the picture while there are empty strips beside it. With **tilt** steering the brake
+is at the lower left with the handbrake and reverse above it, MENU and look back at the top left, the accelerator at the lower right with the gears above it, pause and camera at the
+top right. In narrow strips the buttons become smaller, never the pedals. Without strips (less than 54 of the 360 units of the height beside the picture) the pedals stay at the lower edges,
+the gears beside the accelerator and the handbrake beside the brake.
+
+With **drag** and **buttons** the left thumb steers already, so these keep the older places until the owner has decided. `brake = left` in `touch.txt` turns the proposal on: a
+thumb on the brake goes on steering as it moves sideways, or, with buttons, the brake lies on top of the two arrows and a thumb on their shared edge presses both. The handbrake and
+reverse are on the right then.
+
+`touch.txt` in the app's own folder (`Android/data/PACKAGE/files`) changes places without a new build. It is read when the game starts; the keys are described at the top of
+`gt3/input/touch_controls.h`:
+
+```ini
+steering = tilt
+drive.gas = right 45 bottom 70 size 1.2
+drive.look = hidden
+```
