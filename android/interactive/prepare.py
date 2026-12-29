@@ -160,6 +160,9 @@ def prepare(work, archive, translations, game=None):
     gpu = once(gpu, anchor, marker + "\n" + anchor)
     gpu = ordered_shader.specialize(pilot_ordered.gpu(gpu), wgsl)
     gpu = once(gpu, marker, "")
+    # Two fields are mixed on the screen only if no picture was left out between them (frame_drop::mix).
+    gpu = '#include "frame_drop.hpp"\n' + once(gpu, "g_last_height == src.height && !weave_off;",
+                                               "g_last_height == src.height && !weave_off && frame_drop::mix();")
     if archive == "WRC":
         gpu = wrc().materials(wrc().early_shadow(gpu))
     if game and "\nframe24=1\n" in (game / "game.env").read_text():

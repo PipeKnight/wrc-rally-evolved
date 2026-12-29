@@ -11,7 +11,7 @@ inline constexpr Program programs[] = {
 };
 inline constexpr char tried[] = "SLPM-65268";
 inline constexpr const char *files[] = {"CDVD/DATA/MODEL/CAR.AFS", "CDVD/DATA/MANGAV/MG_KOMAS.AFS"};
-inline constexpr std::array<Switch, 0> switches{};
+inline constexpr Switch switches[] = {{"PS2_FRAME_DROP_SINGLE", "1"}};      // the finished picture is copied into the one buffer that is shown (frame_drop.hpp)
 #ifdef ORDERED_RENDERER
 inline constexpr auto drawing = ordered_strip::TourStack;
 #endif

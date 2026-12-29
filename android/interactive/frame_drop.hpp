@@ -25,8 +25,15 @@ inline bool log = false, active = false;
 // Tests only: draw nothing before the field `blind`, and with `every` only the last fields before each multiple of it.
 inline unsigned blind = 0, every = 0;
 constexpr unsigned kLead = 6;
+// A game that shows half-height fields gets the last two mixed on the screen, as a television did. With a picture left out between them they
+// are too far apart and the older one lies over the newer as a ghost. Then the new one is shown alone, until nothing was left out for a second.
+constexpr unsigned kAlone = 60;
+inline unsigned alone = 0;
+inline bool mix() { return !alone; }
 inline bool hidden = false, mute = false;       // mute: uploads stay away as well (bench/host.sh)
 inline bool dropping = false;
+constexpr unsigned kStill = 8;                   // fields: a game that shows the same buffer for so long draws into it directly
+inline unsigned still = 0;
 inline unsigned row = 0, buffer = ~0u, last_mark = 0;
 inline std::array<bool, 512> shown{}, stale{};   // by FBP
 constexpr unsigned kRegular = 16;                // pictures in a row that must have drawn a side picture
@@ -51,6 +58,7 @@ inline void configure(unsigned most) {
     if (const char *v = std::getenv("PS2_FRAME_DROP_BEHIND")) behind = unsigned(std::atoi(v));
     if (const char *v = std::getenv("PS2_FRAME_DROP_SLACK")) slack = std::atoi(v);
     if (const char *v = std::getenv("PS2_FRAME_DROP_HALF")) half = std::atoi(v) != 0;
+    if (const char *v = std::getenv("PS2_FRAME_DROP_SINGLE")) single = std::atoi(v) != 0;
     log = std::getenv("PS2_FRAME_DROP_LOG") != nullptr;
     hidden = blind || every;
     active = limit || log || hidden;
@@ -126,11 +134,16 @@ inline bool present(unsigned field, unsigned fbp, unsigned waiting) {
     if (!limit) return true;
     shown[fbp] = true;
     const bool good = !stale[fbp];
+    if (!good) alone = kAlone;
+    else if (alone) --alone;
     queued = waiting;
     if (fbp != buffer) {                         // the game turned the page: a new picture starts now
         buffer = fbp;
         page.store(fbp, std::memory_order_relaxed);
+        still = 0;
         if (!single) turn(waiting);
+    } else if (!single && dropping && ++still >= kStill) {
+        dropping = false;                        // no next picture comes that could end this: the screen would stand still
     }
     return good;
 }
