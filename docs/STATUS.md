@@ -16,7 +16,10 @@ started while `libwgpu_native.a` was being written: both later starts stopped wh
 
 `scripts/test_setup_steps.py` checks the same scripts without the internet. SDL2 and DXC on Windows have the same new way.
 
-**Progress of the setup.** Each download, the translator and every step of the compiler move the bar (`patches/speed-53-setup-progress.patch`), as do the build tools and the preparation of the
+Windows, on GitHub's machines, without a disc (run 52421927072): the scripts of the published 1.0.1 do not link after they were closed while unpacking. Those of 1.0.2 end with
+complete libraries in all eight cases, closed while loading, unpacking or copying each of the three. An update of a stuck 1.0.1 works too.
+
+**Progress of the setup.** Each download and the compiler's own count of its steps move the bar (`patches/speed-53-setup-progress.patch`), as do the build tools and the preparation of the
 first stage. **Compile jobs:** one for each thread and for every 2 GB of memory, at most eight.
 
 **Slow textures.** `patches/speed-51-textures-ordinary-memory.patch` brings `host-uploads` to the form that WRC 3, WRC 4 and other ports already use. In 1.0.1 only the large

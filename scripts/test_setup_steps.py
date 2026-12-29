@@ -12,7 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = os.environ.get("RECOMP_BACKEND_ARCHIVE")
-FILES = ("fetch_lib.sh", "fetch_dxc.sh", "fetch_sdl2.sh", "fetch_wgpu.sh", "setup.sh", "port.sh", "build_units.sh")
+FILES = ("fetch_lib.sh", "fetch_dxc.sh", "fetch_sdl2.sh", "fetch_wgpu.sh", "setup.sh", "port.sh", "build_units.sh", "runtime.sh")
 
 
 @unittest.skipUnless(ARCHIVE and shutil.which("bash") and shutil.which("git") and os.name != "nt", "needs the pinned archive, bash and git")
@@ -83,26 +83,31 @@ class SetupStepTests(unittest.TestCase):
         self.assertIn("replacing wgpu-native", self.bash(f"ROOT=$PWD; {part}").stdout)
         self.assertFalse(half.exists())
 
+    def steps(self, text):
+        return [line.split(" ", 2)[1] for line in text.splitlines() if line.startswith("progress")]
+
     def test_progress_of_the_build(self):
-        run = """set -euo pipefail; PS2_JOBS=2; ninja_jobs=-j2; py=(python3); ninja() { for i in 1 2 3 4; do echo "[$i/4] Building $i"; done; echo note; return "$CODE"; }
-            . scripts/build_units.sh; mkdir -p out; ps2_ninja out all && echo built || echo "stopped"; """
-        shown = self.bash(run, PS2_PROGRESS="1", CODE="0").stdout
-        self.assertEqual([line.split(" ", 2)[1] for line in shown.splitlines() if line.startswith("progress")], ["0.44", "0.59", "0.73", "0.88"])
-        self.assertIn("step 4 of 4", shown)
+        run = """set -euo pipefail; PS2_JOBS=2; ninja_jobs=-j2; py=(python3)
+            ninja() { for i in $(seq $STEPS); do echo "[$i/$STEPS] Building $i"; done; echo note; return "$CODE"; }
+            . scripts/setup_progress.sh; . scripts/build_units.sh; mkdir -p out; ps2_ninja out all && echo built || echo "stopped"; """
+        shown = self.bash(run, PS2_PROGRESS="1", STEPS="20", CODE="0").stdout
+        self.assertEqual((self.steps(shown)[0], self.steps(shown)[-1], len(self.steps(shown))), ("0.31", "0.88", 20))
+        self.assertIn("Building the game, step 20 of 20", shown)
         self.assertTrue(shown.endswith("built\n"))
         self.assertEqual((self.root / "out/ninja.log").read_text().splitlines()[-1], "note")
-        self.assertIn("stopped", self.bash(run, PS2_PROGRESS="1", CODE="1").stdout)
-        self.assertNotIn("progress", self.bash(run, PS2_PROGRESS="", CODE="0").stdout)
-        again = self.bash(run, PS2_PROGRESS="1", PS2_PROGRESS_SPAN="60 14", CODE="0").stdout
-        self.assertEqual([line.split(" ", 2)[1] for line in again.splitlines() if line.startswith("progress")], ["0.63", "0.67", "0.70", "0.74"])
+        self.assertIn("stopped", self.bash(run, PS2_PROGRESS="1", STEPS="20", CODE="1").stdout)
+        self.assertNotIn("progress", self.bash(run, PS2_PROGRESS="", STEPS="20", CODE="0").stdout)
+        again = self.bash(run, PS2_PROGRESS="1", PS2_PROGRESS_SPAN="60 14", STEPS="4", CODE="0").stdout
+        self.assertEqual(self.steps(again), ["0.60"] * 4)  # a short run comes before a long one and does not move the number
 
-    def test_the_second_build_does_not_go_back(self):
-        text = (self.root / "scripts/port.sh").read_text()
-        line, = [line for line in text.splitlines() if "progress 0.28" in line]
-        for span, shown in ((None, True), ("30 28", True), ("60 14", False)):
-            said = self.bash(f"set -euo pipefail; {line}; echo end", PS2_PROGRESS="1", **({} if span is None else {"PS2_PROGRESS_SPAN": span}))
-            self.assertEqual((said.returncode, "progress 0.28" in said.stdout), (0, shown), said.stderr)
-        self.assertEqual(self.bash(f"set -euo pipefail; {line}; echo end", PS2_PROGRESS="").stdout, "end\n")
+    def test_the_runtime_takes_its_part_of_the_bar(self):
+        run = """set -euo pipefail; ROOT=$PWD; ninja() { for i in $(seq $STEPS); do echo "[$i/$STEPS] Building $i"; done; return "$CODE"; }
+            . scripts/setup_progress.sh; . scripts/runtime.sh; mkdir -p rt; touch rt/build.ninja; runtime_build rt || echo stopped; echo "then $build_from $build_width"; """
+        shown = self.bash(run, PS2_PROGRESS="1", PS2_PROGRESS_SPAN="28 30", STEPS="62", CODE="0").stdout
+        self.assertEqual((self.steps(shown)[0], self.steps(shown)[-1]), ("0.28", "0.46"))
+        self.assertIn("then 46 12", shown)
+        self.assertIn("then 28 30", self.bash(run, PS2_PROGRESS="1", PS2_PROGRESS_SPAN="28 30", STEPS="0", CODE="0").stdout)
+        self.assertIn("stopped", self.bash(run, PS2_PROGRESS="1", STEPS="62", CODE="1").stdout)
 
 
 if __name__ == "__main__":
