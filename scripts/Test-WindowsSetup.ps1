@@ -253,7 +253,7 @@ $probe = Join-Path $Work 'progress.ps1'
 . '$(Join-Path $checkout 'scripts\VerifiedTools.ps1')'
 Initialize-VerifiedTools '$(Join-Path $Work 'progress tools')' '$(Join-Path $new 'scripts\portable.ps1')' '' -Progress
 "@)
-$tools = Invoke-Watched (Get-Command powershell.exe).Source "-NoProfile -ExecutionPolicy Bypass -File `"$probe`"" $Work
+$tools = Invoke-Watched (Join-Path $PSHOME 'powershell.exe') "-NoProfile -ExecutionPolicy Bypass -File `"$probe`"" $Work
 $lines = @($tools.Text -split "`r?`n" | Where-Object { $_ -match '^progress 0\.\d\d ' })
 $places = @($lines | ForEach-Object { [double]::Parse($_.Substring(9, 4), [Globalization.CultureInfo]::InvariantCulture) })
 $back = @(for ($i = 1; $i -lt $places.Count; $i++) { if ($places[$i] -lt $places[$i - 1]) { $lines[$i] } })
