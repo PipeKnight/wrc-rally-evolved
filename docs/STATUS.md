@@ -4,6 +4,11 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
 
 ## After 1.0.2, not released yet
 
+- A second start while the game runs is refused, by the lock beside the memory card (after my Tokyo Xtreme Racer Zero port, 933658b). It used to open a game without a card. Setup and starts with `--no-save` are not affected. `scripts/test_second_start.py`.
+- `WrcRecomp.exe` ties everything it starts to itself (`TieTogether`, from my port of the first WRC). `scripts/test_ends_together.py` compiles that part on Windows and looks whether a program goes on after its parent was ended.
+- The unseen drive of the setup counts its looks at the progress and not the clock, so a computer that slept does not end it. It gives up after thirty looks, ten minutes, without a new file or line of the log; before after four minutes.
+- After five seconds of silence every step of the compiler is named (`speed-56-setup-news.patch`, after my R: Racing Evolution port).
+- The search for vector programs passes over data that looks like an upload code (after my WRC II Extreme port, e15b7bb). On this disc it changes nothing.
 - The setup prepares vector programs for editions that are not in its table, such as the French disc `SCES-53680`. It searches the memory of the
   running game for them, after the way of `tools/vectors.py` in my Kaido Battle 2 Recomp. Measured with `SCES-53247` treated as an unknown
   edition: 444 of the 449 known starts of the second unit are found. The setup takes 1,091 programs instead of 454 and spent about seven minutes

@@ -100,6 +100,10 @@ class SetupStepTests(unittest.TestCase):
         again = self.bash(run, PS2_PROGRESS="1", PS2_PROGRESS_SPAN="60 14", STEPS="4", CODE="0").stdout
         self.assertEqual(self.steps(again), ["0.60"] * 4)  # a short run comes before a long one and does not move the number
 
+    def test_every_step_counts_after_a_silence(self):
+        shown = self.bash(". scripts/setup_progress.sh; { echo '[1/900] a'; echo '[2/900] b'; sleep 6; echo '[3/900] c'; echo '[4/900] d'; } | ninja_steps 30 58 Building 3>&1 > /dev/null").stdout
+        self.assertEqual(shown.splitlines(), ["progress 0.30 Building, step 1 of 900", "progress 0.30 Building, step 3 of 900"])
+
     def test_the_runtime_takes_its_part_of_the_bar(self):
         run = """set -euo pipefail; ROOT=$PWD; ninja() { for i in $(seq $STEPS); do echo "[$i/$STEPS] Building $i"; done; return "$CODE"; }
             . scripts/setup_progress.sh; . scripts/runtime.sh; mkdir -p rt; touch rt/build.ninja; runtime_build rt || echo stopped; echo "then $build_from $build_width"; """

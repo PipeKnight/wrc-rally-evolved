@@ -42,6 +42,28 @@ internal static class WrcRecomp
     [DllImport("kernel32.dll")]
     private static extern bool FreeConsole();
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateJobObject(IntPtr security, string name);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] limits, uint size);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+    // Whoever ends this program ends only this one process. Windows then ends the installer, the setup or the game with it, because nobody else holds
+    // the job. Without that they would go on unseen, and the next start would wait for them. From my port of the first WRC (1c14f6d).
+    private static IntPtr together;
+    private static void TieTogether()
+    {
+        together = CreateJobObject(IntPtr.Zero, null);
+        var limits = new byte[144];  // JOBOBJECT_EXTENDED_LIMIT_INFORMATION of a 64-bit program
+        limits[17] = 0x20;  // LimitFlags at 16: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0x2000
+        if (together == IntPtr.Zero || !SetInformationJobObject(together, 9, limits, (uint)limits.Length) ||
+            !AssignProcessToJobObject(together, Process.GetCurrentProcess().Handle))
+            Console.Error.WriteLine("The setup and the game are not tied together");
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -317,6 +339,7 @@ internal static class WrcRecomp
             String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PS2_WINDOW_SIZE")))
             AddOption(options, "-WindowSize", "1280x720");
         string support = InstallSupport(data);
+        TieTogether();
         if (direct)
         {
             ToolIntegrity.Verify(Path.Combine(setup, "portable"));

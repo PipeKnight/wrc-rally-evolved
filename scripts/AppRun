@@ -245,7 +245,14 @@ if [[ "$video" == PAL ]]; then args+=(--pal); else args+=(--ntsc); fi
 if (( ! headless )); then args+=(--window); fi
 if (( fullscreen )); then args+=(--fullscreen); fi
 if (( widescreen )); then args+=(--widescreen); fi
-if (( save )); then args+=(--memcard "$data/wrc-${serial,,}.ps2"); fi
+if (( save )); then
+    # The running game holds this lock. A second game would get no memory card and could not save.
+    card="$data/wrc-${serial,,}.ps2"
+    exec 8>>"$card.lock"
+    flock -n 8 || fail 3 'The game is already running. Close it before you start it again.'
+    exec 8>&-
+    args+=(--memcard "$card")
+fi
 if (( frames )); then args+=(--frames "$frames"); fi
 log=$(mktemp -- "$data/logs/runner-XXXXXXXX")
 printf 'WRC: Rally Evolved %s %s (%s)\nRunner log: %s\n' "$serial" "$disc_version" "$video" "$log"

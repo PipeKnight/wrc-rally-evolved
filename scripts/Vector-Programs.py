@@ -125,6 +125,12 @@ def programs(memory):
     return files
 
 
+def is_data(code):
+    """No instruction has the number of an upload code in the top byte of its upper half. Where one stands there, the first "code" was data, and it
+    must not swallow the real one inside. From my WRC II Extreme Recomp (e15b7bb)."""
+    return any(top & 0x7F == 0x4A for top in code[7::8])
+
+
 def modules(memory):
     """Address, target and code of everything in the memory that looks like uploaded code."""
     at = 4  # the code is aligned to 8 bytes, so its upload code lies 4 bytes before that
@@ -137,7 +143,8 @@ def modules(memory):
         while at + 4 <= len(memory):
             code, = struct.unpack_from("<I", memory, at)
             size = (code >> 16 & 0xFF or 256) * 8
-            if code >> 24 & 0x7F != 0x4A or (code & 0xFFFF) * 8 != target + len(data) or target + len(data) + size > 16384 or at + 4 + size > len(memory):
+            if code >> 24 & 0x7F != 0x4A or (code & 0xFFFF) * 8 != target + len(data) or target + len(data) + size > 16384 or \
+                    at + 4 + size > len(memory) or is_data(memory[at + 4:at + 4 + size]):
                 break
             data += memory[at + 4:at + 4 + size]
             at += 4 + size

@@ -278,5 +278,24 @@ m.run_bounded([sys.executable, '-c', {part!r}], Path(sys.argv[1]), None, Path(sy
             self.assertLess(time.monotonic() - start, 10)
 
 
+class PatienceTests(unittest.TestCase):
+    def test_looks_are_counted_and_not_the_clock(self):
+        """The computer slept between two looks, so the clock jumped by hours. Only looks without anything new end the run."""
+        with tempfile.TemporaryDirectory() as folder:
+            log, looks = Path(folder) / "log", []
+
+            def look(process, shell, seconds):
+                looks.append(seconds)
+                if len(looks) < 5:
+                    with log.open("ab") as file:
+                        file.write(b"one more line\n")
+                raise subprocess.TimeoutExpired("runner", seconds)
+            clock = iter(range(0, 10 ** 9, 10 ** 5))
+            with patch.object(stage, "wait_with_shell", look), patch.object(stage, "STILL", 3), patch.object(stage.time, "monotonic", lambda: next(clock)), \
+                    patch("sys.stdout"), self.assertRaises(subprocess.TimeoutExpired):
+                stage.run_bounded([sys.executable, "-c", "import time; time.sleep(60)"], Path(folder), dict(os.environ), log)
+            self.assertEqual(len(looks), 7)  # the last news came at the fourth look
+
+
 if __name__ == "__main__":
     unittest.main()

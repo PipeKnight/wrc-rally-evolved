@@ -1,0 +1,32 @@
+Name every step of the setup after five seconds without news
+
+One hundredth of the bar can be five files of the compiler, and that alone can take half a minute on a slow processor. From this author's
+R: Racing Evolution Recomp (6bd3de5). Needs speed-53-setup-progress.
+
+diff --git a/scripts/setup_progress.sh b/scripts/setup_progress.sh
+index 940adc2..d3c7ef3 100644
+--- a/scripts/setup_progress.sh
++++ b/scripts/setup_progress.sh
+@@ -2,17 +2,17 @@
+ # Without it one number stood still for minutes, and a player took that for a hang.
+ #
+ # ninja_steps <from> <width> <words>: takes ninja's output on stdin, hands it on to stdout, and writes "progress 0.NN <words>, step X of Y" to
+-# descriptor 3, from <from> to <from> + <width> hundredths, once for each. A run of a few steps names them, but does not move the number: a
+-# longer one follows, and the bar must not go back.
++# descriptor 3, from <from> to <from> + <width> hundredths: once for each, and for every finished step after five seconds without news. A
++# run of a few steps names them, but does not move the number: a longer one follows, and the bar must not go back.
+ ninja_steps() {
+-  local line at shown=
++  local line at shown= news=$SECONDS
+   while IFS= read -r line || [ -n "$line" ]; do
+     printf '%s\n' "$line"
+     [[ "$line" =~ ^\[([0-9]+)/([0-9]+)\] ]] || continue
+     if [ "${BASH_REMATCH[2]}" -lt 10 ]; then at=$1; shown=
+     else at=$(( $1 + $2 * 10#${BASH_REMATCH[1]} / 10#${BASH_REMATCH[2]} )); fi
+-    [ "$at" != "$shown" ] || continue
+-    shown=$at
++    [ "$at" != "$shown" ] || [ $((SECONDS - news)) -ge 5 ] || continue
++    shown=$at news=$SECONDS
+     printf 'progress 0.%02d %s, step %s of %s\n' "$at" "$3" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" >&3
+   done
+ }

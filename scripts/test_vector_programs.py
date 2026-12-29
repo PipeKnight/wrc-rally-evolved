@@ -73,6 +73,15 @@ class VectorPrograms(unittest.TestCase):
         self.assertEqual({name[-8:-4] for name in files}, {"0000"} | {f"{248 + n * 8:04X}" for n in (0, 3, 6, 8)})
         self.assertEqual(set(files.values()), {(base + code).ljust(16384, b"\0")})
 
+    def test_data_does_not_hide_the_module_behind_it(self):
+        nothing = struct.pack("<II", 0x8000033C, 0x2FF)
+        base, code = nothing * 31, struct.pack("<II", 1, 2) + nothing * 40
+        memory = bytearray(0x4000)
+        memory[0x104:0x104 + len(upload(0, base))] = upload(0, base)
+        memory[0x40C:0x40C + len(upload(248, code))] = upload(248, code)
+        memory[0x404:0x408] = struct.pack("<I", 0x4A100000)  # looks like an upload of 16 instructions, but the real one lies inside
+        self.assertEqual({image for image in vectors.search(bytes(memory)).values()}, {(base + code).ljust(16384, b"\0")})
+
     def test_times_rise_with_the_names(self):
         files = {f"vu1/{n:016X}_0000.bin": bytes([n]) for n in (7, 2, 200, 31)} | {"vu0/A_0000.bin": b"a"}
         seen = []

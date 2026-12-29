@@ -134,6 +134,9 @@ def wait_with_shell(process, shell, seconds):
                 raise
 
 
+LOOKS, STILL = 180, 30  # looks every twenty seconds: an hour in all, ten minutes without a new file or line of the log
+
+
 def run_bounded(command, work, env, log, progress=False):
     windows = os.name == "nt"
     shell = os.getppid()
@@ -148,9 +151,9 @@ def run_bounded(command, work, env, log, progress=False):
     ) as process:
         try:
             start = time.monotonic()
-            # Bound both stalls and total runtime. A slow but productive compiler
-            # can exceed twenty minutes on the first run. Everything is lost then.
-            last_change = start
+            # Bound both stalls and total runtime. A slow but productive compiler can exceed twenty minutes on the first run, and everything
+            # is lost then. Looks are counted, one every twenty seconds, not the clock: it also runs while the computer sleeps.
+            looks = still = 0
             previous = None
             done = last_ready = last_objects = 0
             while True:
@@ -161,14 +164,15 @@ def run_bounded(command, work, env, log, progress=False):
                     now = time.monotonic()
                     ready, objects = build_counts(work)
                     state = (os.fstat(output.fileno()).st_size, ready, objects)
-                    if state != previous:
-                        previous, last_change = state, now
+                    looks += 1
+                    still = 0 if state != previous else still + 1
+                    previous = state
                     # The object files of a batch go away when its library is ready.
                     done += max(0, objects - last_objects) + 10 * max(0, ready - last_ready)
                     last_ready, last_objects = ready, objects
                     report = log.read_bytes()
                     crashed = b"[crash] the program crashed:" in report
-                    if not crashed and now - start < 3600 and now - last_change < 240:
+                    if not crashed and looks < LOOKS and still < STILL:
                         prefix = share(done) if progress else ""
                         detail = f", {ready} cache files, {objects} object files"
                         print(f"{prefix}{setup_phase(report)} ({int(now - start)}s{detail})", flush=True)
