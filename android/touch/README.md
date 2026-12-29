@@ -41,7 +41,8 @@ is at the lower left with the handbrake and reverse above it, MENU and look back
 top right. In narrow strips the buttons become smaller, never the pedals. Without strips (less than 54 of the 360 units of the height beside the picture) the pedals stay at the lower edges,
 the gears beside the accelerator and the handbrake beside the brake.
 
-With **drag** and **buttons** the left thumb steers already, so these keep the older places until the owner has decided. `brake = left` in `touch.txt` turns the proposal on: a
+With **drag** and **buttons** the left thumb steers already, so these keep the older places: the owner decided on 29 December 2026 that the brake goes
+to the left for tilt only. `brake = left` in `touch.txt` still turns the other layout on for whoever wants it: a
 thumb on the brake goes on steering as it moves sideways, or, with buttons, the brake lies on top of the two arrows and a thumb on their shared edge presses both. The handbrake and
 reverse are on the right then.
 
