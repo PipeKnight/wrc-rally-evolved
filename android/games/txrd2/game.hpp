@@ -13,7 +13,7 @@ inline constexpr Program programs[] = {
 };
 inline constexpr char tried[] = "SLUS-21394";
 inline constexpr const char *files[] = {"BUILD.DAT", "BUILD.TOC", "MOV/MV0/00_OP.PSS"};
-inline constexpr std::array<Switch, 0> switches{};
+inline constexpr Switch switches[] = {{"PS2_FRAME_DROP_BEHIND", "1"}};      // the chip needs about 24 ms for a race picture: leave one out as soon as the drawing is late
 #ifdef ORDERED_RENDERER
 inline constexpr auto drawing = ordered_strip::TourStack;
 #endif
