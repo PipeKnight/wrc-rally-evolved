@@ -10,6 +10,8 @@ The progress of the setup moves while it downloads and compiles, and says what i
 
 The setup compiles with as many jobs as the processor has threads, at most eight, and with one job for every 2 GB of memory. Before, it always took eight.
 
+On some Windows PCs the game didn't start from RecompLauncher ("The request is not supported"). It does now.
+
 Without a working sound driver the game starts without sound and keeps its normal speed. Before, it closed at once.
 
 On Linux with an NVIDIA card, uploads to the card can become extremely slow. 1.0.1 already found a way around that for large uploads. Now the textures have it too.

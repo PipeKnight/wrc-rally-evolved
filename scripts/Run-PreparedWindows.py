@@ -328,7 +328,8 @@ def launch(args, disc, backend, identity, slot):
     if not args.Headless:
         fetch_shader_compiler(backend, runner)
     with stderr_path.open("wb") as errors, (logs / f"runner-{stamp}.stdout.log").open("wb") as output:
-        status = subprocess.run(command, cwd=player, env=env, stdout=output, stderr=errors,
+        # Without a named input Python duplicates the one of the launcher, and Windows can refuse that (WinError 50 or 6).
+        status = subprocess.run(command, cwd=player, env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=errors,
                                 creationflags=subprocess.CREATE_NO_WINDOW, check=False).returncode
     report_video(stderr_path, args.RenderScale)
     if status:
