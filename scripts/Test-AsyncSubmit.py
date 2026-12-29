@@ -30,6 +30,7 @@ def check_launcher(directory, launcher, events, delay):
                     b"[video] render 1x 512x480\n" + events)
     with contextlib.redirect_stdout(io.StringIO()) as output:
         launcher["report_video"](log, "1")
+    assert "sampled-offscreen-submit-ms=4835" in output.getvalue().split(), output.getvalue()
     key = "sampled-submit-present-ms="
     if delay:
         assert key + str(delay) in output.getvalue().split(), output.getvalue()
@@ -75,6 +76,8 @@ def main():
         check_launcher(path, launcher, events.split(b"[present]")[0], 0)
         check_launcher(path, launcher, events.split(b"took 1000 ms")[0], 999)
         check_launcher(path, launcher, events.split(b"took 1308 ms")[0], 1000)
+        check_launcher(path, launcher, events + b"[gpu] async command submission took 501 ms (slow 2)\n"
+                       b"[gpu] async command submission took 9999 ms (slow 3) extra\n", 1308)
         check_launcher(path, launcher, events, 1308)
 
 

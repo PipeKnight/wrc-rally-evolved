@@ -132,6 +132,17 @@ def report_video(log_path, requested):
                             fields[key] = raw.decode("ascii")
                     break
             continue
+        # Offscreen queue stalls can starve the audio queue too. Keep
+        # them separate from swapchain stalls and display recovery.
+        if line.startswith(b"[gpu] async command submission took "):
+            stall = re.fullmatch(
+                rb"\[gpu\] async command submission took ([0-9]{1,9}) ms \(slow [0-9]{1,9}\)", line)
+            if stall:
+                key = "sampled-offscreen-submit-ms"
+                delay = int(stall[1])
+                if delay >= 500 and delay > int(fields.get(key, 0)):
+                    fields[key] = str(delay)
+            continue
         if line.startswith(b"[present]"):
             stall = re.fullmatch(
                 rb"\[present\] (?:getting the next screen picture: status [A-Za-z0-9_]+ after "
