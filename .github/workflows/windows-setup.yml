@@ -1,0 +1,30 @@
+name: Interrupted Windows setup
+
+on:
+  push:
+    branches: [test/windows-setup]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Fetch the published EXE
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/ci/published | Out-Null
+          $release = 'https://github.com/PipeKnight/wrc-rally-evolved/releases/download/v1.0.1'
+          $name = 'WrcRecomp-Windows-x64.exe'
+          foreach ($file in $name, 'SHA256SUMS') { Invoke-WebRequest "$release/$file" -OutFile "build/ci/published/$file" }
+          $sha = (Get-FileHash "build/ci/published/$name").Hash.ToLowerInvariant()
+          if (!(Get-Content build/ci/published/SHA256SUMS | Where-Object { $_ -match "^$sha\s+\*?$([regex]::Escape($name))$" })) { throw 'The published EXE does not match its checksum.' }
+      - name: Close the setup in the middle and start it again
+        shell: powershell
+        run: ./scripts/Test-WindowsSetup.ps1 -PublishedExe (Resolve-Path build/ci/published/WrcRecomp-Windows-x64.exe).Path -Work (Join-Path $env:RUNNER_TEMP 'w')
