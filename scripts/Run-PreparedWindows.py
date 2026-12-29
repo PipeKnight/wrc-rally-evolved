@@ -18,7 +18,7 @@ from pathlib import Path
 
 
 BACKEND_REVISION = "157e1781de61c1b338986a8f6350024838c048f1"
-RUNNER_REVISION = "gs-native32-44"
+RUNNER_REVISION = "gs-native32-45"
 BACKEND_ARCHIVE = "4548f2b3354bb7cd10a42e93b1769ac4d21f69a1f22037f41a8b12a3c146dc4e"  # SHA-256 of the pinned sources
 PATCHES = Path(__file__).resolve().parents[1] / "patches"
 PREPARE_FIRST = "Run --prepare with this disc before using --direct."

@@ -129,6 +129,7 @@ jobs:
           python3 -B scripts/test_linux_tools.py
           python3 -B scripts/test_backend_name.py
           python3 -B scripts/test_warm_card.py
+          RECOMP_BACKEND_ARCHIVE=$PWD/build/ci/backend.zip python3 -B scripts/test_setup_steps.py
       - name: Build and verify the AppImage and tarball
         shell: bash
         run: bash scripts/Package-Linux.sh build/ci/backend.zip build/ci/release build/ci/appimagetool build/ci/runtime-x86_64

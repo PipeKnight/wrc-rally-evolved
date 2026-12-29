@@ -20,6 +20,7 @@ function Add-VectorPrograms {
     if ($LASTEXITCODE -ne 3) { return }
     if ($Progress) { Write-Host 'progress 0.60 Compiling the vector programs' }
     $before = [IO.File]::ReadAllBytes($Runner)
+    if ($env:PS2_PROGRESS) { $env:PS2_PROGRESS_SPAN = '60 14' }
     Push-Location -LiteralPath $Backend
     try {
         & $Bash scripts/port.sh $Game $Disc.Replace('\', '/') --native-only --no-explore 2>&1 | ForEach-Object { Write-Host $_.ToString() }
