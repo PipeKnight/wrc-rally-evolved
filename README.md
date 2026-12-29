@@ -2,6 +2,8 @@
 
 ## Changes in v1.0.2
 
+On Windows, if Direct3D 12 falls back to the older FXC shader compiler, startup now skips shaders for unused resolutions. The first manual switch to a different scale can take longer. Auto keeps its fast return to 1×. DXC, Vulkan and Metal keep their existing behavior.
+
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.2)
 
 A setup that was closed at the wrong moment works again. If 1.0.1 or an older version was closed while it unpacked the graphics library, half a file stayed behind and every later start of the setup failed. Now the setup unpacks each download aside and puts it in place only when it is complete. If you are stuck there, this version starts with a new folder, so nothing has to be deleted by hand.

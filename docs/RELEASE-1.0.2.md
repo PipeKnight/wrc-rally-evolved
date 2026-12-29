@@ -1,3 +1,5 @@
+On Windows, if Direct3D 12 falls back to the older FXC shader compiler, startup now skips shaders for unused resolutions. The first manual switch to a different scale can take longer. Auto keeps its fast return to 1×. DXC, Vulkan and Metal keep their existing behavior.
+
 This version repairs a setup that could get stuck for good.
 
 - **A closed setup works again.** If setup was closed at the wrong moment, while it unpacked the graphics library, half a file stayed behind, and every later start of the setup failed. Now each download is put in place only when it is complete. **If you are stuck there, just start this version.** You do not have to delete anything.
