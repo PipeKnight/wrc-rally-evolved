@@ -36,6 +36,12 @@ inline Edition edition(const std::string &config, std::string file) {
     found.pal = mode == "PAL" || (mode != "NTSC" && (file.rfind("SLES", 0) == 0 || file.rfind("SCES", 0) == 0));
     return found;
 }
+// A disc that starts a selector says in SYSTEM.CNF what the selector is. The game behind it has its own number, and the field rate follows that.
+inline Edition behind(Edition disc, const std::string &serial) {
+    disc.serial = serial;
+    disc.pal = serial.rfind("SLES", 0) == 0 || serial.rfind("SCES", 0) == 0;
+    return disc;
+}
 // The row of `programs` with this SHA-256, or nullptr.
 template <class Program, std::size_t N> const Program *find(const Program (&programs)[N], const std::string &sha256) {
     for (const auto &p : programs) if (sha256 == p.sha256) return &p;

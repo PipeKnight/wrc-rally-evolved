@@ -6,9 +6,9 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 
 | Game | Folder | State on 28 December 2026 |
 |---|---|---|
-| Tokyo Xtreme Racer Zero | [`games/txrz`](../games/txrz) | on the phone, 28 December 2026: 20 minutes on the motorway at 100.0 %, no sound gap, 36 of 69,238 pictures left out. 29 December: every touch button, a save that is still there after a restart |
-| Wangan Midnight | [`games/wangan`](../games/wangan) | on the phone, 28 December 2026: 12 minutes of races at 100.0 %, no sound gap, 58 of 42,439 pictures left out. 29 December: every touch button, a save that is still there after a restart |
-| Rumble Racing | [`games/rumble`](../games/rumble) | on the phone, 29 December 2026: five minutes of a race with eight cars, driven by the autopilot, at 99.8 to 100.3 %, 7 short sound gaps in it, 45 % of the pictures of the whole run left out, which is too many for a release. Every touch button, a save that is still there after a restart. Not tried: a race to its end, the two item buttons with an item |
+| Tokyo Xtreme Racer Zero | [`games/txrz`](../games/txrz) | on the phone, 28 December 2026: 20 minutes on the motorway at 100.0 %, no sound gap, 36 of 69,238 pictures left out. 29 December: all touch buttons pressed and a save kept after a restart, see [the notes](phone-2026-12-29.md) |
+| Wangan Midnight | [`games/wangan`](../games/wangan) | on the phone, 28 December 2026: 12 minutes of races at 100.0 %, no sound gap, 58 of 42,439 pictures left out. 29 December: all touch buttons pressed and a save kept after a restart, see [the notes](phone-2026-12-29.md) |
+| Rumble Racing | [`games/rumble`](../games/rumble) | on the phone, 29 December 2026: five minutes of a race with eight cars, driven by the autopilot, at 99.8 to 100.3 %, 7 short sound gaps in it, 45 % of the pictures of the whole run left out, which is too many for a release. All touch buttons pressed and a save kept after a restart, see [the notes](phone-2026-12-29.md). Not tried: a race to its end, the two item buttons with an item |
 
 **Nothing here is published.** An APK with `--translations` holds compiled code of the game. Only TOCA 2 and TOCA 3 have the owner's permission for that.
 
@@ -31,7 +31,7 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 
 | Entry | Meaning |
 |---|---|
-| `programs` | One row for each boot program: its SHA-256 and its translation. A row with a file name is a selector: the app goes on with that file |
+| `programs` | One row for each boot program: its SHA-256 and its translation. A row with a file name is a selector: the app goes on with that file. The last entry is the serial number of the game behind it, where the disc's `SYSTEM.CNF` names another country's field rate |
 | `tried` | The same editions as `discs`, for the refusal of another disc |
 | `files` | Files that only this game's disc has |
 | `switches` | Switches of the runtime |

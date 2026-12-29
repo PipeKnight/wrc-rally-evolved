@@ -258,7 +258,7 @@ std::string play(JNIEnv *env, jclass activity, int fd, const std::string &card, 
     auto file = path.substr(path.find_last_of("\\/:") + 1);
     file.resize(file.find(';') == std::string::npos ? file.size() : file.find(';'));
     const auto config = mobile::contents("SYSTEM.CNF", 65536);
-    const auto edition = mobile::edition(std::string(config.begin(), config.end()), file);
+    auto edition = mobile::edition(std::string(config.begin(), config.end()), file);
     const bool complete = mobile::complete(mobile::files);
     // The boot program alone decides: discs of several countries hold the same one under different names.
     const mobile::Program *program = nullptr;
@@ -272,6 +272,7 @@ std::string play(JNIEnv *env, jclass activity, int fd, const std::string &card, 
         if (!program) return mobile::refusal(edition, sha256, mobile::tried, complete);
 #endif
         if (!program->starts) break;
+        if (program->serial) edition = mobile::behind(edition, program->serial);
         if (selectors == 2) return "Cannot find the game behind the disc's selector.";
         file = russian && program->russian && mobile::present(program->russian) ? program->russian : program->starts;
         elf = mobile::contents(file.c_str(), 32u << 20);

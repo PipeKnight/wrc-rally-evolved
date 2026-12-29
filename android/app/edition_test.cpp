@@ -21,6 +21,10 @@ int main() {
     check(edition("", "A\xff\n.B").serial == "A??.B", "bytes that are no letters");
     check(edition(std::string("VER = \x01\xff<b>\n") + std::string(70000, 'A'), std::string(500, 'x')).serial.size() == 32, "rubbish");
     check(edition("VER = 12345678901234567890\n", "a").version.size() == 16, "a long version");
+    const auto loader = edition("BOOT2=cdrom0:\\LOADER.00;1\r\nVER=1.00\r\nVMODE=PAL\r\n", "LOADER.00");
+    const auto game = mobile::behind(loader, "SLUS-21394");
+    check(loader.pal && !game.pal && game.serial == "SLUS-21394" && game.version == "1.00", "an American game behind a selector");
+    check(mobile::behind(usa, "SLES-50115").pal, "a European game behind a selector");
     struct Row { const char *sha256; int n; };
     static constexpr Row rows[] = {{"aa", 1}, {"bb", 2}};
     check(mobile::find(rows, "aa")->n == 1 && mobile::find(rows, "bb")->n == 2, "each program finds its own row");

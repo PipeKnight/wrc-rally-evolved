@@ -6,6 +6,7 @@ inputs=()
 if [[ -n $translations ]]; then inputs=(--translations "$translations"); fi
 if [[ -n ${game:-} ]]; then inputs+=(--game "$game"); fi       # ../app
 python3 -B "$renderer/interactive/prepare.py" "$work" "$archive" "${inputs[@]}"
+if [[ -n ${LOOK:-} ]]; then python3 "$LOOK" "$ordered/gpu.cpp"; fi      # a script that changes the prepared renderer, only to look inside a test build
 units=("$ordered/gs.cpp" "$ordered/gpu.cpp" "$runtime/src/gs/gpu/tiles.cpp" "$runtime/src/gs/queue.cpp")
 if [[ $archive != RD2 ]]; then units+=("$runtime/src/vif.cpp" "$runtime/src/gs/gif.cpp"); fi      # picture_skip.hpp, vector-thread.patch
 if [[ -n $translations ]]; then
