@@ -327,7 +327,7 @@ def launch(args, disc, backend, identity, slot):
         stderr_path = logs / f"runner-{stamp}.stderr.log"
         print(f"Runner log: logs/{stderr_path.name}", flush=True)
         with stderr_path.open("wb") as errors, (logs / f"runner-{stamp}.stdout.log").open("wb") as output:
-            status = subprocess.run(command, cwd=player, env=env, stdout=output, stderr=errors,
+            status = subprocess.run(command, stdin=subprocess.DEVNULL, cwd=player, env=env, stdout=output, stderr=errors,
                                     creationflags=subprocess.CREATE_NO_WINDOW, check=False).returncode
         if attempt or status & 0xffffffff != 0xc0000005 or env.get("PS2_GPU_BACKEND"):
             break

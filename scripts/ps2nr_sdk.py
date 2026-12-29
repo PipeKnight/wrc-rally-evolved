@@ -27,7 +27,7 @@ def obtain(path):
     if not (src / ".git").exists():
         raise RuntimeError("Clone PipeKnight/ps2nr beside the game or set PIPEKNIGHT_PS2_SOURCE")
     # Execute the pinned exporter even when the working tree is ahead.
-    code = subprocess.check_output(["git", "-C", src, "show", REV + ":scripts/export_backend.py"])
+    code = subprocess.check_output(["git", "-C", src, "show", REV + ":scripts/export_backend.py"], stdin=subprocess.DEVNULL)
     subprocess.run([sys.executable, "-I", "-c",
                     "__file__='scripts/export_backend.py';exec(compile(" + repr(code) +
                     ",__file__,'exec'))", GAME, REV, path, "--sha256", SHA256], cwd=src, check=True)

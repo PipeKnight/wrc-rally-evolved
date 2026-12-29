@@ -46,7 +46,7 @@ def run_bounded(command, limit, **options):
             return process.wait(limit)
         except subprocess.TimeoutExpired:
             if windows:
-                subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"), "/PID", str(process.pid), "/T", "/F"],
+                subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"), "/PID", str(process.pid), "/T", "/F"], stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW, check=False)
             else:
                 os.killpg(process.pid, signal.SIGKILL)
