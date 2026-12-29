@@ -32,6 +32,10 @@ on a busy machine with an NVIDIA card under Vulkan:
 
 Not covered: the real fault of the slow uploads, which was only imitated, and textures much slower than the imitated ones.
 
+**No sound driver.** One `SDL_Init` for picture, sound and controllers failed as a whole, so without a usable sound driver the game closed at once (seen with 1.0.1's code: a driver
+name that SDL does not know, and ALSA where there is none). `patches/speed-54-sound-driver.patch` and `speed-55-silent-clock.patch` come from WRC 3 Recomp: the game starts without
+sound and keeps its speed. The package check compiles and runs their two small tests.
+
 ## 28 December 2026 · Version 1.0.1
 
 A player on Windows waited minutes behind a black window with 1.0.0. The game built the shaders of four resolutions before its first picture. Under

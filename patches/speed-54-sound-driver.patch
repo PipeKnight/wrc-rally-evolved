@@ -1,0 +1,107 @@
+Start without sound when the computer has no usable sound driver
+
+One SDL_Init for picture, sound and controllers failed as a whole, so the game closed at once. Now only a missing picture is an error.
+From this author's WRC 3 Recomp (sound-driver.patch), the same code; only the lines around it are this game's.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 35027b2..bedc7b8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -834,5 +834,9 @@ if(PS2_GENERATED)
+         target_compile_definitions(ps2padtest PRIVATE TT_PAD_TEST)
+         target_include_directories(ps2padtest PRIVATE runtime/src)
+         target_link_libraries(ps2padtest PRIVATE ps2runtime SDL2::SDL2)
++        # the start without a usable sound driver (no game data, no display): cmake --build build --target ps2startsdltest
++        add_executable(ps2startsdltest EXCLUDE_FROM_ALL tests/start_sdl.cpp)
++        target_include_directories(ps2startsdltest PRIVATE host)
++        target_link_libraries(ps2startsdltest PRIVATE SDL2::SDL2)
+     endif()
+ endif()
+diff --git a/host/start_sdl.hpp b/host/start_sdl.hpp
+new file mode 100644
+index 0000000..162674b
+--- /dev/null
++++ b/host/start_sdl.hpp
+@@ -0,0 +1,19 @@
++#pragma once
++#include <SDL.h>
++#include <cstdio>
++
++// SDL's picture, sound and controllers, in the order of a single SDL_Init. Only a missing picture is an error. Without a usable sound driver
++// (no sound system, or an SDL_AUDIODRIVER this SDL does not know) a single SDL_Init fails as a whole; here the game starts without sound.
++inline bool start_sdl() {
++    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
++        std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
++        return false;
++    }
++    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) std::fprintf(stderr, "[audio] no sound driver, going on without sound: %s\n", SDL_GetError());
++    if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
++        std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
++        SDL_Quit();
++        return false;
++    }
++    return true;
++}
+diff --git a/host/window.cpp b/host/window.cpp
+index 42f346d..865bb13 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -16,6 +16,7 @@
+ #include <SDL.h>
+ #include "ra_ui.hpp"
+ #include <SDL_syswm.h>
++#include "start_sdl.hpp"
+ #ifdef __APPLE__
+ #include <SDL_metal.h>
+ #include <mach/mach.h>
+@@ -2434,10 +2435,7 @@ bool open_window(bool fullscreen) {
+     g_beep_on = no_beep.empty() || no_beep == "0";
+     g_pad_log = !pad_log.empty() && pad_log != "0";
+     if (!script.empty()) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
+-        std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
+-        return false;
+-    }
++    if (!start_sdl()) return false;
+     // button layouts for pads SDL does not know by itself: a gamecontrollerdb.txt next to ps2run (SDL_GAMECONTROLLERCONFIG_FILE
+     // and SDL_GAMECONTROLLERCONFIG work too)
+     if (char *base = SDL_GetBasePath()) {
+diff --git a/tests/start_sdl.cpp b/tests/start_sdl.cpp
+new file mode 100644
+index 0000000..1b8fc89
+--- /dev/null
++++ b/tests/start_sdl.cpp
+@@ -0,0 +1,33 @@
++// The program starts without a usable sound driver, and still refuses to start without a picture (no game data, no display needed).
++#define SDL_MAIN_HANDLED
++#include "start_sdl.hpp"
++#include <cstdio>
++
++static int g_failed = 0;
++static void expect(bool good, const char *what) {
++    std::printf("%s %s\n", good ? "ok  " : "FAIL", what);
++    g_failed += !good;
++}
++
++int main() {
++    SDL_SetMainReady();
++    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
++    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
++    expect(start_sdl() && SDL_WasInit(SDL_INIT_VIDEO) && SDL_WasInit(SDL_INIT_AUDIO) && SDL_WasInit(SDL_INIT_GAMECONTROLLER), "picture, sound and controllers start");
++    SDL_Quit();
++
++    SDL_setenv("SDL_AUDIODRIVER", "no-such-driver", 1);
++    expect(start_sdl(), "an unknown sound driver does not stop the start");
++    expect(SDL_WasInit(SDL_INIT_VIDEO) && SDL_WasInit(SDL_INIT_GAMECONTROLLER) && !SDL_WasInit(SDL_INIT_AUDIO), "picture and controllers work without it");
++    SDL_AudioSpec want{}, have{};
++    want.freq = 48000, want.format = AUDIO_S16SYS, want.channels = 2, want.samples = 1024;
++    want.callback = [](void *, Uint8 *, int) {};
++    expect(SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0) == 0, "then no sound device opens, which the window already handles");
++    SDL_Quit();
++
++    SDL_setenv("SDL_VIDEODRIVER", "no-such-driver", 1);
++    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
++    expect(!start_sdl(), "an unknown picture driver is still an error");
++    SDL_Quit();
++    return g_failed != 0;
++}

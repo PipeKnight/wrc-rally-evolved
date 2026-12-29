@@ -109,6 +109,19 @@ class SetupStepTests(unittest.TestCase):
         self.assertIn("then 28 30", self.bash(run, PS2_PROGRESS="1", PS2_PROGRESS_SPAN="28 30", STEPS="0", CODE="0").stdout)
         self.assertIn("stopped", self.bash(run, PS2_PROGRESS="1", STEPS="62", CODE="1").stdout)
 
+    def small_test(self, source, *flags):
+        subprocess.run(["c++", "-std=c++20", "-Ihost", f"tests/{source}.cpp", "-o", source, *flags], cwd=self.root, check=True)
+        done = subprocess.run([f"./{source}"], cwd=self.root, capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("FAIL", done.stdout)
+
+    def test_the_clock_without_a_sound_device(self):
+        self.small_test("frame_clock")
+
+    @unittest.skipUnless(shutil.which("sdl2-config"), "needs SDL2's headers")
+    def test_the_start_without_a_sound_driver(self):
+        self.small_test("start_sdl", *subprocess.run(["sdl2-config", "--cflags", "--libs"], check=True, capture_output=True, text=True).stdout.split())
+
 
 if __name__ == "__main__":
     unittest.main()
