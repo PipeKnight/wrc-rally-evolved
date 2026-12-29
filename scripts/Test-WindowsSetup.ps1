@@ -227,8 +227,8 @@ $env:PS2_PROGRESS = '1'
 $env:PS2_KEEP_DOWNLOADS = '1'
 Test-NextStart 'this version' 'after the update of a stuck player' $new $true
 if ($stuck) {
-    # The same scripts in the folder with the half library.
-    foreach ($file in 'fetch_lib.sh', 'fetch_wgpu.sh', 'fetch_sdl2.sh', 'fetch_dxc.sh', 'setup.sh') { [IO.File]::Copy((Join-Path $new "scripts\$file"), (Join-Path $old "scripts\$file"), $true) }
+    # The same scripts in the folder with the half library. No player gets there: each version makes a folder of its own and names it when it is complete.
+    foreach ($file in 'fetch_lib.sh', 'fetch_wgpu.sh', 'fetch_sdl2.sh', 'fetch_dxc.sh', 'setup.sh', 'setup_progress.sh') { [IO.File]::Copy((Join-Path $new "scripts\$file"), (Join-Path $old "scripts\$file"), $true) }
     Test-NextStart 'this version' 'in the folder with half a library' $old $true
 }
 
@@ -258,10 +258,13 @@ $lines = @($tools.Text -split "`r?`n" | Where-Object { $_ -match '^progress 0\.\
 $places = @($lines | ForEach-Object { [double]::Parse($_.Substring(9, 4), [Globalization.CultureInfo]::InvariantCulture) })
 $back = @(for ($i = 1; $i -lt $places.Count; $i++) { if ($places[$i] -lt $places[$i - 1]) { $lines[$i] } })
 $inside = @($lines | Where-Object { $_ -match ', \d+ %$' })
-Note 'this version' 'progress of the build tools' "$($lines.Count) lines, $($inside.Count) of them inside a download, from $($places[0]) to $($places[-1]), $($back.Count) steps back"
+# How many lines come from inside a download depends on its speed. Each tool has one line at its start.
+$starts = @($lines | Where-Object { $_ -match 'Downloading and unpacking build tool (\d+) of (\d+): ' } | ForEach-Object { "$($Matches[1])/$($Matches[2])" })
+$expected = @(1..6 | ForEach-Object { "$_/6" })
+Note 'this version' 'progress of the build tools' "$($starts.Count) of 6 tools have their line, $($inside.Count) lines inside a download, from $($places[0]) to $($places[-1]), $($back.Count) steps back"
 $lines | Select-Object -First 40 | ForEach-Object { Write-Host $_ }
 if ($tools.Code) { Write-Host 'The installer stopped:'; $tools.Text -split "`r?`n" | Select-Object -Last 12 | ForEach-Object { Write-Host $_ } }
-if ($inside.Count -lt 10 -or $back.Count) { $faults.Add('progress of the build tools') }
+if (($starts -join ' ') -ne ($expected -join ' ') -or !$inside.Count -or $back.Count) { $faults.Add('progress of the build tools') }
 
 if (!$faults.Count) { Write-Table }
 if ($faults.Count) { throw "FAILED: $($faults -join '; ')" }
