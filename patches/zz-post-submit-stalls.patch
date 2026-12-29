@@ -1,0 +1,56 @@
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -3659,4 +3659,24 @@
+ 
+ namespace post {
++// The window thread only measures the handoff for an asynchronous job.
++// Measure the worker's calls here, excluding uploads and resource teardown.
++// Only jobs owning a surface view can trigger display recovery on relaunch.
++void note_async_submit(bool surface, double submit_ms, double present_ms) {
++    const double ms = submit_ms + present_ms;
++    if (!(ms > 500.0)) return;
++    // One writer. A burst of shorter warnings must not hide a later stall.
++    static unsigned counts[2][2] = {};
++    const auto whole = static_cast<unsigned>(std::min(ms, 999999999.0));
++    const unsigned n = ++counts[surface][whole >= 1000];
++    if (n > 20 && n % 100 != 0) return;
++    if (surface) {
++        std::fprintf(stderr, "[present] submitting and presenting a picture took %u ms (slow %u)\n"
++                             "[present] async submit %.1f ms, present %.1f ms\n",
++                     whole, n, submit_ms, present_ms);
++    } else {
++        std::fprintf(stderr, "[gpu] async command submission took %u ms (slow %u)\n", whole, n);
++    }
++}
++
+ // The calls submit() makes after recording, in the same order (upload_data, the parameter records, finish, submit, the timestamps' map,
+ // the poll; then present()'s present and releases).
+@@ -3696,4 +3716,5 @@
+         }
+     }
++    const auto submit_start = std::chrono::steady_clock::now();
+     WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(j.enc, nullptr);
+     if (copies) {
+@@ -3705,4 +3726,5 @@
+         wgpuQueueSubmit(g_queue, 1, &cmd);
+     }
++    const auto submit_end = std::chrono::steady_clock::now();
+     wgpuCommandBufferRelease(cmd);
+     wgpuCommandEncoderRelease(j.enc);
+@@ -3714,9 +3736,16 @@
+     }
+     wgpuDevicePoll(g_device, false, nullptr);
++    using SubmitMillis = std::chrono::duration<double, std::milli>;
++    const double submit_ms = SubmitMillis(submit_end - submit_start).count();
++    const bool surface = j.view != nullptr;
++    double present_ms = 0;
+     if (j.view) {
++        const auto present_start = std::chrono::steady_clock::now();
+         if (wgpuSurfacePresent(g_surface) == WGPUStatus_Success) ps2::startup::presented("WebGPU");
++        present_ms = SubmitMillis(std::chrono::steady_clock::now() - present_start).count();
+         wgpuTextureViewRelease(j.view);
+         wgpuTextureRelease(j.texture);
+     }
++    note_async_submit(surface, submit_ms, present_ms);
+     j.enc = nullptr;
+     j.view = nullptr;
