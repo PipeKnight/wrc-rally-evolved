@@ -39,10 +39,21 @@ In the menus, Enter chooses and Esc goes back. This is the standard layout of th
 
 ### What I tested
 
+I tested with programs that press the buttons. **I have not played this version by hand.**
+
 - **The closed setup, on Linux with the real disc:** I ended setup in the middle of unpacking, with 1.0.1 and with this version. 1.0.1 stayed stuck, this version went on. An update over a stuck 1.0.1 works as well.
+- **The closed setup, on Windows:** on a Windows machine at GitHub I ended the download and unpacking of the libraries at eight different moments. Each time the next start put it right. That was without a disc; the whole setup and the game did not run there.
+- **The start from RecompLauncher on Windows:** a small program stood in for the game. Without the correction it failed with "The request is not supported", with it the program ran. I have not tried the whole way from RecompLauncher into the game.
+- **No sound driver, on Linux:** the game starts and drives without sound, at normal speed and with the same picture.
+- **A whole setup** from an empty folder on Linux, with the real disc.
+- Three minutes on a stage in Spain look and sound the same as in 1.0.1. My test program is a poor driver: the car drove for about 20 seconds and then stood against the rocks.
+- A changed option is saved to the memory card and loads again after a restart.
+- An update from 1.0.1 keeps the memory card, changed keys and a quick save.
+- Every setting in RecompLauncher's list starts, on Linux with an NVIDIA card.
 
 ### Known limits
 
+- On a slow computer one large step of the setup can still take a few minutes, and the progress stands still for that time.
 - Not tried: the game on a real Windows PC with this version, a Mac, a Steam Deck, AMD and Intel graphics cards.
 - The other limits are those of [1.0.1](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.1).
 

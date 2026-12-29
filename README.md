@@ -10,6 +10,10 @@ skip the historical patch series. Original PS2 runtime by exoteric33 and contrib
 adapted for this game by PipeKnight. Earlier release and gameplay notes refer to their
 respective builds.
 
+## After v1.0.2, not released yet
+
+On Windows, if Direct3D 12 falls back to the older FXC shader compiler, startup now skips shaders for unused resolutions. The first manual switch to a different scale can take longer. Auto keeps its fast return to 1×. DXC, Vulkan and Metal keep their existing behavior.
+
 ## Changes in v1.0.2
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.2)

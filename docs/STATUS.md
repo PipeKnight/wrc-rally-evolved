@@ -2,6 +2,20 @@
 
 Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slow-stages.md).
 
+## 29 December 2026 · 1.0.2 published, and the check of its files
+
+1.0.2 is out since 29 December, built from `87e7767`. The change for the old FXC shader compiler came after it and is not in it. Before the release, the finished files went through a full check on Linux with the
+real disc. No fault was found.
+
+- **Files.** The Linux packages hold the same files as a build made separately from the same commit. The patches out of the EXE give the same sources as those of the Linux setup. The disc check takes the real disc and refuses the one of WRC 4.
+- **Setup.** A whole setup from an empty folder took 948 s on a busy machine, then two starts. A setup closed while it unpacked the graphics library built the game at the next start, and so did an update over a 1.0.1 stuck at that point.
+- **Update over 1.0.1.** Memory card, changed keys, wheel file and quick save stay the same byte for byte, the old build is removed and nothing is translated again. A quick save made while driving with 1.0.1 loads in both versions with the same pictures.
+- **Same picture and sound as 1.0.1.** Three minutes in Spain: 90 of 90 pictures and every byte of the game's sound. The car drove for about 20 seconds and then stood against the rocks. From power-on through the menus into a stage in Great Britain, with an option
+  changed and saved: 84 of 84 pictures, the sound and the written memory card. A new start loads the option.
+- **On an NVIDIA card.** Every setting in RecompLauncher's list starts, and a short drive with the wide camera and with 4:3 looks right. The first start takes as long as in 1.0.1.
+
+Not covered: the game on a real Windows PC, the way from RecompLauncher through the EXE into the game, a start on a Mac, AMD and Intel graphics, the French disc, and the test by hand.
+
 ## 29 December 2026 · Version 1.0.2
 
 **A setup closed while it unpacks.** The backend's scripts took a half-unpacked wgpu-native for complete. The published Linux package of 1.0.1 was killed with everything it had

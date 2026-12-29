@@ -370,7 +370,7 @@ index 5b71fb2..e9d47f7 100644
          os::env("PS2_PREWARM_STANDARD") != "0" && warm != "0";
 +    const bool later = os::env("PS2_PREWARM_STANDARD") != "1";
 +    std::vector<unsigned> rest;
-     if ((regular || warm == "1" || (warm.empty() && g_scale >= 6)) && !hw::enabled() && !g_bench.configured &&
+     if ((warm == "1" || ((!g_dx12_compiler || std::strcmp(g_dx12_compiler, "FXC") != 0) && (regular || (warm.empty() && g_scale >= 6)))) && !hw::enabled() && !g_bench.configured &&
          os::env("PS2_GS_SHADER").empty() && os::env("PS2_AUTO_SCALE") != "1") {
          WGPULimits limits = WGPU_LIMITS_INIT;
 @@ -5716,6 +5781,10 @@ bool init(Mode m) {
