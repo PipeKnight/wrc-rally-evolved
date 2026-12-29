@@ -177,8 +177,8 @@ def run_bounded(command, work, env, log, progress=False):
                         try:
                             subprocess.run(
                                 [str(Path(os.environ["SystemRoot"]) / "System32" / "taskkill.exe"),
-                                 "/PID", str(process.pid), "/T", "/F"], stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 "/PID", str(process.pid), "/T", "/F"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 creationflags=subprocess.CREATE_NO_WINDOW, check=False, timeout=15,
                             )
                         finally:

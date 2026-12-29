@@ -3,6 +3,8 @@ This version repairs a setup that could get stuck for good.
 - **A closed setup works again.** If setup was closed at the wrong moment, while it unpacked the graphics library, half a file stayed behind, and every later start of the setup failed. Now each download is put in place only when it is complete. **If you are stuck there, just start this version.** You do not have to delete anything.
 - **The progress moves.** Setup now shows each download and each step of the compiler. Before, the bar could stand still for minutes, and it was hard to tell whether anything still happened.
 - **Easier on small computers.** Setup compiles with as many jobs as your processor has threads and your memory can hold, at most eight. Before, it always took eight.
+- **Starts from RecompLauncher.** On some Windows PCs the game didn't start from RecompLauncher ("The request is not supported"). It does now.
+- **Starts without sound.** If your computer has no working sound driver, the game now starts without sound and keeps its normal speed. Before, it closed at once.
 - **Linux with an NVIDIA card:** when uploads to the card become extremely slow, the game now sends the textures another way too. 1.0.1 did that only for the large uploads.
 
 The game itself is the same as in 1.0.1.

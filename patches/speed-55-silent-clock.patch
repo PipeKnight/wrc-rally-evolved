@@ -1,0 +1,115 @@
+Keep the right speed without a sound device
+
+The clock that paces the game without sound dropped the rest of each wait and ran unevenly. Nothing changes where a sound device sets the pace.
+From this author's WRC 3 Recomp (silent-clock.patch), the same code; only the lines around it are this game's.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index bedc7b8..7b31432 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -736,6 +736,9 @@ if(NOT EMSCRIPTEN)
+     endif()
+     # when uploads have become too slow for the usual way, no game data and no card: ninja ps2uploadtest
+     add_executable(ps2uploadtest EXCLUDE_FROM_ALL tests/slow_uploads.cpp)
++    # the speed of the game without a sound device (no game data): cmake --build build --target ps2frameclocktest
++    add_executable(ps2frameclocktest EXCLUDE_FROM_ALL tests/frame_clock.cpp)
++    target_include_directories(ps2frameclocktest PRIVATE host)
+     # QFSRV (mmi.hpp) equals the byte-buffer form it replaced for every shift amount, also written over its inputs, no game needed: ninja ps2mmitest
+     add_executable(ps2mmitest EXCLUDE_FROM_ALL tests/mmi_qfsrv.cpp)
+     target_link_libraries(ps2mmitest PRIVATE ps2runtime)
+diff --git a/host/frame_clock.hpp b/host/frame_clock.hpp
+new file mode 100644
+index 0000000..37afd80
+--- /dev/null
++++ b/host/frame_clock.hpp
+@@ -0,0 +1,14 @@
++#pragma once
++#include <cstdint>
++
++// The game's clock when no sound device sets the pace. `last` is when the previous picture was due. True: wait until `last`, which is now the
++// time this picture is due. False: more than two pictures late (a load, a hold), so count again from now rather than rush to catch up.
++// A picture can be ready before the previous one was due (the wait ended early); it then waits longer and no wait is ever left out.
++inline bool next_picture_due(std::uint64_t &last, std::uint64_t now, std::uint64_t period) {
++    if (last && now < last + 2 * period) {
++        last += period;
++        return true;
++    }
++    last = now;
++    return false;
++}
+diff --git a/host/window.cpp b/host/window.cpp
+index 865bb13..4b88b43 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -16,6 +16,7 @@
+ #include <SDL.h>
+ #include "ra_ui.hpp"
+ #include <SDL_syswm.h>
++#include "frame_clock.hpp"
+ #include "start_sdl.hpp"
+ #ifdef __APPLE__
+ #include <SDL_metal.h>
+@@ -1957,12 +1958,7 @@ void pace() {
+     const std::uint64_t frequency = SDL_GetPerformanceFrequency();
+     const std::uint64_t period = frequency / (ps2::g_options.pal ? 50 : 60);
+     const std::uint64_t now = SDL_GetPerformanceCounter();
+-    if (g_last && now - g_last < period) {
+-        SDL_Delay(static_cast<Uint32>((period - (now - g_last)) * 1000 / frequency));
+-        g_last += period;
+-    } else {
+-        g_last = now;
+-    }
++    if (next_picture_due(g_last, now, period)) wait_until(g_last);
+ }
+ 
+ double process_cpu_seconds() {
+diff --git a/tests/frame_clock.cpp b/tests/frame_clock.cpp
+new file mode 100644
+index 0000000..8dc616e
+--- /dev/null
++++ b/tests/frame_clock.cpp
+@@ -0,0 +1,44 @@
++// The clock used without a sound device keeps the game's speed (no game data, nothing waits: the time is simulated).
++#include "frame_clock.hpp"
++#include <cstdio>
++#include <cstdlib>
++
++static int g_failed = 0;
++static void expect(bool good, const char *what, double value) {
++    std::printf("%s %s (%.3f)\n", good ? "ok  " : "FAIL", what, value);
++    g_failed += !good;
++}
++
++// Pictures a second over 6,000 pictures that take `work` ns, when a wait ends up to `early` ns too soon or up to `late` ns too late.
++static double rate(std::uint64_t work, std::uint64_t early, std::uint64_t late) {
++    const std::uint64_t period = 1000000000 / 60, start = 5000000000;
++    std::uint64_t now = start, last = 0, seed = 1;
++    for (int i = 0; i < 6000; ++i) {
++        now += work;
++        if (next_picture_due(last, now, period)) {
++            seed = seed * 6364136223846793005u + 1442695040888963407u;
++            const std::uint64_t wake = last - early + (seed >> 33) % (early + late + 1);
++            if (now < wake) now = wake;
++        }
++    }
++    return 6000e9 / static_cast<double>(now - start);
++}
++
++int main() {
++    const auto near = [](double a, double b) { return a > b - 0.03 && a < b + 0.03; };
++    double r = rate(300000, 0, 0);
++    expect(near(r, 60), "short pictures, exact waits", r);
++    r = rate(300000, 999999, 0);
++    expect(near(r, 60), "short pictures, waits that end up to 1 ms early", r);
++    r = rate(300000, 0, 3000000);
++    expect(near(r, 60), "short pictures, waits that end up to 3 ms late", r);
++    r = rate(12000000, 999999, 3000000);
++    expect(near(r, 60), "long pictures, both", r);
++    r = rate(25000000, 0, 0);
++    expect(near(r, 40), "a computer that is too slow is not held back", r);
++
++    std::uint64_t last = 1000;
++    expect(!next_picture_due(last, 1000 + 2 * 500, 500) && last == 2000, "two pictures late: counts again from now", static_cast<double>(last));
++    expect(next_picture_due(last, 1900, 500) && last == 2500, "ready before the last one was due: still waits", static_cast<double>(last));
++    return g_failed != 0;
++}

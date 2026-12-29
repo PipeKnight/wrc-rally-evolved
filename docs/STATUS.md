@@ -32,6 +32,17 @@ on a busy machine with an NVIDIA card under Vulkan:
 
 Not covered: the real fault of the slow uploads, which was only imitated, and textures much slower than the imitated ones.
 
+**No sound driver.** One `SDL_Init` for picture, sound and controllers failed as a whole, so without a usable sound driver the game closed at once (seen with 1.0.1's code: a driver
+name that SDL does not know, and ALSA where there is none). `patches/speed-54-sound-driver.patch` and `speed-55-silent-clock.patch` come from WRC 3 Recomp: the game starts without
+sound and keeps its speed. The package check compiles and runs their two small tests.
+Checked with a package of this version: 400 pictures from the start with a sound driver, with an unknown name and without ALSA. Thirty seconds of Spain in a window look and sound the
+same as before the change, with and without a sound driver (30 pictures, the game's sound byte for byte).
+
+**"The request is not supported" on Windows.** A launcher without a console can leave an input handle that Windows refuses to duplicate. Python does that as soon as the output of
+a program is redirected and its input is not named, so the start of the game failed with error 50. Every start names its input now. `scripts/test_input_handle.py` starts a program
+through the game's own start function with such a handle, with and without the correction; it needs Windows and passed
+on GitHub's. A small program stood in for the game there; the whole way from RecompLauncher through the EXE was not tried.
+
 ## 28 December 2026 · Version 1.0.1
 
 A player on Windows waited minutes behind a black window with 1.0.0. The game built the shaders of four resolutions before its first picture. Under
