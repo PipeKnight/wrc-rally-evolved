@@ -16,6 +16,11 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Start the game with an input that Windows refuses to duplicate
+        shell: pwsh
+        run: |
+          python -B scripts/test_input_handle.py -v
+          if ($LASTEXITCODE) { throw 'test_input_handle.py failed.' }
       - name: Fetch the published EXE
         shell: pwsh
         run: |
