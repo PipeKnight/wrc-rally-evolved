@@ -162,7 +162,7 @@ if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; 
             rm -rf -- "${stale%/*}"
         fi
     done
-    PS2_KEEP_DOWNLOADS=1 PS2_PROGRESS=$steps PS2_PROGRESS_SPAN='30 28' "$backend/scripts/port.sh" "$slot" "$disc" --native-only --no-explore </dev/null
+    PS2_KEEP_DOWNLOADS=1 PS2_PROGRESS=$steps PS2_PROGRESS_SPAN='28 30' "$backend/scripts/port.sh" "$slot" "$disc" --native-only --no-explore </dev/null
     [[ -x "$runner" ]] || fail 3 'Native runner build failed.'
     printf '%s' "$runner_revision" >"$ready"
 fi
