@@ -22,7 +22,7 @@ public final class Driver extends Activity implements SurfaceHolder.Callback {
     private static native void state(int mode);
     private static native void screen(Surface surface);
     private static native void input(int buttons, int steer, int left, int right, int brake, int gas);
-    private static final String[] STEERING = {"drag", "tilt", "buttons"};
+    private static final String[] STEERING = {"stick", "tilt", "buttons"};
 
     private static boolean matches(ByteBuffer elf) throws NoSuchAlgorithmException {
         MessageDigest hash = MessageDigest.getInstance("SHA-256");

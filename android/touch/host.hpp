@@ -103,8 +103,8 @@ public:
             if (w.hidden) continue;
             const auto px = [&](float x) { return (x + origin) / scale; };
             const auto len = [&](float v) { return v / scale; };
-            const float row[] = {float(w.kind), float(w.shape), px(w.x), len(w.y), len(w.w), len(w.h), float(w.button),
-                                 float(w.active), w.value, px(w.origin_x), len(w.origin_y), px(w.knob_x), controls.config().opacity};
+            const float row[] = {float(w.kind), float(w.shape), px(w.x), len(w.y), len(w.w), len(w.h), float(w.button), float(w.active), w.value,
+                                 px(w.origin_x), len(w.kind == W::Kind::Stick ? w.knob_y : w.origin_y), px(w.knob_x), controls.config().opacity};
             out.insert(out.end(), std::begin(row), std::end(row));
             labels += w.label + "\n";
         }
@@ -124,6 +124,8 @@ private:
         gt3r::TouchConfig config = gt3r::TouchConfig::load(ini);
         // Accelerator right, brake left where both thumbs are free. Steering with the left thumb: only if the player asks for it, "brake = left".
         if (!ini.get("touch", "brake")) config.apart = config.steering == gt3r::TouchConfig::Steering::Tilt;
+        // The left thumb steers with a stick that stays in its place. "stick = off": the older way, dragging from wherever the thumb comes down.
+        if (!ini.get("touch", "stick")) config.stick = true;
         controls.configure(config);
         // Only a button over the picture can cover an instrument.
         if (auto clear = ini.get("touch", "clear"); clear && *clear == "on" && !controls.strip()) {

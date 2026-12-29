@@ -336,6 +336,96 @@ TEST(tilt_leaves_the_thumbs_to_the_pedals) {
     CHECK(t.pad().axis(PadAxis::LX) > 160);
 }
 
+// The stick of the drag steering: whole in the empty strip at the left, the pedals side by side in the right one, nothing on the picture and
+// nothing over anything else. On the phone's own shapes: 20:9 with the camera hole at either end, 19.5:9 and 18:9.
+TEST(stick_stands_in_the_strip) {
+    struct Phone { float w, h, left, right; };
+    for (const Phone p : {Phone{2400, 1080, 0, 0}, Phone{2400, 1080, 105, 0}, Phone{2400, 1080, 0, 105}, Phone{3200, 1440, 140, 0}, Phone{2340, 1080, 80, 0}, Phone{2160, 1080, 0, 0}}) {
+        mobile::Touch t("RD2");
+        t.configure("[touch]\nsteering = stick\nclear = on\n");
+        t.screen(p.w, p.h, p.left, 0, p.right, 0);
+        t.driving(true);
+        t.poll();
+        std::string labels;
+        const auto v = t.widgets(labels);
+        const float unit = p.h / 360, from = (p.w - p.h * 4 / 3) / 2, to = p.w - from;
+        struct Box { float l, t, r, b; bool round; };
+        std::vector<Box> all;
+        int sticks = 0, pedals = 0;
+        for (size_t i = 0; i + 13 <= v.size(); i += 13) {
+            const float *a = &v[i];
+            const Box b = a[1] == 1 ? Box{a[2] - a[4], a[3] - a[4], a[2] + a[4], a[3] + a[4], true} : Box{a[2], a[3], a[2] + a[4], a[3] + a[5], false};
+            CHECK(b.l >= 0 && b.t >= 0 && b.r <= p.w && b.b <= p.h);
+            CHECK(b.r <= from || b.l >= to);                                     // the picture is free
+            for (const Box &o : all) {
+                const float dx = std::max({o.l - b.r, b.l - o.r, 0.0f}), dy = std::max({o.t - b.b, b.t - o.b, 0.0f});
+                const float apart = o.round && b.round ? std::hypot((o.l + o.r - b.l - b.r) / 2, (o.t + o.b - b.t - b.b) / 2) - (o.r - o.l + b.r - b.l) / 2 : std::max(dx, dy);
+                CHECK(apart > 2 * unit);
+            }
+            all.push_back(b);
+            if (int(a[0]) == int(Widget::Kind::Stick)) { ++sticks; CHECK(b.r <= from && b.r - b.l >= 100 * unit && b.t > p.h / 2 + 12 * unit); }
+            if (int(a[0]) == int(Widget::Kind::Pedal)) { ++pedals; CHECK(b.l >= to && b.r - b.l >= 44 * unit && b.t > p.h / 2); }
+        }
+        CHECK(sticks == 1 && pedals == 2);
+    }
+}
+TEST(stick_steers) {
+    mobile::Touch t("RD2");
+    t.configure("[touch]\nsteering = drag\n");
+    t.screen(2400, 1080, 105, 0, 0, 0);
+    t.driving(true);
+    std::string labels;
+    const auto stick = [&] {
+        t.poll();
+        labels.clear();
+        const auto v = t.widgets(labels);
+        for (size_t i = 0; i + 13 <= v.size(); i += 13) if (int(v[i]) == int(Widget::Kind::Stick)) return std::vector<float>(&v[i], &v[i] + 13);
+        return std::vector<float>(13);
+    };
+    const auto at = stick();
+    const float x = at[2], y = at[3], r = at[4];
+    const auto lx = [&] { return t.poll().axes[size_t(PadAxis::LX)]; };
+    const auto rest = lx();
+    CHECK(at[11] == x && at[10] == y);
+    t.event(mobile::Touch::Down, 1, x + r * .04f, y, 1);
+    CHECK(lx() == rest);                                                         // not quite the middle
+    t.event(mobile::Touch::Move, 1, x + r / 2, y - r * .8f, 1);
+    const auto half = lx();
+    CHECK(half > rest);
+    t.event(mobile::Touch::Move, 1, x + r / 2, y, 1);
+    CHECK(lx() == half);                                                         // the height does not count
+    t.event(mobile::Touch::Move, 1, x + 6 * r, y, 1);                            // far over the picture: full lock, the knob stays on the plate
+    const auto full = lx();
+    CHECK(full > half);
+    const auto out = stick();
+    CHECK(out[7] == 1 && std::fabs(out[11] - (x + r)) < 1);
+    t.event(mobile::Touch::Move, 1, x - r, y, 1);
+    CHECK(lx() < rest);
+    t.event(mobile::Touch::Up, 1, x - r, y, 1);
+    CHECK(lx() == rest && stick()[11] == x);
+    t.event(mobile::Touch::Down, 2, x + r * 1.05f, y - r * 1.2f, 1);             // beside the plate
+    CHECK(lx() == full);
+    t.event(mobile::Touch::Up, 2, x, y, 1);
+    // Stick and both pedals at the same time, and no steering in the menus.
+    t.event(mobile::Touch::Down, 3, x + r, y, 1);
+    t.event(mobile::Touch::Down, 4, 2250, 900, 1);
+    CHECK(lx() == full && t.poll().down(PadButton::Cross));
+    t.event(mobile::Touch::Cancel, 0, 0, 0, 0);
+    CHECK(lx() == rest && !t.poll().down(PadButton::Cross));
+}
+// Too little room beside the picture: the stick lies over it, as large as a thumb needs.
+TEST(stick_without_strips) {
+    mobile::Touch t("RD2");
+    t.configure("[touch]\nclear = on\n");
+    t.screen(1920, 1080, 0, 0, 0, 0);
+    t.driving(true);
+    std::string labels;
+    const auto v = t.widgets(labels);
+    int sticks = 0;
+    for (size_t i = 0; i + 13 <= v.size(); i += 13)
+        if (int(v[i]) == int(Widget::Kind::Stick)) { ++sticks; CHECK(v[i + 4] == 180 && v[i + 2] - v[i + 4] >= 0 && v[i + 3] + v[i + 4] <= 1080); }
+    CHECK(sticks == 1);
+}
 // The race at 2400 x 1080, in pixels: what TOCA 2 and WRC: Rally Evolved draw there, and the controls around it.
 TEST(clear_places_keep_the_instruments_free) {
     struct Box { float l, t, r, b; };
@@ -348,7 +438,7 @@ TEST(clear_places_keep_the_instruments_free) {
         auto buttons = mobile::bindings(mobile::bindings(game).empty() ? "WRC" : game);
         if (game == "WMN") std::erase_if(buttons, [](auto &b) { return b.key == std::string_view("drive.look"); }), buttons.push_back({"drive.look", PadButton::L2, "", true});
         mobile::Touch t(game, buttons);
-        t.configure(clear ? "[touch]\nsteering = drag\nclear = on\n" : "[touch]\nsteering = drag\n");
+        t.configure(clear ? "[touch]\nsteering = drag\nstick = off\nclear = on\n" : "[touch]\nsteering = drag\nstick = off\n");
         t.screen(2400, 1080, 0, 0, 0, 0);
         t.driving(true);
         std::string labels;

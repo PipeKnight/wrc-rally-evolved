@@ -25,7 +25,7 @@ public final class Driver extends Activity implements SurfaceHolder.Callback {
     private static native void screen(Surface surface);
     private static native void note(String phone);
     private static native void input(int buttons, int steer, int left, int right, int brake, int gas);
-    private static final String[] STEERING = {"drag", "tilt", "buttons"};
+    private static final String[] STEERING = {"stick", "tilt", "buttons"};
 
     /** The native code asks for the sum of the disc's boot program (game.hpp). */
     private static String digest(ByteBuffer program) throws NoSuchAlgorithmException { return Discs.digest(program); }

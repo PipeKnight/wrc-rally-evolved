@@ -206,6 +206,7 @@ TouchConfig TouchConfig::load(const IniDocument& ini) {
     c.size = parse_float(get("size"), c.size, 0.6f, 1.6f);
     if (auto v = get("left_handed")) c.left_handed = to_lower(*v) == "on" || *v == "1";
     if (auto v = get("brake")) c.apart = to_lower(*v) == "left"; // PS2
+    if (auto v = get("stick")) c.stick = to_lower(*v) == "on" || *v == "1"; // PS2
     auto load_keys = [&](const auto& keys) {
         for (const char* k : keys)
             if (auto v = get(k)) c.set_placement(k, TouchPlacement::parse(*v));
@@ -228,6 +229,7 @@ void TouchConfig::save(IniDocument& ini) const {
     ini.set("touch", "size", format_float(size));
     ini.set("touch", "left_handed", left_handed ? "on" : "off");
     ini.set("touch", "brake", apart ? "left" : "right"); // PS2
+    ini.set("touch", "stick", stick ? "on" : "off"); // PS2
     auto save_keys = [&](const auto& keys) {
         for (const char* k : keys) {
             if (auto it = placements.find(k); it != placements.end()) ini.set("touch", k, it->second.to_string());
@@ -325,7 +327,7 @@ TouchControls::Area TouchControls::area() const {
 float TouchControls::strip() const {
     const Area a = area();
     const float w = std::min(-a.mL, a.mR - game_w_) - kGap / 2;
-    return cfg_.apart && w >= kStrip * cfg_.size ? w : 0;
+    return (cfg_.apart && w >= kStrip * cfg_.size) || (cfg_.has_stick() && w >= kStickStrip * cfg_.size) ? w : 0;
 }
 
 void TouchControls::build_layout() {
@@ -363,6 +365,15 @@ void TouchControls::build_layout() {
             const float bw = cfg_.apart ? arrow : 84 * s, bh = 96 * s, gap = cfg_.apart ? kGap / 2 : kGap; // PS2: room for a 4:3 picture
             add(rect_button(mL, mB - bh, bw, bh, PadButton::Left, ""), "drive.steer");
             add(rect_button(mL + bw + gap, mB - bh, bw, bh, PadButton::Right, ""), "drive.steer");
+        } else if (cfg_.has_stick()) { // PS2
+            // In the strip as large as it fits, but below the middle of the screen's edge, where phones have their camera: so the inset for
+            // that need not move it inwards.
+            Widget stick;
+            stick.kind = Widget::Kind::Stick;
+            stick.shape = Widget::Shape::Circle;
+            const float sr = room > 0 ? std::min({72 * s, -L / 2 - 6, (mB - kH / 2 - 20) / 2}) : 60 * s;
+            stick.x = stick.knob_x = room > 0 ? L / 2 : mL + sr, stick.y = stick.knob_y = mB - sr, stick.w = stick.h = sr;
+            add(stick, "drive.steer");
         } else {
             // Steering zone first: everything after it takes priority in widget_at.
             Widget steer;
@@ -388,6 +399,10 @@ void TouchControls::build_layout() {
         if (cfg_.apart) { // PS2
             brake.x = mL;
             if (buttons) brake.w = 2 * arrow + kGap / 2, brake.h = 60 * s, brake.y = mB - 96 * s - brake.h;
+        } else if (room > 0) { // PS2: both in the right strip, below the camera hole like the stick
+            const float edge = A.R - kMargin;
+            gas.w = brake.w = std::min(62 * s, (edge - game_w_ - 1.5f * kGap) / 2);
+            gas.x = edge - gas.w, brake.x = gas.x - kGap - brake.w;
         }
         add(gas, "drive.gas");
         add(brake, "drive.brake");
@@ -847,6 +862,11 @@ bool TouchControls::finger_down(u64 id, float x, float y, float pressure) {
     if (wake) return true; // only brings them back
     std::erase_if(fingers_, [&](const Finger& f) { return f.id == id; });
     int w = widget_at(x, y);
+    if (w < 0 && layout_ == TouchLayout::Driving) // PS2: a thumb that comes down beside the stick, on the empty screen around it, means it
+        for (int i = 0; i < int(widgets_.size()); ++i) {
+            const Widget& o = widgets_[size_t(i)];
+            if (o.kind == Widget::Kind::Stick && !o.hidden && std::fabs(x - o.x) < o.w * 1.4f && std::fabs(y - o.y) < o.w * 1.4f) w = i;
+        }
     // On the open screen it looks around (with tilt steering the steering zone is open screen); in
     // the Photo layout it aims and pinches.
     const bool gesture = w < 0 && layout_ == TouchLayout::Photo;
@@ -1046,6 +1066,10 @@ void TouchControls::update(double dt, float roll) {
             const float d = std::hypot(dx, dy);
             if (d > w.w) dx *= w.w / d, dy *= w.w / d;
             lx = dx / w.w, ly = dy / w.w;
+            if (layout_ == TouchLayout::Driving) { // PS2: only sideways counts, however high the thumb is
+                const float side = std::clamp((f.x - w.x) / w.w, -1.0f, 1.0f), m = std::fabs(side);
+                w.value = lx = m <= kStickDead ? 0.0f : std::copysign((m - kStickDead) / (1 - kStickDead), side);
+            }
             w.active = true;
             w.knob_x = w.x + dx, w.knob_y = w.y + dy;
             break;

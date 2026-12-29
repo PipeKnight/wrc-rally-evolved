@@ -1,6 +1,6 @@
 # Touch controls for the Android builds
 
-One set of on-screen controls for every PS2 recompilation: menus, driving (thumb drag, tilt or buttons to steer) and
+One set of on-screen controls for every PS2 recompilation: menus, driving (stick, tilt or buttons to steer) and
 pedals with pressure for the guest's DualShock 2.
 
 `gt3/` is the touch logic of [GT3 Revisited](https://github.com/matt-pulsipher/GT3-revisited) v0.9.7, commit
@@ -10,7 +10,7 @@ in `gt3/LICENSE`. The licence text goes into every APK's notices. Changes here a
 | File | Change |
 |---|---|
 | `base/config.*` | file loading and saving left out |
-| `input/touch_controls.*` | buttons and labels per game (`bind`); a tapped pedal is full for a moment; L2 and R2 under L1 and R1 in the menu buttons; the zero point of a drag follows the thumb past full lock; brake and accelerator on opposite sides, everything in the strips beside the picture (`apart`, `strip`) |
+| `input/touch_controls.*` | buttons and labels per game (`bind`); a tapped pedal is full for a moment; L2 and R2 under L1 and R1 in the menu buttons; the zero point of a drag follows the thumb past full lock; brake and accelerator on opposite sides, everything in the strips beside the picture (`apart`, `strip`); a stick that stays in its place (`stick`) |
 | `tests/test_touch.cpp` | the 32 upstream tests that need only these files |
 
 The other files are ours:
@@ -41,8 +41,15 @@ is at the lower left with the handbrake and reverse above it, MENU and look back
 top right. In narrow strips the buttons become smaller, never the pedals. Without strips (less than 54 of the 360 units of the height beside the picture) the pedals stay at the lower edges,
 the gears beside the accelerator and the handbrake beside the brake.
 
-With **drag** and **buttons** the left thumb steers already, so these keep the older places: the owner decided on 29 December 2026 that the brake goes
-to the left for tilt only. `brake = left` in `touch.txt` still turns the other layout on for whoever wants it: a
+The owner decided the same evening that the brake goes to the left for tilt only.
+
+**Stick**, the default, has a round stick at the lower left that stays in its place, after a picture the owner sent: brake and accelerator side by side at the lower right, the gears above
+them, the handbrake and reverse above those. The whole stick stands in the empty strip (radius up to 72 units, below the middle of the edge, where phones have their camera), so nothing
+lies on the picture on 20:9, 19.5:9 and 18:9 screens. With less than 90 units beside the picture the stick has a radius of 60 and lies over it. Only the sideways way of the thumb counts,
+6 % around the middle do nothing, and a thumb that comes down close beside the plate steers too.
+
+With **buttons** everything keeps its older place. So does the older dragging from wherever the thumb comes down: `stick = off` in `touch.txt`. `brake = left` puts the brake on the
+steering side for these two as well: a
 thumb on the brake goes on steering as it moves sideways, or, with buttons, the brake lies on top of the two arrows and a thumb on their shared edge presses both. The handbrake and
 reverse are on the right then.
 

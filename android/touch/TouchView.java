@@ -22,7 +22,7 @@ final class TouchView extends View implements SensorEventListener {
 
     private static final int ROW = 13, BODY = 0x0e1016, RIM = 0xe1e6f0, INK = 0xf0f2f6, HOT = 0xffc428, HELD = 0x6e5614;
     private static final int GAS = 0x5ad278, BRAKE = 0xf05a50;
-    private static final int BUTTON = 0, DPAD = 1, PEDAL = 2, STEERING = 3;
+    private static final int BUTTON = 0, DPAD = 1, PEDAL = 2, STEERING = 3, STICK = 5;
     private final float[] rows = new float[ROW * 32];
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF box = new RectF();
@@ -44,7 +44,7 @@ final class TouchView extends View implements SensorEventListener {
 
     TouchView(Context context) { super(context); }
 
-    /** steering: drag, tilt or buttons. */
+    /** steering: stick, tilt or buttons. */
     void begin(String steering) {
         // touch.txt in the app's own folder: lines such as "drive.gas = right 45 bottom 70 size 1.2" or "brake = left", see gt3/input/touch_controls.h.
         // They come first, and the first line about something counts.
@@ -274,6 +274,28 @@ final class TouchView extends View implements SensorEventListener {
                 canvas.drawRoundRect(box, 6 * unit, 6 * unit, line(RIM, alpha * .7f, 1.2f * unit));
                 canvas.drawCircle(knob, oy, 15 * unit, fill(HELD, alpha * .8f));
                 canvas.drawCircle(knob, oy, 15 * unit, line(HOT, alpha, 1.2f * unit));
+                continue;
+            }
+            if (kind == STICK) {
+                // The plate stays, the knob goes with the thumb. The two marks show full lock.
+                float knobX = rows[at + 11], knobY = rows[at + 10], k = w * .36f;
+                pane.rewind();
+                pane.addCircle(x, y, w, Path.Direction.CW);
+                if (icons) glass(canvas, y - w, y + w, alpha * .7f, 0, 0, 0, unit);
+                else {
+                    canvas.drawPath(pane, fill(BODY, alpha * .4f));
+                    canvas.drawPath(pane, line(RIM, alpha * .7f, 1.2f * unit));
+                }
+                line(INK, ink * .7f, 1.6f * unit);
+                for (int side = -1; side <= 1; side += 2) canvas.drawLine(x + side * w * .84f, y, x + side * w * .95f, y, paint);
+                pane.rewind();
+                pane.addCircle(knobX, knobY, k, Path.Direction.CW);
+                if (icons) glass(canvas, knobY - k, knobY + k, alpha, HOT, held ? .45f : 0, 0, unit);
+                else {
+                    canvas.drawPath(pane, fill(held ? HELD : BODY, alpha * .8f));
+                    canvas.drawPath(pane, line(held ? HOT : RIM, alpha, 1.2f * unit));
+                }
+                canvas.drawCircle(knobX, knobY, k * .36f, fill(INK, ink));
                 continue;
             }
             if (round) box.set(x - w, y - w, x + w, y + w); else box.set(x, y, x + w, y + h);
