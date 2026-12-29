@@ -13,6 +13,10 @@ they lie: address of the first upload code, bytes, and addresses at which the ga
 rallies with the default car, on the Android version). Ten were not met there and have none; for every program the usual start and the places
 behind each pause are added, where the game can go on with it.
 
+Another edition of the game has its table elsewhere. There the script searches the memory for the programs and for every place where one can start,
+after the way of tools/vectors.py in this author's Kaido Battle 2 Recomp. In the known edition it finds 444 of the 449
+starts of the second unit, and more that the game may never use, so that edition keeps its list.
+
 Exit code 3: files written, run port.sh once more. 0: nothing to do, or a game version that is not known here (it plays, only slower).
 """
 
@@ -103,7 +107,7 @@ def programs(memory):
     if len(memory) < address + size:
         raise ValueError("the memory of the game is incomplete")  # no sign of another version: the next setup tries again
     if hashlib.sha256(memory[address:address + size]).hexdigest() != digest:
-        return {}
+        return search(memory)
     files, base = {}, upload(memory, BASE)[1]
     for at, size, starts in VU1:
         target, code = upload(memory, at)
@@ -118,6 +122,64 @@ def programs(memory):
             code = upload(memory, top)[1]
             image = code + image[len(code):]
         files.update((f"vu0/{name}.bin", image) for name in names)
+    return files
+
+
+def modules(memory):
+    """Address, target and code of everything in the memory that looks like uploaded code."""
+    at = 4  # the code is aligned to 8 bytes, so its upload code lies 4 bytes before that
+    while at + 4 <= len(memory):
+        code, = struct.unpack_from("<I", memory, at)
+        if code >> 24 & 0x7F != 0x4A:
+            at += 8
+            continue
+        target, data, first = (code & 0xFFFF) * 8, b"", at
+        while at + 4 <= len(memory):
+            code, = struct.unpack_from("<I", memory, at)
+            size = (code >> 16 & 0xFF or 256) * 8
+            if code >> 24 & 0x7F != 0x4A or (code & 0xFFFF) * 8 != target + len(data) or target + len(data) + size > 16384 or at + 4 + size > len(memory):
+                break
+            data += memory[at + 4:at + 4 + size]
+            at += 4 + size
+            if at + 4 <= len(memory) and struct.unpack_from("<I", memory, at)[0] >> 24 & 0x7F != 0x4A:
+                at += 4
+        if not data:
+            at += 8
+            continue
+        at += (4 - at) % 8
+        # Data can look like an upload code. In real code many instruction pairs do nothing in one half.
+        idle = sum(low in (0x8000033C, 0x80000000) or up & 0x7FFFFFF == 0x2FF for low, up in struct.iter_unpack("<II", data))
+        if idle > len(data) // 8 * 0.08:
+            yield first, target, data
+
+
+def entries(code, target):
+    """Every place where a program can start: the head, and behind each end, jump and call. Tables of jumps are padded, so there
+    the first instruction that does something counts as well."""
+    pairs, found = list(struct.iter_unpack("<II", code)), {target}
+    for i, (low, up) in enumerate(pairs):
+        jump = not up >> 31 and low >> 25 in (0x20, 0x21, 0x24, 0x25)  # B, BAL, JR, JALR; with bit 31 the lower half is a number
+        if not jump and not up >> 30 & 1:
+            continue
+        place = i + 2  # behind the instruction that still runs
+        if place < len(pairs):
+            found.add(target + place * 8)
+        while place < len(pairs) and pairs[place] == (0x8000033C, 0x2FF):
+            place += 1
+        if place < len(pairs):
+            found.add(target + place * 8)
+    return found
+
+
+def search(memory):
+    """The same files as programs() for the second unit, without an address: for editions that are not in the table."""
+    parts, files = list(modules(memory)), {}
+    bases = {len(code): code for _, target, code in reversed(parts) if target == 0}
+    for at, target, code in parts:
+        if target and target in bases:  # loaded behind a block that stays at the start
+            image = (bases[target] + code).ljust(16384, b"\0")
+            for start in entries(code, target) | {0}:
+                files[f"vu1/{at:016X}_{start:04X}.bin"] = image
     return files
 
 

@@ -2,6 +2,15 @@
 
 Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slow-stages.md).
 
+## After 1.0.2, not released yet
+
+- The setup prepares vector programs for editions that are not in its table, such as the French disc `SCES-53680`. It searches the memory of the
+  running game for them, after the way of `tools/vectors.py` in my Kaido Battle 2 Recomp. Measured with `SCES-53247` treated as an unknown
+  edition: 444 of the 449 known starts of the second unit are found. The setup takes 1,091 programs instead of 454 and spent about seven minutes
+  on them with one build slot of a busy machine. A drive in Spain from a quick save, 300 pictures long, then compiled no vector program while playing.
+- Still missing for such an edition: the five programs of the first unit, which are interpreted, and the first stage, which needs a recorded
+  route. I have no image of the French disc, so nothing of this has been seen on it.
+
 ## 29 December 2026 · 1.0.2 published, and the check of its files
 
 1.0.2 is out since 29 December, built from `87e7767`. The change for the old FXC shader compiler came after it and is not in it. Before the release, the finished files went through a full check on Linux with the

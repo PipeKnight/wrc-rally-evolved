@@ -59,6 +59,20 @@ class VectorPrograms(unittest.TestCase):
         self.assertEqual(files["vu0/B_0000.bin"], (over + first[1192:]).ljust(4096, b"\0"))
 
 
+    def test_search_in_an_unknown_edition(self):
+        nothing, end, jump = (0x8000033C, 0x2FF), (0x8000033C, 0x400002FF), (0x40000010, 0x2FF)
+        def made(*pairs):
+            return b"".join(struct.pack("<II", *pair) for pair in pairs)
+        base = made(*[nothing] * 31)
+        code = made((1, 2), end, nothing, (3, 4), jump, (5, 6), nothing, nothing, (7, 8), (9, 0x80000000), *[nothing] * 300)
+        memory = bytearray(0x4000)
+        for at, data in ((0x104, upload(0, base)), (0x40C, upload(248, code)), (0x2004, upload(800, code)), (0x3004, upload(0, b"\x11" * 64))):
+            memory[at:at + len(data)] = data
+        files = vectors.programs(bytes(memory) + bytes(0x480000))
+        #  0: the block at the start; 248: the head; +3: behind the end; +6: behind the jump; +8: the first instruction there that does something
+        self.assertEqual({name[-8:-4] for name in files}, {"0000"} | {f"{248 + n * 8:04X}" for n in (0, 3, 6, 8)})
+        self.assertEqual(set(files.values()), {(base + code).ljust(16384, b"\0")})
+
     def test_times_rise_with_the_names(self):
         files = {f"vu1/{n:016X}_0000.bin": bytes([n]) for n in (7, 2, 200, 31)} | {"vu0/A_0000.bin": b"a"}
         seen = []
