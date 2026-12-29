@@ -5,6 +5,11 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
 ## After 1.0.2, not released yet
 
 - A second start while the game runs is refused, by the lock beside the memory card (after my Tokyo Xtreme Racer Zero port, 933658b). It used to open a game without a card. Setup and starts with `--no-save` are not affected. `scripts/test_second_start.py`.
+- The setup on Windows works with an EXE that Windows marked as downloaded. Since 0.2.28 it takes its tool check out of the EXE, and .NET refuses to load
+  a marked file by its path: "An attempt was made to load an assembly from a network location". The EXE is now read as bytes. Shown on Windows 11 with
+  the finished EXE of 1.0.3, marked and not marked; `scripts/test_marked_exe.py` marks a program itself.
+- A freshly unpacked folder of build tools is moved into place with up to ten seconds of patience, as the sources already are. A virus scanner that held
+  a file for a moment ended the setup before.
 - `WrcRecomp.exe` ties everything it starts to itself (`TieTogether`, from my port of the first WRC). `scripts/test_ends_together.py` compiles that part on Windows and looks whether a program goes on after its parent was ended.
   When the setup or the game ends by itself, the EXE lets go of the rest first (after my R: Racing Evolution port, be22391). Otherwise Windows would
   close an editor that the player opened with `keys.ini` from the F1 menu, unsaved text included. The first 1.0.3 packages, never published, did that.

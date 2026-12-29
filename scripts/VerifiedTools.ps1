@@ -1,3 +1,13 @@
+# A virus scanner can hold the files of a folder for a moment. Windows does not move the folder then.
+function Move-ToolFolder([string]$From, [string]$To) {
+    for ($try = 1; ; $try++) {
+        try { [IO.Directory]::Move($From, $To); return }
+        catch [IO.IOException] { if ($try -ge 20) { throw } }
+        catch [UnauthorizedAccessException] { if ($try -ge 20) { throw } }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
 # Called under the game's setup lock. Never execute the cached installer or
 # environment script on the strength of a ready marker alone.
 function Initialize-VerifiedTools {
@@ -6,7 +16,8 @@ function Initialize-VerifiedTools {
 
     if (-not ('ToolIntegrity' -as [type])) {
         if ($LauncherAssembly) {
-            [void][Reflection.Assembly]::LoadFile([IO.Path]::GetFullPath($LauncherAssembly))
+            # As bytes: .NET refuses to load a file by its path when Windows marked it as downloaded from the internet.
+            [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes([IO.Path]::GetFullPath($LauncherAssembly)))
         } else {
             Add-Type -LiteralPath (Join-Path $PSScriptRoot 'ToolIntegrity.cs')
         }
@@ -72,12 +83,12 @@ function Initialize-VerifiedTools {
             $backup = $null
             if ([IO.Directory]::Exists($old)) {
                 $backup = "$old.invalid-$([Guid]::NewGuid().ToString('N'))"
-                [IO.Directory]::Move($old, $backup)
+                Move-ToolFolder $old $backup
                 Write-Host "Preserved previous folder at $backup"
             }
-            try { [IO.Directory]::Move($new, $old) }
+            try { Move-ToolFolder $new $old }
             catch {
-                if ($backup) { [IO.Directory]::Move($backup, $old) }
+                if ($backup) { Move-ToolFolder $backup $old }
                 throw
             }
         }

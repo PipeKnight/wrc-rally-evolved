@@ -1,9 +1,10 @@
 This version prepares other editions of the disc and no longer opens a second game without a memory card.
 
 - **Faster start with the older FXC shader compiler.** On Windows, when Direct3D 12 uses FXC, startup now skips shaders for unused resolutions. Switching to another scale manually for the first time may take longer. Auto still prepares its fallback to 1×. DXC, Vulkan and Metal keep their existing behavior.
+- **Setup with an EXE from the browser.** Windows marks files that a browser saved. With such an EXE the setup stopped at the build tools with a message about a "network location". This affected 0.2.28 to 1.0.2. It works now; you do not need to unblock the file.
 - **Other editions of the disc.** The setup now looks for the vector programs in every edition. Before, only `SCES-53247` was prepared; others, such as the French `SCES-53680`, compiled theirs while you drove. The setup takes several minutes longer for them. I do not have such a disc myself: the search was tried with `SCES-53247` treated as unknown.
 - **No second game without a memory card.** While the game runs, another start ends with "The game is already running". Before, it opened a second game that could not save.
-- **More patience in the setup.** The unseen drive no longer gives up because the computer slept or was slow. After five seconds of silence every step of the compiler is named.
+- **More patience in the setup.** A virus scanner that looks at the new build tools for a moment no longer ends it. The unseen drive no longer gives up because the computer slept or was slow. After five seconds of silence every step of the compiler is named.
 - **Windows: nothing goes on unseen.** When only the program itself is ended, for example in the Task Manager, the setup or the game behind it now ends too. A save that the game is writing at that moment can be lost.
 
 ### Start here
