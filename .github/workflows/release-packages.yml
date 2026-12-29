@@ -27,7 +27,7 @@ jobs:
         run: |
           # Use a compiler with matching C++ headers on the hosted Windows image.
           $env:CXX = (Get-Command g++.exe -ErrorAction Stop).Source
-          python -B -m unittest discover -s scripts -p "test_*.py"
+          python -B -m unittest discover -v -s scripts -p "test_*.py"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force build/ci | Out-Null
           Invoke-WebRequest 'https://recomplauncher.com/schema/recomplauncher.json' -OutFile build/ci/schema.json

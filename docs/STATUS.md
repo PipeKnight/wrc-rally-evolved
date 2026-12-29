@@ -6,6 +6,8 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
 
 - A second start while the game runs is refused, by the lock beside the memory card (after my Tokyo Xtreme Racer Zero port, 933658b). It used to open a game without a card. Setup and starts with `--no-save` are not affected. `scripts/test_second_start.py`.
 - `WrcRecomp.exe` ties everything it starts to itself (`TieTogether`, from my port of the first WRC). `scripts/test_ends_together.py` compiles that part on Windows and looks whether a program goes on after its parent was ended.
+  When the setup or the game ends by itself, the EXE lets go of the rest first (after my R: Racing Evolution port, be22391). Otherwise Windows would
+  close an editor that the player opened with `keys.ini` from the F1 menu, unsaved text included. The first 1.0.3 packages, never published, did that.
 - The unseen drive of the setup counts its looks at the progress and not the clock, so a computer that slept does not end it. It gives up after thirty looks, ten minutes, without a new file or line of the log; before after four minutes.
 - After five seconds of silence every step of the compiler is named (`speed-56-setup-news.patch`, after my R: Racing Evolution port).
 - The search for vector programs passes over data that looks like an upload code (after my WRC II Extreme port, e15b7bb). On this disc it changes nothing.

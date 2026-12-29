@@ -16,9 +16,11 @@ internal static class Program {
 %s
     private static void Main(string[] args) {
         if (args.Length == 2) {
-            if (args[1] == "tied") TieTogether();
+            if (args[1] != "loose") TieTogether();
             var child = Process.Start(new ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location, "child") {UseShellExecute = false});
             File.WriteAllText(args[0], child.Id + "\\n");
+            if (args[1] == "done") EndTogether(false);  // as after a game that has ended by itself
+            if (args[1] == "done" || args[1] == "kept") return;
         }
         System.Threading.Thread.Sleep(60000);
     }
@@ -30,6 +32,12 @@ class EndsTogether(unittest.TestCase):
         run = SOURCE[SOURCE.index("private static int Run("):]
         self.assertLess(run.index("TieTogether();"), run.index("RunProcess("))
         self.assertGreater(run.index("TieTogether();"), run.index("InstallSupport(data)"))
+
+    def test_an_editor_stays_open_after_the_game(self):
+        run = SOURCE[SOURCE.index("private static int RunProcess("):]
+        self.assertLess(run.index("process.WaitForExit();"), run.index("EndTogether(false);"))
+        self.assertLess(run.index("EndTogether(false);"), run.index("return process.ExitCode;"))
+        self.assertEqual(SOURCE.count("= RunProcess(") + SOURCE.count("return RunProcess(") + SOURCE.count("(RunProcess("), 2)  # each start of the EXE uses one of them
 
     @unittest.skipUnless(os.name == "nt", "job objects of Windows")
     def test_what_it_started_ends_with_it(self):
@@ -44,7 +52,8 @@ class EndsTogether(unittest.TestCase):
             (folder / "program.cs").write_text(PROGRAM % block, encoding="utf-8")
             compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
             subprocess.run([compiler, "/nologo", f"/out:{folder / 'program.exe'}", folder / "program.cs"], check=True, stdin=subprocess.DEVNULL)
-            for how, ends in (("tied", True), ("loose", False)):  # the second one shows that the test can see a program that goes on
+            # loose shows that the test can see a program that goes on, kept that letting go is needed: tied and kept end the child, done leaves it
+            for how, ends in (("tied", True), ("loose", False), ("kept", True), ("done", False)):
                 note = folder / how
                 first = subprocess.Popen([folder / "program.exe", note, how], stdin=subprocess.DEVNULL)
                 end = time.monotonic() + 60
@@ -52,9 +61,11 @@ class EndsTogether(unittest.TestCase):
                     self.assertLess(time.monotonic(), end)
                     time.sleep(0.1)
                 child = kernel.OpenProcess(0x100001, False, int(note.read_text()))
+                if how in ("kept", "done"):
+                    first.wait(60)
                 first.kill()
                 first.wait()
-                self.assertEqual(kernel.WaitForSingleObject(child, 5000) == 0, ends, how)
+                self.assertEqual(not child or kernel.WaitForSingleObject(child, 5000) == 0, ends, how)  # no handle: it had ended before
                 kernel.TerminateProcess(child, 1)
 
 

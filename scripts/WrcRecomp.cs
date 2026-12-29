@@ -54,13 +54,17 @@ internal static class WrcRecomp
     // Whoever ends this program ends only this one process. Windows then ends the installer, the setup or the game with it, because nobody else holds
     // the job. Without that they would go on unseen, and the next start would wait for them. From my port of the first WRC (1c14f6d).
     private static IntPtr together;
+    private static bool EndTogether(bool wanted)
+    {
+        var limits = new byte[144];  // JOBOBJECT_EXTENDED_LIMIT_INFORMATION of a 64-bit program
+        if (wanted) limits[17] = 0x20;  // LimitFlags at 16: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0x2000
+        return SetInformationJobObject(together, 9, limits, (uint)limits.Length);
+    }
+
     private static void TieTogether()
     {
         together = CreateJobObject(IntPtr.Zero, null);
-        var limits = new byte[144];  // JOBOBJECT_EXTENDED_LIMIT_INFORMATION of a 64-bit program
-        limits[17] = 0x20;  // LimitFlags at 16: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0x2000
-        if (together == IntPtr.Zero || !SetInformationJobObject(together, 9, limits, (uint)limits.Length) ||
-            !AssignProcessToJobObject(together, Process.GetCurrentProcess().Handle))
+        if (together == IntPtr.Zero || !EndTogether(true) || !AssignProcessToJobObject(together, Process.GetCurrentProcess().Handle))
             Console.Error.WriteLine("The setup and the game are not tied together");
     }
 
@@ -405,6 +409,9 @@ internal static class WrcRecomp
                 try { Task.WaitAll(said); } catch (AggregateException) { }
             }
             process.WaitForExit();
+            // An editor that the player opened from the game with keys.ini belongs to the job too. It stays open.
+            // From my R: Racing Evolution port (be22391).
+            EndTogether(false);
             return process.ExitCode;
         }
     }
