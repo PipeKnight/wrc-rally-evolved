@@ -139,7 +139,7 @@ def main():
         exe = file.with_suffix(".exe" if os.name == "nt" else ".out")
         subprocess.run([args.compiler, "-std=c++20", "-pthread", "-O2", "-Wall", "-Wextra", "-Werror",
                         *(["-static"] if os.name == "nt" else []), str(file), "-o", str(exe)], check=True)
-        result = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+        result = subprocess.run([exe], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         if result.returncode:
             raise SystemExit(result.stderr or f"Writer test failed with status {result.returncode}")
         print(result.stdout.strip())
