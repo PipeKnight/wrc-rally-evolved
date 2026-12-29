@@ -29,6 +29,8 @@ sed -E 's/gpu::(image_data|image_begin|local_copy|load_clut)\(/frame_drop::mute 
 objects=() waits=()
 units=("$build/gs.cpp" "$ordered/gpu.cpp" "$runtime"/src/{gs/gpu/tiles,gs/queue,vu_micro}.cpp "$here/host/main.cpp")
 if [[ $archive != RD2 ]]; then units+=("$runtime"/src/{vif,gs/gif}.cpp); fi      # as in ../build.sh
+if [[ $game == */games/* ]]; then mapfile -t -O "${#units[@]}" units < <(python3 -B "$here/../units.py" "$engine/runtime" "$runtime" "${units[@]}" 2> "$build/units.log"); fi      # as there too
+python3 -B "$here/../units.py" --check-changed "$engine/runtime" "$runtime" "${units[@]}" > /dev/null || { echo "A patched file of the engine would be linked unpatched"; exit 1; }
 for unit in "${units[@]}"; do
     obj=$out.d/$(basename "$unit").o
     mkdir -p "$out.d"

@@ -24,6 +24,12 @@ if [[ -n $translations ]]; then
     for more in "$ordered"/libps2game-*.a; do if [[ -s $more ]]; then libs+=("$more"); fi; done      # further boot programs of the game
     defines+=(-DPERSONAL -DOFFLINE_VU)
 fi
+# A file that a patch changed must not come from the standard runtime. Rumble Racing's late depth values (system.cpp, with new messages for the queue
+# between the threads) never took effect on a phone that way. ../app compiles whatever else a patch changed or reaches through a header; every build
+# stops if such a changed file is left.
+if [[ -n ${game:-} ]]; then mapfile -t -O "${#units[@]}" units < <(python3 -B "$renderer/interactive/units.py" "$engine/runtime" "$runtime" "${units[@]}" 2> "$work/units.log"); fi
+python3 -B "$renderer/interactive/units.py" "--check$([[ -n ${game:-} ]] || echo -changed)" "$engine/runtime" "$runtime" "${units[@]}" > /dev/null || { echo "A patched file of the engine would be linked unpatched"; exit 1; }
+echo "from the patched engine: $(for unit in "${units[@]}"; do basename "$unit"; done | sort | xargs)"
 defines+=(-DORDERED_RENDERER -O3 -DNDEBUG -ffp-contract=off ${PROFILE:+"-fprofile-instr-use=$PROFILE"} -I"$renderer/interactive" -I"$renderer"
           -I"$runtime/include" -I"$runtime/src" -I"$runtime/src/gs" -I"$runtime/src/gs/gpu" -I"$work/wgpu/include")
 objects=()
