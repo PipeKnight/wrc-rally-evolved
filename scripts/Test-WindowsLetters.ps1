@@ -56,6 +56,36 @@ Test-That (@(Get-ChildItem -Path "$([Management.Automation.WildcardPattern]::Esc
 Test-That (@(Get-ChildItem -LiteralPath $setup -Recurse -Filter ps2run.exe).Count -gt 0) 'the game was compiled and linked'
 Test-That ($code -eq 0 -and @($said -match '^progress 1\.0 ').Count -eq 1) "the setup came to its last line, exit code $code"
 Test-That (@($said -match 'codec can|UnicodeDecodeError|UnicodeEncodeError|command not found').Count -eq 0) 'no trouble with letters and no missing command in the output'
+Write-Host '== The tools after the clean-up =='
+$portable = (Resolve-Path -LiteralPath "$setup/portable").Path
+$installer = @(Get-ChildItem -Path "$([Management.Automation.WildcardPattern]::Escape($setup))/backend-*/scripts/portable.ps1")[0].FullName
+& "$portable/python/python.exe" -B -I -c "import runpy, pathlib, sys; sys.exit(not runpy.run_path(sys.argv[1])['tidy_tools'](pathlib.Path(sys.argv[2])))" "$support/scripts/Tidy-Build.py" $portable
+Test-That ($LASTEXITCODE -eq 0 -and !(Test-Path -LiteralPath "$portable/cmake") -and !(Test-Path -LiteralPath "$portable/mingit") -and !(Test-Path -LiteralPath "$portable/.tidy")) 'the tools for building are gone'
+$late = Join-Path $Folder 'late.cpp'
+[IO.File]::WriteAllText($late, "#include <immintrin.h>`n#include <cmath>`n#include <vector>`nextern `"C`" __declspec(dllexport) int late(int n) { std::vector<float> v(n, 4.0f); float s = 0; for (float x : v) s += std::sqrt(x); return int(s); }`n")
+& "$portable/llvm-mingw/bin/clang++.exe" -std=c++20 -O2 -shared $late -o "$late.dll"
+Test-That ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath "$late.dll")) 'the compiler that is left compiles a library'
+$check = Join-Path $Folder 'check.ps1'
+[IO.File]::WriteAllText($check, @'
+param($Script, $Portable, $Installer, $Exe, [switch]$Play, [switch]$ReadOnly)
+$ErrorActionPreference = 'Stop'
+. ([scriptblock]::Create([IO.File]::ReadAllText($Script)))
+try { Initialize-VerifiedTools $Portable $Installer $Exe -Play:$Play -ReadOnly:$ReadOnly; 'accepted' } catch { "refused: $($_.Exception.Message)" }
+'@)
+function Ask([string[]]$How = @()) {
+    $lines = @(& $shell -NoProfile -ExecutionPolicy RemoteSigned -File $check -Script "$support/scripts/VerifiedTools.ps1" -Portable $portable -Installer $installer -Exe (Resolve-Path -LiteralPath $Exe).Path @How 2>&1 | ForEach-Object { "$_" })
+    $lines | Select-Object -Last 12 | Write-Host
+    return $lines
+}
+$ErrorActionPreference = 'Continue'
+$lines = Ask '-Play', '-ReadOnly'
+Test-That ($lines -contains 'accepted' -and @($lines -match '^Restoring ').Count -eq 0) 'a finished game starts with what is left'
+$lines = Ask '-ReadOnly'
+Test-That (@($lines -match '^refused').Count -eq 1) 'a build does not accept it'
+$lines = Ask
+Test-That ($lines -contains 'accepted' -and @($lines -match '^Restoring ').Count -eq 4) 'a build fetches the four tools again'
+Test-That (@(Get-ChildItem -LiteralPath $portable -Directory | Where-Object Name -like '*.invalid-*').Count -eq 0) 'and the tidied compiler does not stay beside the new one'
+$ErrorActionPreference = 'Stop'
 if ($wrong) {
     foreach ($name in 'last-launch-error.txt', 'last-build-error.txt') {
         Write-Host "== $name"

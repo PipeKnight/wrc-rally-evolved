@@ -1,6 +1,6 @@
 """Delete what only the build needed, once the game is ready.
 
-usage: Tidy-Build.py --backend DIR --game SLOT --runner FILE --compiler FILE --cache DIR --disc ISO --video PAL|NTSC
+usage: Tidy-Build.py --backend DIR --game SLOT --runner FILE --compiler FILE --cache DIR --disc ISO --video PAL|NTSC [--tools DIR]
 
 Nothing goes but the names below. The game is ready before this begins: the files are first moved aside, then the game starts once without a window,
 a sound device or a graphics card, and only when it runs are they deleted. Otherwise they come back. Whatever a crash or a full disk interrupts goes
@@ -8,13 +8,18 @@ on at the next start. The sources, the downloads and what the setup takes from t
 That start uses what the setup's drive has compiled (Warm-Stage.py). Without it the runner would compile the whole game first, minutes on a slow
 computer, so then nothing is deleted yet. After tools/tidy.py of my WRC 3 port, which has it from The Fast and the Furious.
 
+--tools, on Windows: of the downloaded tools only those for playing stay. The compiler is one, because the game compiles parts that turn up while it
+runs. ToolIntegrity.cs knows the checksum of what is left and accepts it for a start; a build gets all tools again, about 286 MB.
+
 It also takes the build's second name of the disc image away. scripts/port.sh makes a hard link to it, so 4 GB would stay in use after the
 player has deleted the image."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -24,6 +29,11 @@ RUNNER = ("CMakeFiles", r"CMakeCache\.txt", r"cmake_install\.cmake", r"build\.ni
           r"libps2(game|runtime)\.a", r"librecomp_rc\.a", r"(ee|vu)recomp(\.exe)?", r"rcheevos\.zip", "rcheevos-[0-9a-f]{40}",
           "(blit|cache|gs|hw|hw_sync)_wgsl\\.cpp", r"live_hdr_(cpu|ee_live_abi|fpu|generated|memory|mmi|vu|vu_ops)\.cpp")
 FRAMES = 60
+BUILD_TOOLS = "cmake", "ninja", "mingit"
+# Of llvm-mingw: whole folders, and single files in bin and in the compiler's own libraries. ToolIntegrity.cs holds the checksum of the rest.
+OTHER_SYSTEMS = "aarch64-w64-mingw32", "armv7-w64-mingw32", "i686-w64-mingw32", "python", "lib/clang/*/lib/linux"
+OTHER_FILES = (("bin", r"(aarch64|armv7|i686|arm64ec)-.*|.*lldb.*|clangd.*|clang-tidy.*|libpython.*"),
+               ("lib/clang/*/lib/windows", r".*-(aarch64|arm|arm64ec|i386)\..*"))
 
 
 def spent_files(backend, game):
@@ -110,18 +120,61 @@ def tidy(backend, game, runner, check):
     return False
 
 
+def delete(folder):
+    def again(function, path, _):  # MinGit has write-protected files
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            function(path)
+        except OSError:
+            pass
+    shutil.rmtree(folder, onerror=again)
+
+
+def tidy_tools(portable):
+    """All or nothing: the tools that are left have to match one checksum. What an interrupted run has set aside goes with the next one."""
+    trash, compiler, moved = portable / ".tidy", portable / "llvm-mingw", []
+    if trash.exists():
+        delete(trash)
+    going = [portable / name for name in BUILD_TOOLS if (portable / name).is_dir()]
+    going += [path for name in OTHER_SYSTEMS for path in sorted(compiler.glob(name)) if path.is_dir()]
+    going += [path for name, wanted in OTHER_FILES for folder in compiler.glob(name) for path in sorted(folder.iterdir()) if path.is_file() and re.fullmatch(wanted, path.name)]
+    if not going:
+        return False
+    print("Deleting the build tools that playing does not need", flush=True)
+    try:
+        trash.mkdir()
+        for number, path in enumerate(going):
+            path.rename(trash / str(number))
+            moved.append((trash / str(number), path))
+    except OSError:  # one is in use: put them back, the next start tries again
+        for aside, path in reversed(moved):
+            aside.rename(path)
+        return False
+    delete(trash)
+    return True
+
+
+def finished(backend, game):
+    """Nothing is left to build: the vector programs are in as well."""
+    stamp = backend / "games" / game / ".vector-programs"
+    return stamp.is_file() and stamp.read_text(encoding="ascii", errors="replace") == hashlib.sha256(Path(__file__).with_name("Vector-Programs.py").read_bytes()).hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("backend", "runner", "compiler", "cache", "disc"):
         parser.add_argument(f"--{name}", required=True, type=Path)
     parser.add_argument("--game", required=True)
     parser.add_argument("--video", required=True, choices=("PAL", "NTSC"))
+    parser.add_argument("--tools", type=Path)
     args = parser.parse_args()
     backend, runner = args.backend.resolve(), args.runner.resolve()
     forget_disc(backend, args.game)
     store = args.cache / "ee"
     if compiled(store):
         tidy(backend, args.game, runner, lambda: starts([str(runner), "--disc", str(args.disc.resolve()), "--" + args.video.lower()], backend, args.compiler, store))
+        if args.tools and finished(backend, args.game) and not spent_files(backend, args.game):
+            tidy_tools(args.tools.resolve())
 
 
 if __name__ == "__main__":

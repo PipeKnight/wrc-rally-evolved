@@ -12,7 +12,8 @@ function Move-ToolFolder([string]$From, [string]$To) {
 # environment script on the strength of a ready marker alone.
 function Initialize-VerifiedTools {
     param([string]$RootPath, [string]$Installer, [string]$LauncherAssembly,
-          [switch]$ReadOnly, [switch]$AutoModellista, [switch]$Progress)
+          [switch]$ReadOnly, [switch]$AutoModellista, [switch]$Progress,
+          [switch]$Play)  # the tidied tools are enough: a finished game only starts
 
     if (-not ('ToolIntegrity' -as [type])) {
         if ($LauncherAssembly) {
@@ -35,7 +36,7 @@ function Initialize-VerifiedTools {
     $environmentPath = Join-Path $RootPath 'env.ps1'
     $environmentHash = '85227866814312eef494664396e8829f18ecaedc6ff7db11e53a87c74a967dfc'
     $environmentOK = $AutoModellista -or [ToolIntegrity]::TextMatches($environmentPath, $environmentHash)
-    $pending = @($tools | Where-Object { ![ToolIntegrity]::Matches((Join-Path $RootPath $_.Name), $_.Name) })
+    $pending = @($tools | Where-Object { ![ToolIntegrity]::Matches((Join-Path $RootPath $_.Name), $_.Name, [bool]$Play) })
     if (!$pending.Count -and $environmentOK) { return }
     if ($ReadOnly) {
         throw 'Missing or damaged portable tools. Run --prepare for managed tools or restore the custom toolchain.'
@@ -81,15 +82,20 @@ function Initialize-VerifiedTools {
             if (![ToolIntegrity]::Matches($new, $tool.Name)) { throw "Invalid extracted $($tool.Name) files." }
             $old = Join-Path $RootPath $tool.Name
             $backup = $null
+            $tidied = $false
             if ([IO.Directory]::Exists($old)) {
+                $tidied = [ToolIntegrity]::Matches($old, $tool.Name, $true)
                 $backup = "$old.invalid-$([Guid]::NewGuid().ToString('N'))"
                 Move-ToolFolder $old $backup
-                Write-Host "Preserved previous folder at $backup"
+                if (!$tidied) { Write-Host "Preserved previous folder at $backup" }
             }
             try { Move-ToolFolder $new $old }
             catch {
                 if ($backup) { Move-ToolFolder $backup $old }
                 throw
+            }
+            if ($tidied) {  # our own clean-up made it, so nothing in it is worth keeping
+                try { [IO.Directory]::Delete($backup, $true) } catch { Write-Warning "Could not remove $backup" }
             }
         }
         if (!$environmentOK) {

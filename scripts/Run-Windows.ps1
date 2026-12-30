@@ -102,7 +102,7 @@ try {
     if ($PSVersionTable.PSVersion.Major -le 5) { $helperPath = [Management.Automation.WildcardPattern]::Escape($helperPath) }
     . $helperPath
     $environment = Join-Path $toolchain 'env.ps1'
-    Initialize-VerifiedTools $toolchain (Join-Path $sources 'scripts/portable.ps1') $LauncherAssembly -ReadOnly:$Direct -Progress:($Mode -eq 'Prepare')
+    Initialize-VerifiedTools $toolchain (Join-Path $sources 'scripts/portable.ps1') $LauncherAssembly -ReadOnly:$Direct -Progress:($Mode -eq 'Prepare') -Play:(!$backendStage)
     $env:GIT_CEILING_DIRECTORIES = $setup
     if ($backendStage -and $Mode -eq 'Prepare') { Write-Output 'progress 0.15 Preparing the source code' }
     if ($backendStage) { Install-PatchedBackend (Join-Path $toolchain 'mingit/cmd/git.exe') $sources $patchFolder $backend }
@@ -117,6 +117,19 @@ try {
     $game = $identity.runner_slot
     Write-Host "WRC: Rally Evolved $($identity.serial) $($identity.version) ($($identity.video))"
 
+    $runnerDirectory = Join-Path $backend "build/native-$game"
+    $runner = Join-Path $runnerDirectory 'ps2run.exe'
+    $ready = Join-Path $runnerDirectory '.wrc-ready'
+    $built = (Test-Path -LiteralPath $ready -PathType Leaf) -and [IO.File]::ReadAllText($ready) -eq $runnerRevision -and
+        (Test-Path -LiteralPath $runner -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $runnerDirectory 'SDL2.dll') -PathType Leaf)
+    $vectors = Join-Path $backend "games/$game/.vector-programs"
+    $vectorsBuilt = (Test-Path -LiteralPath $vectors -PathType Leaf) -and
+        [IO.File]::ReadAllText($vectors) -eq (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Vector-Programs.py')).Hash
+    if (!$Direct -and !($built -and $vectorsBuilt)) {
+        # Something has to be built. The tidied tools are not enough for that: the full check, which fetches what is missing.
+        Initialize-VerifiedTools $toolchain (Join-Path $backend 'scripts/portable.ps1') $LauncherAssembly -Progress:($Mode -eq 'Prepare')
+    }
+
     $env:MSYSTEM = 'MINGW64'
     $env:PS2_JOBS = [string]$Jobs
     $env:PS2_KEEP_DOWNLOADS = '1'
@@ -128,13 +141,8 @@ try {
         'PS2_SCALE', 'PS2_ROAD_AF', 'PS2_ROAD_COVERAGE', 'PS2_ROAD_MIPS', 'PS2_MIP_FILTER', 'PS2_PREWARM_ULTRA', 'PS2_INTERP_RANGE', 'PS2_TILE_THREAD', 'PS2_GPU_SUBMIT_THREAD', 'PS2_GPU_LOW_POWER', 'PS2_PAD_PROFILE',
         'PS2_WHEEL_FFB', 'PS2_WHEEL_FFB_INVERT', 'PS2_FAST_OPENING', 'PS2_OPENING_FRAMES', 'PS2_START_HINT', 'PS2_LOOK',
         'PS2_GS_NATIVE32', 'PS2_GS_NATIVE_TRIANGLES', 'PS2_GS_DECODE_SPRITE', 'PS2_GS_TILE_BOUNDS'
-    $runnerDirectory = Join-Path $backend "build/native-$game"
-    $runner = Join-Path $runnerDirectory 'ps2run.exe'
-    $ready = Join-Path $runnerDirectory '.wrc-ready'
     $discUnix = $discPath.Replace('\', '/')
-    if (!(Test-Path -LiteralPath $ready -PathType Leaf) -or [IO.File]::ReadAllText($ready) -ne $runnerRevision -or
-        !(Test-Path -LiteralPath $runner -PathType Leaf) -or
-        !(Test-Path -LiteralPath (Join-Path $runnerDirectory 'SDL2.dll') -PathType Leaf)) {
+    if (!$built) {
         if ($Direct) { throw 'Run Prepare before launching this disc.' }
         Push-Location -LiteralPath $backend
         try {
@@ -212,7 +220,8 @@ try {
         }
         Remove-OldBackends $setup $backend
         # The game is ready. Its result never stops the setup.
-        & $python -B -I (Join-Path $PSScriptRoot 'Tidy-Build.py') --backend $backend --game $game --runner $runner --compiler $compiler --cache $runtime --disc $discPath --video $identity.video
+        & $python -B -I (Join-Path $PSScriptRoot 'Tidy-Build.py') --backend $backend --game $game --runner $runner --compiler $compiler --cache $runtime `
+            --disc $discPath --video $identity.video --tools $toolchain
         $global:LASTEXITCODE = 0
     }
     if ($Mode -eq 'Prepare') {

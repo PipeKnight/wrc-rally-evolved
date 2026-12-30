@@ -10,7 +10,10 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
   a move on Windows. The window therefore says before moving that a new setup may follow. With square brackets in one of the two paths it always follows, because such a folder keeps its build in `%LOCALAPPDATA%`.
 
 - **Less left behind.** After a finished setup `scripts/Tidy-Build.py` moves the build's own files aside, starts the game once without a window and deletes them only if it runs. On a build for Windows made on Linux these are about 157 of 263 MB; the
-  downloaded tools stay for now. `scripts/test_tidy_build.py` checks it with a made-up build.
+  downloads of the libraries stay. `scripts/test_tidy_build.py` checks it with a made-up build.
+- **Fewer tools for playing, Windows.** Once nothing is left to build, CMake, Ninja, MinGit and the compiler's parts for other processors go: 605 of 973 MB. The compiler and Python stay, and BusyBox, whose site refuses some
+  downloads. `ToolIntegrity.cs` accepts this set, by a second fixed checksum, only for the start of a finished game. A build asks for the full set and fetches the missing tools, about 286 MB; an update does so too. Version 1.0.3 does not know the
+  small set and fetches the tools again. `scripts/test_tidied_tools.py` has made-up tools, `Test-WindowsLetters.ps1` the real ones.
 - **The disc image had a second name.** On the same drive the build made a hard link to it in the setup's folder, so deleting the image freed nothing, and a move to another drive would have copied 4 GB. The link goes after the setup and
   before a move. An image without another name stays.
 

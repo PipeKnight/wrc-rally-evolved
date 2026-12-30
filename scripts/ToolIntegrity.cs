@@ -19,6 +19,11 @@ public static class ToolIntegrity {
         {"python", "312b5c5fed435f852ddb62aa917562357a5c660b7d0064d4df9770952f029219"}
     };
 
+    // What Tidy-Build.py leaves for playing: the compiler without its parts for other processors and systems and without its debugger, and no tools
+    // that only a build needs. This set is good for the start of a finished game and never for a build.
+    const string TidiedCompiler = "c45ac9c4554298a6118ebdac278171edcd16f21c86e76bda1356d77b6633c058";
+    static readonly HashSet<string> BuildOnly = new HashSet<string> { "cmake", "ninja", "mingit" };
+
     static void CheckLink(FileSystemInfo item) {
         if ((item.Attributes & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Refusing a link in the tool cache: " + item.FullName);
@@ -37,10 +42,12 @@ public static class ToolIntegrity {
         }
     }
 
-    public static bool Matches(string root, string name) {
+    public static bool Matches(string root, string name) { return Matches(root, name, false); }
+
+    public static bool Matches(string root, string name, bool play) {
         string expected = Pins[name];
         var dir = new DirectoryInfo(root);
-        if (!dir.Exists) return false;
+        if (!dir.Exists) return play && BuildOnly.Contains(name);
         var files = new SortedDictionary<string, FileInfo>(StringComparer.Ordinal);
         Collect(dir, dir.FullName.Length + 1, files);
         // Hash large trees concurrently, then combine in the same order as
@@ -69,7 +76,8 @@ public static class ToolIntegrity {
             tree.Position = 0;
             string actual = BitConverter.ToString(sha.ComputeHash(tree)).Replace("-", "");
             return String.Equals(expected, actual, StringComparison.OrdinalIgnoreCase)
-                || (name == "cmake" && IsBracketFix(actual.ToLowerInvariant()));
+                || (name == "cmake" && IsBracketFix(actual.ToLowerInvariant()))
+                || (play && name == "llvm-mingw" && String.Equals(TidiedCompiler, actual, StringComparison.OrdinalIgnoreCase));
         }
     }
 
@@ -101,10 +109,11 @@ public static class ToolIntegrity {
 
     public static IEnumerable<string> ToolNames { get { return Pins.Keys; } }
 
+    // For the direct start, which never builds.
     public static void Verify(string portable) {
         CheckRoot(portable);
         foreach (string name in Pins.Keys)
-            if (!Matches(Path.Combine(portable, name), name))
+            if (!Matches(Path.Combine(portable, name), name, true))
                 throw new IOException("Missing or damaged " + name + " tools. Please run --prepare to repair the cache.");
     }
 }
