@@ -198,6 +198,8 @@ if (( ! direct )); then
         [[ ${old##*/} =~ ^(linux-ps2-native-recomp-[0-9a-f]{40}(-[a-z0-9-]+)?|linux-backend-[0-9a-f]{12})$ ]] || continue
         rm -rf -- "$old" || echo 'Some files of an older version could not be removed.' >&2
     done
+    python3 -B -I "$support/Tidy-Build.py" --backend "$backend" --game "$slot" --runner "$runner" --compiler "$CXX" --cache "$cache" \
+        --disc "$disc" --video "$video" || true
 fi
 printf '%s\n' "$disc" >"$data/disc.txt"
 exec 9>&-

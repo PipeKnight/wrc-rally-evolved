@@ -30,6 +30,7 @@ $resources = [ordered]@{
     'support/scripts/Warm-Card.py' = (Join-Path $PSScriptRoot 'Warm-Card.py')
     'support/scripts/Shader-Compiler.py' = (Join-Path $PSScriptRoot 'Shader-Compiler.py')
     'support/scripts/Vector-Programs.py' = (Join-Path $PSScriptRoot 'Vector-Programs.py')
+    'support/scripts/Tidy-Build.py' = (Join-Path $PSScriptRoot 'Tidy-Build.py')
     'support/scripts/VectorPrograms.ps1' = (Join-Path $PSScriptRoot 'VectorPrograms.ps1')
     'support/recomplauncher.json' = (Join-Path $root 'recomplauncher.json')
     'support/LICENSE' = (Join-Path $root 'LICENSE')

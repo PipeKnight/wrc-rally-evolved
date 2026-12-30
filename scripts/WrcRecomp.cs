@@ -647,7 +647,11 @@ internal sealed class FolderLine
     internal bool Move(string target)
     {
         bool ask = target == null;
-        if (Used) CheckIdle();
+        if (Used)
+        {
+            CheckIdle();
+            ForgetDisc(Path.Combine(Data, "cache", "setup"));
+        }
         if (ask) target = folder.Ask(Used ? Data : null);
         if (target == null) return false;
         if (Used)
@@ -673,6 +677,33 @@ internal sealed class FolderLine
         }
         Data = target;
         return true;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, [Out] uint[] information);
+
+    // The build gives the player's disc image a second name in its folder (a hard link). On another drive that would become a copy of 4 GB. An image
+    // without another name is the only one and moves along. Tidy-Build.py does the same after a setup.
+    static void ForgetDisc(string setup)
+    {
+        foreach (string backend in Directory.Exists(setup) ? Directory.GetDirectories(setup) : new string[0])
+        {
+            string games = Path.Combine(backend, "games");
+            foreach (string game in Directory.Exists(games) ? Directory.GetDirectories(games) : new string[0])
+            {
+                string image = Path.Combine(game, "disc.iso");
+                try
+                {
+                    if (!File.Exists(image)) continue;
+                    var information = new uint[13];  // BY_HANDLE_FILE_INFORMATION; number 10 counts the names
+                    using (var file = new FileStream(image, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                        if (!GetFileInformationByHandle(file.SafeFileHandle, information)) continue;
+                    if (information[10] > 1) File.Delete(image);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
     }
 
     // CMake and Ninja note the folder that they work in. A setup that was not finished would go on in the old place and fail, so it configures anew.

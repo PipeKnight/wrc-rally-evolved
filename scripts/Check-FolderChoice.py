@@ -289,7 +289,15 @@ def moving_parts(temp, other, report, disc, note, usual, built):
     code, data, setup, out = Program(home / "Game.exe", report, "--prepare", "--disc", disc).end()
     check("the next start uses the new folder", (code, data, setup) == (0, str(there), str(there / "cache/setup")), (code, data, setup, out))
 
+    games = "cache/setup/ps2-native-recomp-x/games"
+    for game in ("linked", "only"):
+        (there / games / game).mkdir(parents=True)
+    (there / games / "only/disc.iso").write_bytes(b"the only copy of a disc image")
     now = tree(there)
+    image = there.with_name("my disc.iso")
+    image.write_bytes(os.urandom(5000))
+    os.link(image, there / games / "linked/disc.iso")  # as scripts/port.sh of the build makes it
+    content = image.read_bytes()
     run = Program(home / "Game.exe", report)
     fields, buttons, said = run.form("Change...")
     run.press(buttons["Change..."])
@@ -304,6 +312,7 @@ def moving_parts(temp, other, report, disc, note, usual, built):
     time.sleep(1)
     fields, buttons, said = run.form("Change...")
     check("the files move with the button, to another drive too", same(drive, now) and not there.exists() and f"Files are in: {drive}" in said(), said())
+    check("the build's second name of the disc image does not become a copy", not (drive / games / "linked/disc.iso").exists() and image.read_bytes() == content)
     run.press(buttons[PLAY])
     code, data, _, out = run.end()
     check("and the game starts from there", code == 0 and data == str(drive) and same(drive, now), (code, data, out))

@@ -9,6 +9,11 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
 - **After a move**, files of CMake that name the old folder are deleted, so that an unfinished setup configures anew. By reading the code, nothing that a finished game checks depends on its folder. **Open:** nobody has seen a finished game start after
   a move on Windows. The window therefore says before moving that a new setup may follow. With square brackets in one of the two paths it always follows, because such a folder keeps its build in `%LOCALAPPDATA%`.
 
+- **Less left behind.** After a finished setup `scripts/Tidy-Build.py` moves the build's own files aside, starts the game once without a window and deletes them only if it runs. On a build for Windows made on Linux these are about 157 of 263 MB; the
+  downloaded tools stay for now. `scripts/test_tidy_build.py` checks it with a made-up build.
+- **The disc image had a second name.** On the same drive the build made a hard link to it in the setup's folder, so deleting the image freed nothing, and a move to another drive would have copied 4 GB. The link goes after the setup and
+  before a move. An image without another name stays.
+
 ## After 1.0.2, not released yet
 
 - A second start while the game runs is refused, by the lock beside the memory card (after my Tokyo Xtreme Racer Zero port, 933658b). It used to open a game without a card. Setup and starts with `--no-save` are not affected. `scripts/test_second_start.py`.

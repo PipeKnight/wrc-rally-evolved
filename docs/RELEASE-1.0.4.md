@@ -3,6 +3,7 @@
 - **Windows: choose where the game goes.** The start window shows the folder for the game's files and the free space of the drive. **Change...** picks another folder before the setup. Without a change everything goes beside the program, as before.
 - **Move an existing installation.** The same button moves it, or start the program with `--move`. Memory card, keys, quick saves and logs are copied and compared first; only then the old folder is deleted. While the game or its setup runs, nothing is moved. `--where` lists where everything is.
 - **A newer program finds your files.** An EXE of a later version in another folder uses the installation that you have, with its memory card.
+- **Less left behind after the setup.** The files that only the build needed are deleted, about 150 MB. On Windows the setup also kept a second name for your disc image, so if you deleted the image, its space stayed in use. That name goes too.
 
 ### Start here
 

@@ -210,8 +210,10 @@ try {
         if ($LASTEXITCODE -and $readyMessage -eq 'progress 1.0 Ready to play') {
             $readyMessage = 'progress 1.0 Setup complete. The graphics card was not prepared, so the first start takes longer.'
         }
-        $global:LASTEXITCODE = 0
         Remove-OldBackends $setup $backend
+        # The game is ready. Its result never stops the setup.
+        & $python -B -I (Join-Path $PSScriptRoot 'Tidy-Build.py') --backend $backend --game $game --runner $runner --compiler $compiler --cache $runtime --disc $discPath --video $identity.video
+        $global:LASTEXITCODE = 0
     }
     if ($Mode -eq 'Prepare') {
         Write-Output $readyMessage
