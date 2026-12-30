@@ -71,6 +71,9 @@ jobs:
       - name: Test the folders of the patched sources in the PowerShell that players have
         shell: powershell
         run: ./scripts/Test-WindowsUpdate.ps1 -BackendArchive build/ci/backend.zip
+      - name: Set the game up with the finished EXE, marked as downloaded, and a made-up disc
+        shell: pwsh
+        run: python -B scripts/Check-FinishedExe.py build/ci/release/WrcRecomp-Windows-x64.exe
       - name: Upload Windows release files
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:

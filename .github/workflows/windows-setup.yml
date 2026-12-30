@@ -1,0 +1,45 @@
+# Started by hand: the published EXE of the newest version over folders that older versions set up. A made-up disc, no game data.
+name: Windows setup over older versions
+
+on:
+  workflow_dispatch:
+    inputs:
+      new:
+        description: Version whose EXE goes over the others
+        default: v1.0.2
+      old:
+        description: Versions that set the folder up first
+        default: v0.2.6 v1.0.0 v1.0.1
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Fetch the published EXEs and set up
+        shell: pwsh
+        env:
+          NEW: ${{ inputs.new }}
+          OLD: ${{ inputs.old }}
+        run: |
+          $over = @()
+          foreach ($version in @($env:NEW) + $env:OLD.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
+            if ($version -notmatch '^v[0-9.]+$') { throw "Not a version: $version" }
+            New-Item -ItemType Directory -Force "exe/$version" | Out-Null
+            Invoke-WebRequest "https://github.com/PipeKnight/wrc-rally-evolved/releases/download/$version/WrcRecomp-Windows-x64.exe" -OutFile "exe/$version/WrcRecomp-Windows-x64.exe"
+            if ($version -ne $env:NEW) { $over += "exe/$version/WrcRecomp-Windows-x64.exe" }
+          }
+          python -B scripts/Check-FinishedExe.py "exe/$env:NEW/WrcRecomp-Windows-x64.exe" --work work --over @over
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        if: always()
+        with:
+          name: setup-logs
+          path: work/logs
+          retention-days: 7
