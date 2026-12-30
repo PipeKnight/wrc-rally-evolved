@@ -1,0 +1,198 @@
+XGKICK reads the packet one instruction later, so a store in the next pair is still in it.
+
+By ripsnort, ps2-native-recomp commit ae0af58a (6 December 2026, MIT), with the follow-up 97be0401 by exoteric33 where it applies.
+Fitted to 157e1781: that revision has no kick check and does not count the rounds of VU1 loops, so those lines are left out.
+Replaces vu-kick-store.patch; the two must not be applied together.
+
+--- a/recomp/vurecomp_gen.cpp
++++ b/recomp/vurecomp_gen.cpp
+@@ -352,7 +352,7 @@
+     bool reads_flags = false, reads_status = false;
+     // FSAND with a mask inside the low four bits: reads only the flags of one result, which FlagPipeV keeps (status_low()).
+     bool reads_status_low = false;
+-    bool branch = false, jump = false;
++    bool branch = false, jump = false, kick = false;
+     std::uint32_t target = 0;
+     bool supported = true;
+     // Registers and lanes whose bits the instruction reads as they are (see Upper::raw_reads).
+@@ -466,7 +466,12 @@
+         // VIF0; the no-argument helpers expose VU1's latched values.
+         case 0x68: c = std::format("set_vi(r, {}, {}); ", it, unit0 ? "0u" : "vu::top()"); break;
+         case 0x69: c = std::format("set_vi(r, {}, {}); ", it, unit0 ? "vu::itop(0)" : "vu::itop()"); break;
+-        case 0x6C: c = std::format("vu::kick(1, r.vi[{}]); ", is); break;
++        // XGKICK has a 1-instruction delay before the GIF reads VU1 memory, so a store in the
++        // immediately following instruction (e.g. SQI in the [E]-bit delay slot) completes first.
++        case 0x6C:
++            l.kick = true;
++            c = std::format("pendk = true; kaddr = r.vi[{}]; ", is);
++            break;
+         case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75: case 0x76: case 0x78: case 0x79: case 0x7A: case 0x7C: case 0x7D: case 0x7E:
+             reads(fs, 0xFu);
+             c = std::format("efu(r, {}u, {}u, {}u); ", index, fs, fsf);
+@@ -615,7 +620,7 @@
+         if (ps2::vu::q_unit_latency(lo, hi) || ps2::vu::waits_q(lo, hi)) return false;
+         if (!has_lower) return true;
+         const Lower l = lower(lo, pc, m, true);
+-        return l.supported && l.code.find("vu::kick(") == std::string::npos && !ps2::vu::branch_in_delay_slot(img.data(), m, pc);
++        return l.supported && !l.kick && !ps2::vu::branch_in_delay_slot(img.data(), m, pc);
+     };
+     bool calls = false;
+     for (std::uint32_t pc : own) {
+@@ -722,7 +727,7 @@
+         any_status_low = any_status_low || l.reads_status_low;
+         any_flags = any_flags || l.reads_flags;
+         any_q = any_q || l.code.find("fl.end_q(") != std::string::npos;
+-        if (p.unit == 0 && (!l.supported || (l.jump && !dyn) || l.code.find("vu::kick(") != std::string::npos)) return {};
++        if (p.unit == 0 && (!l.supported || (l.jump && !dyn) || l.kick)) return {};
+         lowers[pc] = l;
+     }
+     std::map<std::uint32_t, bool> live_in;
+@@ -969,8 +974,21 @@
+             if (lanes[reg]) text += std::format("{}({}, {}); ", daz ? "vflushd" : "vflush", raw(reg), lane_mask(lanes[reg]));
+         return text;
+     };
++    bool any_kick = false;
++    std::set<std::uint32_t> kick_next;
++    for (std::uint32_t pc : pcs) {
++        if (lowers[pc].kick) {
++            any_kick = true;
++            for (std::int64_t s : successors(pc))
++                if (s >= 0 && in.count(static_cast<std::uint32_t>(s))) kick_next.insert(static_cast<std::uint32_t>(s));
++        }
++    }
+     // What has to be flushed where a pair leaves for the interpreter or ends the program, and on the way from one pair to another.
+-    const auto leave = [&](std::uint32_t pc) { return lazy ? flush(a_out[pc], pc) : std::string(); };
++    const auto leave = [&](std::uint32_t pc) {
++        std::string text = lazy ? flush(a_out[pc], pc) : std::string();
++        if (any_kick) text += "if (pendk) { pendk = false; vu::kick(1, kaddr); } ";
++        return text;
++    };
+     const auto meet = [&](std::uint32_t from, std::uint32_t to) {
+         if (!lazy || !in.count(to)) return std::string();
+         Lanes lanes{};
+@@ -1008,6 +1026,7 @@
+     std::string o = head + std::string(late_flags ? "    FlagPipeV fl;\n" : "    FlagPipe fl;\n") + std::string("    fl.start(r);\n    bool pend = false, pendj = false, ending = false;\n    std::uint32_t jpc = 0;\n    (void)pend;\n    (void)pendj;\n    (void)ending;\n    (void)jpc;\n") +
+                     (moved ? std::format("    const std::uint32_t sh = (vu::entry() - {}u) & {}u;\n    (void)sh;\n", p.entry & kMask, kMask) : std::string());
+     if (p.unit == 0) o += "    std::uint32_t steps = 0;\n";
++    if (any_kick) o += "    bool pendk = false;\n    std::uint32_t kaddr = 0;\n    (void)pendk;\n    (void)kaddr;\n";
+     if (dyn) o += "    const Vu0Regs saved = r;\n    std::uint8_t saved_mem[4096];\n    std::memcpy(saved_mem, mem, sizeof saved_mem);\n";
+     if (!delay.empty()) o += "    std::uint16_t bk = 0, next_bk = 0;\n    unsigned bi = 0;\n    (void)bk;\n    (void)next_bk;\n    (void)bi;\n";
+     // An instruction whose stall depends on the path that led to it reads the pipeline state index `st` the edges set.
+@@ -1057,13 +1076,18 @@
+         if (hi & 0x80000000u) body += std::format("r.i = {}u; ", lo);
+         else if (!l.supported) body += "vu::interpret(1, " + addr(pc) + "); return; ";
+         else {
+-            if (lazy && any_arith && !daz_in[pc]) replace_all(lcode, "vu::kick(1, ", "vkick_last(daz, 1, ");
++            if (kick_next.count(pc) && l.kick) body += "const bool k_now = pendk; const std::uint32_t k_a = kaddr; if (k_now) pendk = false; ";
+             body += lcode;
+         }
+         if (keep_bk.count(pc)) body += "bk = next_bk; ";
+         if (set_bi.count(pc)) body += std::format("bi = {}u; ", std::max(def[pc], 0));
+         body += u.post;
+         if (!(hi & 0x80000000u) && l.supported) body += l.after_upper;
++        if (kick_next.count(pc)) {
++            const char *kc = (lazy && any_arith && !daz_in[pc]) ? "vkick_last(daz, 1, " : "vu::kick(1, ";
++            if (!(hi & 0x80000000u) && l.supported && l.kick) body += std::format("if (k_now) {{ {}k_a); }} ", kc);
++            else body += std::format("if (pendk) {{ pendk = false; {}kaddr); }} ", kc);
++        }
+         std::string stop;
+         if (p.unit == 0) {
+             stop = std::format("if (steps >= 1000000u) {{ std::fprintf(stderr, \"[vu0] program at 0x{:04X} did not end\\n\"); return; }} ", p.entry);
+@@ -1201,7 +1225,7 @@
+ // are then left alone and built again (vu_live.cpp). 16: VU1 programs keyed by program_key_moved, with the shift `sh` in them.
+ // 17: a read of Q decided from the program's own pairs only (q_read_kind with the entry), so one key always means one result.
+ // 19: VU0 programs that poll the EE in a branch to themselves are built to park there and go on at the CTC2 (#152).
+-const char *const kGeneratorVersion = "vurecomp 19";
++const char *const kGeneratorVersion = "vurecomp 19 kick-delay";
+ 
+ // The key a program is built and found under, worked out from its code: VU0 keeps program_key (the address counts), VU1 has program_key_moved
+ // (the same code at any address is one program). A recording of the old kind (VU1, its name holds a key that counted the address) is a
+--- a/runtime/src/vu_micro.cpp
++++ b/runtime/src/vu_micro.cpp
+@@ -57,6 +57,11 @@
+     std::int32_t fsset = -1;
+     // where this run of the interpreter started: a read of Q is decided from the pairs it can reach (q_read_kind)
+     std::uint32_t start = 0;
++    // XGKICK starts reading VU1 memory after a 1-instruction delay (2 cycles on real PS2 hardware),
++    // so a store in the immediately following instruction (e.g. SQI in the [E]-bit delay slot, as in
++    // PaRappa the Rapper 2) completes before the GIF reads the packet.
++    bool xgkick_pending = false;
++    std::uint32_t xgkick_addr = 0;
+ };
+ 
+ Vu0Regs g_vu1;
+@@ -719,7 +724,11 @@
+         // ITOP in the VIF0. Sharing them lost VU1 its TOP whenever the VIF0 started a program, and gave VU0 whatever VU1 had latched.
+         case 0x68: store_vi(r, it, u.code == g_vu1_code ? g_top : 0u); break;
+         case 0x69: store_vi(r, it, u.code == g_vu1_code ? g_itop : vif::itop(0)); break;
+-        case 0x6C: xgkick(u, r.vi[is]); break;
++        case 0x6C:
++            if (u.xgkick_pending) xgkick(u, u.xgkick_addr);
++            u.xgkick_pending = true;
++            u.xgkick_addr = r.vi[is];
++            break;
+         case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75: case 0x76: case 0x78: case 0x79: case 0x7A: case 0x7C: case 0x7D: case 0x7E:
+             vuops::efu(r, index, fs, fsf);
+             break;
+@@ -1451,6 +1460,9 @@
+         std::uint16_t was[16];
+         view.snapshot(r, was);
+         view.arm(u, r);
++        const bool kick_now = u.xgkick_pending;
++        const std::uint32_t kick_addr = u.xgkick_addr;
++        if (kick_now) u.xgkick_pending = false;
+         if (hi & 0x80000000u) {
+             r.i = lo;
+         } else {
+@@ -1460,6 +1472,9 @@
+             if (branch) npc = target;
+             if (branch && record_jumps && n == 1 && ((lo >> 25) == 0x24u || (lo >> 25) == 0x25u)) lookup(target);
+         }
++        if (kick_now) {
++            xgkick(u, kick_addr);
++        }
+         u.branch_vi = nullptr;
+         view.commit(was, lo, hi);
+         if (out.target > 0) {
+@@ -1485,6 +1500,10 @@
+         r.vf[0].w[3] = fp::kOne;
+         r.vi[0] = 0;
+         if (ending) {
++            if (u.xgkick_pending) {
++                u.xgkick_pending = false;
++                xgkick(u, u.xgkick_addr);
++            }
+             pipe.flush_q(r);
+             r.tpc = pc;
+             return;
+@@ -1583,6 +1602,9 @@
+         std::uint16_t was[16];
+         view.snapshot(r, was);
+         view.arm(u, r);
++        const bool kick_now = u.xgkick_pending;
++        const std::uint32_t kick_addr = u.xgkick_addr;
++        if (kick_now) u.xgkick_pending = false;
+         if (hi & 0x80000000u) {
+             r.i = lo;
+         } else {
+@@ -1605,6 +1627,9 @@
+             }
+             if (branch && n == 0 && (lo >> 25) == 0x25u) note_vu0_call(target);
+         }
++        if (kick_now) {
++            xgkick(u, kick_addr);
++        }
+         u.branch_vi = nullptr;
+         view.commit(was, lo, hi);
+         commit(r, out);
+@@ -1623,6 +1648,10 @@
+         r.vf[0].w[3] = fp::kOne;
+         r.vi[0] = 0;
+         if (ending) {
++            if (u.xgkick_pending) {
++                u.xgkick_pending = false;
++                xgkick(u, u.xgkick_addr);
++            }
+             if (log_calls && n == 0) log_state("vu0ret");
+             pipe.flush_q(r);
+             r.tpc = pc;

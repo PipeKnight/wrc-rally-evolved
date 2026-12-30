@@ -20,7 +20,7 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 |---|---|
 | `name`, `title`, `package`, `version`, `code` | Names and version of the package |
 | `repo` | The game's repository beside this one. Its `patches`, `LICENSE` and icon (`store-art` or `packaging`) are used |
-| `patches` | Patches of the backend from there, in order. Leave out what only the desktop's window, sound and setup need |
+| `patches` | Patches of the backend from there, in order; one that is missing there is taken from this folder. Leave out what only the desktop's window, sound and setup need. `vu-xgkick-delay.patch` here is by ripsnort and exoteric33 (ps2-native-recomp `ae0af58a` and `97be0401`, MIT), fitted to our version |
 | `frame24=1` | Only for a game that draws into a 24-bit frame: the fast drawing programs take it too, and the memory of a texture with mipmaps is worked out level by level. See `frame24()` in [`ordered_shader.py`](../ordered_shader.py) |
 | `archive` | A short name of the game |
 | `boot`, `elf_sha` | The reference program and its SHA-256 |

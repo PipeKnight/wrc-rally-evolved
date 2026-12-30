@@ -49,7 +49,8 @@ def prepare(work, cache, repo, patches):
         if path.suffix in (".cpp", ".hpp", ".inc", ".txt") and path.is_file():
             path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
     for name in patches:
-        patch = next(p for p in (repo / "patches" / f"ps2-native-recomp-{name}.patch", repo / "patches" / f"{name}.patch") if p.is_file())
+        patch = next(p for p in (repo / "patches" / f"ps2-native-recomp-{name}.patch", repo / "patches" / f"{name}.patch",
+                                      Path(__file__).resolve().parent / f"{name}.patch") if p.is_file())      # last: one that the game's repository does not have yet
         subprocess.run(["git", "apply", "--no-index", patch], cwd=engine, check=True,
                        env={**os.environ, "GIT_CEILING_DIRECTORIES": str(work)})
 
