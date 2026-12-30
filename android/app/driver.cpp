@@ -224,7 +224,17 @@ report::Counts counts(const Audio &audio) {
 }
 #endif
 
-#ifndef BENCH_HOST
+#ifdef BENCH_HOST
+// No Java here to ask (interactive/bench/host.sh): the program of Linux does it, so a test picks the translation as the phone does.
+static std::string host_digest(const std::string &card, const std::vector<uint8_t> &elf) {
+    const auto name = card + ".program";
+    char text[65]{};
+    if (auto *f = std::fopen(name.c_str(), "wb")) std::fwrite(elf.data(), 1, elf.size(), f), std::fclose(f);
+    if (auto *p = popen(("sha256sum '" + name + "'").c_str(), "r")) { if (!std::fgets(text, sizeof text, p)) text[0] = 0; pclose(p); }
+    std::remove(name.c_str());
+    return text;
+}
+#else
 // SHA-256 of a program, by Java. Empty after a Java exception.
 std::string digest(JNIEnv *env, jclass activity, std::vector<uint8_t> &program) {
     auto method = env->GetStaticMethodID(activity, "digest", "(Ljava/nio/ByteBuffer;)Ljava/lang/String;");
@@ -264,13 +274,13 @@ std::string play(JNIEnv *env, jclass activity, int fd, const std::string &card, 
     const mobile::Program *program = nullptr;
     for (int selectors = 0;; ++selectors) {
 #ifdef BENCH_HOST
-        program = &mobile::programs[selectors];                    // no Java here to ask: the disc's program and what it starts come first
+        const auto sha256 = host_digest(card, elf);
 #else
         const auto sha256 = digest(env, activity, elf);
         if (sha256.empty()) return env->ExceptionCheck() ? "" : "Cannot check the disc.";
+#endif
         program = mobile::find(mobile::programs, sha256);
         if (!program) return mobile::refusal(edition, sha256, mobile::tried, complete);
-#endif
         if (!program->starts) break;
         if (program->serial) edition = mobile::behind(edition, program->serial);
         if (selectors == 2) return "Cannot find the game behind the disc's selector.";

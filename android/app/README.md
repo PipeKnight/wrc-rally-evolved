@@ -28,6 +28,7 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 | `patches` | Patches of the backend from there, in order; one that is missing there is taken from this folder. Leave out what only the desktop's window, sound and setup need. `vu-xgkick-delay.patch` here is by ripsnort and exoteric33 (ps2-native-recomp `ae0af58a` and `97be0401`, MIT), fitted to our version |
 | `frame24=1` | Only for a game that draws into a 24-bit frame: the fast drawing programs take it too, and the memory of a texture with mipmaps is worked out level by level. See `frame24()` in [`ordered_shader.py`](../ordered_shader.py) |
 | `late_depth=1` | Only for a game that reads the depth of the sun back from the picture: [`late-depth.patch`](../interactive/late-depth.patch), so that it does not wait for the graphics chip. The translation needs the translator's `--late-depth` with the addresses in `game.env` |
+| `wide=1` | Only for a game whose race the fast drawing programs refuse because of fog, a 16-bit depth buffer, other alpha tests or other texture formats: one more program that takes them. See `wide()` in [`ordered_shader.py`](../ordered_shader.py). `PS2_WIDE=0` turns it off, to compare. |
 | `archive` | A short name of the game |
 | `boot`, `elf_sha` | The reference program and its SHA-256 |
 | `half` | `true`: every second picture is left out unless the player changes it |

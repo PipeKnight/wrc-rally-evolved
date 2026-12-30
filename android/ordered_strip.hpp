@@ -32,7 +32,7 @@ inline unsigned parts=511;
 inline bool stack(){ return mode==TourStack || mode==FeedbackStack || mode==RallyStack; }
 inline bool part(Part p){ return stack() && (parts&p) && (mode!=RallyStack || (p&(Uploads|Palette))); }
 // Which shader a finished batch gets. 0 to 3 are the older pipelines; a mode of its own puts its shader in 2.
-enum Kind : unsigned { NoKind, KindOverlay=4, KindInset, KindLanes, KindColumns, KindSweep, KindRaw, KindMips, KindPlain, Kinds };
+enum Kind : unsigned { NoKind, KindOverlay=4, KindInset, KindLanes, KindColumns, KindSweep, KindRaw, KindMips, KindPlain, KindWide, KindWideMips, Kinds };
 inline bool trace=false;
 inline u32 clock_first=0;
 u32 marker();
@@ -61,6 +61,7 @@ inline u64 lane_batches=0,lane_depth=0,lane_blend=0,lane_blocks=0;
 inline u64 inset_batches=0,inset_prims=0,inset_setups=0,inset_tiles=0,inset_entries=0;
 inline u64 overlay_batches=0,overlay_prims=0,overlay_setups=0,overlay_tiles=0,overlay_entries=0;
 inline u64 raw_batches=0,raw_prims=0,raw_sprites=0,raw_setups=0,raw_tiles=0,raw_entries=0;
+inline u64 wide_batches=0,wide_prims=0;
 inline u64 dual_batches=0,dual_prims=0,dual_setups=0;
 inline u64 worker_materials=0;
 inline u64 direct_reuses=0,decode_jobs=0,decode_words=0;
@@ -581,6 +582,7 @@ inline void report(){
         std::fprintf(stderr,"[ordered-base] batches=%llu prims=%llu\n",
                      (unsigned long long)specialized,(unsigned long long)specialized_prims);
     const auto& b=batches;
+    if(wide_batches) std::fprintf(stderr,"[ordered-wide] batches=%llu prims=%llu\n",(unsigned long long)wide_batches,(unsigned long long)wide_prims);
     std::fprintf(stderr,"[ordered-gpu] batches=%llu eligible=%llu prims=%llu selected=%llu bounds=%llu alias=%llu texture=%llu kind=%llu state=%llu\n",
         (unsigned long long)b.batches,(unsigned long long)b.eligible,(unsigned long long)b.prims,
         (unsigned long long)b.selected,(unsigned long long)b.bounds,(unsigned long long)b.alias,(unsigned long long)b.texture,

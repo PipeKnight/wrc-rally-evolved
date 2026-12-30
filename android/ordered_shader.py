@@ -95,8 +95,8 @@ fn old_depth(k: u32) -> u32 {
     }""")
 
 
-def lean(src):
-    """A second module used only for eligible MOBILE32 raster commands."""
+def lean(src,wide=False):
+    """A second module used only for eligible MOBILE32 raster commands. `wide` keeps every texture format, fog and the whole alpha test."""
     src=native(src,split=False)
     # Both primitive builders clip the integer sample box to the scissor.
     # Reject scan masks in the batch predicate. Test Z before loading Setup.
@@ -127,9 +127,10 @@ def lean(src):
     begin=src.index("fn in_snapshot(")
     end=src.index("\n}",begin)+2
     src=src[:begin]+"fn in_snapshot(word: u32) -> bool { return false; }"+src[end:]
-    begin=src.index("        case 0x02u,",src.index("fn convert("))
-    end=src.index("\n        default {",begin)
-    src=src[:begin]+"""        case 0x13u, 0x14u {
+    if not wide:
+        begin=src.index("        case 0x02u,",src.index("fn convert("))
+        end=src.index("\n        default {",begin)
+        src=src[:begin]+"""        case 0x13u, 0x14u {
             let idx = select(raw & 255u, (s.csa & 15u) * 16u + (raw & 15u), s.tpsm == 0x14u);
             let e = clut[s.clut * CLUT_ENTRIES + idx];
             if (s.cpsm <= 1u) { return e; }
@@ -140,6 +141,7 @@ def lean(src):
     src=src[:begin]+"""    let zte = true;
     zl = pix_zl;
 """+src[end:]
+    if wide: return src
     begin=src.index("    if (has(s, F_FGE))",src.index("fn plot("))
     end=src.index("    if (write_fb) {",begin)
     src=src[:begin]+"""    let write_fb = true;
@@ -1368,3 +1370,68 @@ Range mip_range(const std::uint32_t *setup, const std::uint32_t *mip, std::uint3
                     if(fmt==0x1b || meets){
 """)
     return code
+
+
+def wide(code, source):
+    """For games whose race the fast programs above refuse: fog, a 16-bit depth buffer, any alpha test, any texture format.
+
+    One more program, with and without mipmaps, for batches that got none of the others. Like them it keeps the pixel's color and depth in
+    registers from the first shape to the last; what it leaves out is only what wide_target() excludes: destination alpha tests, scan masks,
+    lines and points, textures in the memory that the batch draws to. A 16-bit depth value shares its word with another pixel, so the change
+    of the own half goes back with one atomicXor. The game's game.env asks for this with wide=1. PS2_WIDE=0 turns it off, to compare.
+    """
+    src = owned(lean(source, wide=True))
+    place = "        pix_zl = Loc((zbase + (offset ^ 1536u)) & 1048575u, 0u, data[setups + 39u]);"
+    src = once(src, place, "        if (data[setups + 39u] == 0xFFFFu) { pix_zl = addr(fmt_at(setups + 35u),sx,sy); } else {\n    " + place + "\n        }")
+    src = once(src, "        owned_z = atomicLoad(&vram[pix_zl.word]);", "        owned_z = atomicLoad(&vram[pix_zl.word]) >> pix_zl.shift;")
+    src = once(src, "        if (owned_z != before_z) { atomicStore(&vram[pix_zl.word],owned_z); }", """        if (owned_z != before_z) {
+            if (pix_zl.mask == 0xFFFFu) { atomicXor(&vram[pix_zl.word],((owned_z ^ before_z) & 0xFFFFu) << pix_zl.shift); }
+            else { atomicStore(&vram[pix_zl.word],owned_z); }
+        }""")
+    src = four_taps(src)
+    src = once(src, "        } else {\n            // T8 tables count bytes, T4 tables count nibbles.", """        } else if (s.tpsm != 0x13u && s.tpsm != 0x14u) {
+            taps = vec4<u32>(fetch_at(s,xa,ya,k),fetch_at(s,xb,ya,k),fetch_at(s,xa,yb,k),fetch_at(s,xb,yb,k));
+        } else {
+            // T8 tables count bytes, T4 tables count nibbles.""")
+    code = once(code, "\n\nvoid flush_batch() {", """
+
+bool wide_target(const Batch &b) {
+    static const bool on = os::env("PS2_WIDE") != "0";
+    if (!on || !mobile_color32 || !b.ordered_shapes || b.fpsm != PSMCT32 ||
+        (b.zpsm != PSMZ32 && b.zpsm != PSMZ24 && b.zpsm != PSMZ16 && b.zpsm != PSMZ16S)) return false;
+    if (!b.fbw || b.minx < 0 || b.miny < 0 || unsigned(b.maxx) >= 64 * b.fbw) return false;
+    const auto color = pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy);
+    const auto depth = pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy);
+    if (color.hi > kMemorySize || depth.hi > kMemorySize) return false;
+    // Displays are drawn with the depth buffer's address left at the frame's: no shape of the batch tests or writes a depth value then.
+    bool deep = false;
+    for (std::size_t i = 0; i < b.setups.size(); i += kSetupWords) deep = deep || !(b.setups[i] & 32u) || ((b.setups[i + 7] >> 8) & 3u) != 1u;
+    if (deep && color.overlaps(depth.lo, depth.hi)) return false;
+    for (const auto &t : g_batch_reads)
+        if (t.hi > kMemorySize || t.overlaps(color.lo, color.hi) || (deep && t.overlaps(depth.lo, depth.hi))) return false;
+    for (std::size_t i = 0; i < b.setups.size(); i += kSetupWords) {
+        const auto *s = b.setups.data() + i;
+        const auto f = s[0], m = s[7];
+        if ((f & 128u) || !(f & 512u) || !(m & 768u) || (m & (3u << 28))) return false;
+        if ((f & 2u) && (!ordered_strip::bounded_axis((m >> 24) & 3u, s[15] & 255u, s[18]) ||
+                         !ordered_strip::bounded_axis((m >> 26) & 3u, s[15] >> 8, s[19]))) return false;
+    }
+    ++ordered_strip::wide_batches;
+    ordered_strip::wide_prims += b.prims.size() / kPrimWords;
+    return true;
+}
+
+void flush_batch() {""")
+    code = once(code, "    if((g_material || ordered_strip::stack()) && ordered_strip::tile_material() && !snapshot && !g_split &&\n",
+                """    if (ordered_strip::stack() && !snapshot && !g_split && !lists.strips && !g_commands.back().strips && wide_target(b))
+        g_commands.back().mip = mip_offset != ~0u ? ordered_strip::KindWideMips : ordered_strip::KindWide;
+    if((g_material || ordered_strip::stack()) && ordered_strip::tile_material() && !snapshot && !g_split &&
+""")
+    code = once(code, "                {ordered_strip::KindPlain,ordered_strip::part(ordered_strip::Plain),kOrderedSolid}};",
+                """                {ordered_strip::KindPlain,ordered_strip::part(ordered_strip::Plain),kOrderedSolid},
+                {ordered_strip::KindWide,true,kOrderedWide},{ordered_strip::KindWideMips,true,kOrderedWide}};""")
+    code = once(code, "k==ordered_strip::KindOverlay || k==ordered_strip::KindInset || k==ordered_strip::KindMips;",
+                "k==ordered_strip::KindOverlay || k==ordered_strip::KindInset || k==ordered_strip::KindMips || k==ordered_strip::KindWideMips;")
+    code = once(code, "const bool native=mip || k==ordered_strip::KindSweep || k==ordered_strip::KindPlain;",
+                "const bool native=mip || k==ordered_strip::KindSweep || k==ordered_strip::KindPlain || k==ordered_strip::KindWide;")
+    return 'static const char kOrderedWide[]=R"GSW(' + src + ')GSW";\n' + code
