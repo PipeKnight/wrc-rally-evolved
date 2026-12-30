@@ -45,6 +45,15 @@ user.GetDlgCtrlID.argtypes = [wintypes.HWND]
 results, begin = [], time.monotonic()
 
 
+def said_in(file):
+    """The output of a program: in UTF-8 on GitHub's machines, in the old code page of the console elsewhere."""
+    data = file.read_bytes()
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("oem", errors="replace")
+
+
 def check(name, good, seen=""):
     results.append(bool(good))
     print(f"{PART:8} {time.monotonic() - begin:4.0f} s  " + ("ok      " if good else "FAILED  ") + name + ("" if good else f": {seen}"), flush=True)
@@ -105,7 +114,7 @@ class Program:
                     time.sleep(0.5)
                     return window
             time.sleep(0.1)
-        said = self.out.read_text(errors="replace")
+        said = said_in(self.out)
         raise SystemExit(f"No window '{what}'; exit {self.process.poll()}, windows {[(kind(w), text(w), [(kind(p), text(p)) for p in parts(w)]) for w in windows(self.process.pid)]}\n{said}")
 
     def form(self, button):
@@ -121,7 +130,7 @@ class Program:
             if self.process.poll() is not None:
                 break
             time.sleep(0.1)
-        raise SystemExit(f"No window with {button!r}; exit {self.process.poll()}, windows {[(text(w), [text(p) for p in parts(w)]) for w in windows(self.process.pid)]}\n{self.out.read_text(errors='replace')}")
+        raise SystemExit(f"No window with {button!r}; exit {self.process.poll()}, windows {[(text(w), [text(p) for p in parts(w)]) for w in windows(self.process.pid)]}\n{said_in(self.out)}")
 
     def write(self, field, value):
         user.SendMessageTimeoutW(field, 0x0C, 0, ctypes.create_unicode_buffer(str(value)), 2, 5000, None)
@@ -143,10 +152,10 @@ class Program:
             code = self.process.wait(90)
         except subprocess.TimeoutExpired:
             shown = [[text(w), *(text(p) for p in parts(w))] for w in windows(self.process.pid)]
-            raise SystemExit(f"The program waits. Its windows: {shown}\n{self.out.read_text(errors='replace')}")
+            raise SystemExit(f"The program waits. Its windows: {shown}\n{said_in(self.out)}")
         given = self.report.read_text(encoding="utf-8").splitlines() if self.report.is_file() else []
         value = lambda name: given[given.index(name) + 1] if name in given else None
-        return code, value("-DataDirectory"), value("-SetupDirectory"), self.out.read_text(errors="replace")
+        return code, value("-DataDirectory"), value("-SetupDirectory"), said_in(self.out)
 
 
 def enabled(window):

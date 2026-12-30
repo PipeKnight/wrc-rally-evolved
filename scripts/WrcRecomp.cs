@@ -421,6 +421,7 @@ internal static class WrcRecomp
         };
         command.AddRange(options);
         if (fullscreen) command.Add("-Fullscreen");
+        Directory.CreateDirectory(data);  // the support files have made it already, unless there are none
         if (mode != "Inspect") File.WriteAllText(lastDisc, Path.GetFullPath(disc), Encoding.UTF8);
         string powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         if (interactive)
