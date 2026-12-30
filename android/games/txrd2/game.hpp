@@ -13,7 +13,10 @@ inline constexpr Program programs[] = {
 };
 inline constexpr char tried[] = "SLUS-21394";
 inline constexpr const char *files[] = {"BUILD.DAT", "BUILD.TOC", "MOV/MV0/00_OP.PSS"};
-inline constexpr Switch switches[] = {{"PS2_FRAME_DROP_BEHIND", "1"}};      // the chip needs about 24 ms for a race picture: leave one out as soon as the drawing is late
+inline constexpr Switch switches[] = {
+    {"PS2_FRAME_DROP_BEHIND", "1"},             // the chip needs about 24 ms for a race picture: leave one out as soon as the drawing is late
+    {"PS2_TXRD2_FOLIAGE_GUARD", "1"},           // as on the desktop (trees.patch): trees and rails that reach behind the camera would lie over the road and the car
+};
 #ifdef ORDERED_RENDERER
 inline constexpr auto drawing = ordered_strip::TourStack;
 #endif
