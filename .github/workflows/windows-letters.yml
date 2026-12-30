@@ -1,0 +1,35 @@
+# Started by hand: this version set up to its end in folders with letters of several languages, one set for each kind of trouble. A made-up disc, no game data.
+name: Windows setup in folders with letters
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        letters: ["José Iñaki Ángel Íñigo", "Łukasz Иван Ж"]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build the EXE
+        shell: pwsh
+        run: |
+          Invoke-WebRequest 'https://codeload.github.com/exoteric33/ps2-native-recomp/zip/157e1781de61c1b338986a8f6350024838c048f1' -OutFile backend.zip
+          ./scripts/New-WindowsPreview.ps1 -BackendArchive backend.zip -Destination release
+      - name: Set up to the end, the folder for temporary files has these letters too
+        shell: pwsh
+        env:
+          LETTERS: ${{ matrix.letters }}
+        run: |
+          $folder = "$env:RUNNER_TEMP/$env:LETTERS"
+          $env:TEMP = $env:TMP = (New-Item -ItemType Directory "$folder/Temp").FullName
+          python -B scripts/Check-FinishedExe.py release/WrcRecomp-Windows-x64.exe --work $folder --to-the-end
+          exit $LASTEXITCODE
