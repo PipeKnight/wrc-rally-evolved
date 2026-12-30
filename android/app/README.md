@@ -4,11 +4,16 @@ One app for every PS2 game of these projects: start screen, disc choice, control
 in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their own copies; this one started as a copy of TOCA's (`toca-race-driver-3`,
 `5a1addb`), and they move here once their current versions are accepted.
 
-| Game | Folder | State on 28 December 2026 |
+| Game | Folder | State |
 |---|---|---|
 | Tokyo Xtreme Racer Zero | [`games/txrz`](../games/txrz) | on the phone, 28 December 2026: 20 minutes on the motorway at 100.0 %, no sound gap, 36 of 69,238 pictures left out. 29 December: all touch buttons pressed and a save kept after a restart, see [the notes](phone-2026-12-29.md) |
 | Wangan Midnight | [`games/wangan`](../games/wangan) | on the phone, 28 December 2026: 12 minutes of races at 100.0 %, no sound gap, 58 of 42,439 pictures left out. 29 December: all touch buttons pressed and a save kept after a restart, see [the notes](phone-2026-12-29.md) |
 | Rumble Racing | [`games/rumble`](../games/rumble) | on the phone, 29 December 2026: five minutes of a race with eight cars, driven by the autopilot, at 99.8 to 100.3 %, 7 short sound gaps in it, 45 % of the pictures of the whole run left out, which is too many for a release. All touch buttons pressed and a save kept after a restart, see [the notes](phone-2026-12-29.md). Not tried: a race to its end, the two item buttons with an item |
+| Initial D: Special Stage | [`games/initiald`](../games/initiald) | on the phone, 29 December 2026: the first story race at 60 fields a second, 9 % of its pictures left out, see [the notes](phone-2026-12-29.md) |
+| Tokyo Xtreme Racer Drift 2 | [`games/txrd2`](../games/txrd2) | on the phone, 30 December 2026: one course by day at 59 to 61 fields a second, 41 % of the pictures left out, see [the notes](phone-2026-12-29.md) |
+| Tokyo Xtreme Racer Drift | [`games/txrd`](../games/txrd) | 30 December 2026: menus and the first 22 seconds of a race on the server, looked at. Not on the phone yet |
+| Racing Battle: C1 Grand Prix | [`games/rbattle`](../games/rbattle) | 30 December 2026: a drive on the C1 on the server, looked at. Not on the phone yet |
+| Enthusia Professional Racing | [`games/enthusia`](../games/enthusia) | 30 December 2026: the American disc drives on the server, looked at. The European one is built in and has not run yet. Not on the phone yet |
 
 **Nothing here is published.** An APK with `--translations` holds compiled code of the game. Only TOCA 2 and TOCA 3 have the owner's permission for that.
 
@@ -22,6 +27,7 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 | `repo` | The game's repository beside this one. Its `patches`, `LICENSE` and icon (`store-art` or `packaging`) are used |
 | `patches` | Patches of the backend from there, in order; one that is missing there is taken from this folder. Leave out what only the desktop's window, sound and setup need. `vu-xgkick-delay.patch` here is by ripsnort and exoteric33 (ps2-native-recomp `ae0af58a` and `97be0401`, MIT), fitted to our version |
 | `frame24=1` | Only for a game that draws into a 24-bit frame: the fast drawing programs take it too, and the memory of a texture with mipmaps is worked out level by level. See `frame24()` in [`ordered_shader.py`](../ordered_shader.py) |
+| `late_depth=1` | Only for a game that reads the depth of the sun back from the picture: [`late-depth.patch`](../interactive/late-depth.patch), so that it does not wait for the graphics chip. The translation needs the translator's `--late-depth` with the addresses in `game.env` |
 | `archive` | A short name of the game |
 | `boot`, `elf_sha` | The reference program and its SHA-256 |
 | `half` | `true`: every second picture is left out unless the player changes it |

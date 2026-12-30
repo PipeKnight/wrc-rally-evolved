@@ -1,8 +1,9 @@
 Depth values that the game reads back but only uses for the brightness of the sun: do not wait for the graphics chip
 
 From late-depth.patch and late-depth-places.patch of the desktop version (MIT, rumble-racing/patches; the first one comes from the Enthusia project),
-merged with ../../interactive/renderer.patch, which keeps the rest of a short depth read for the next one (g_tail): a late read has no such rest.
-Only the runtime part. The translation of the program needs the translator with both patches and --late-depth 1BBCA0,2451D0,A0,100.
+merged with renderer.patch, which keeps the rest of a short depth read for the next one (g_tail): a late read has no such rest.
+Only the runtime part. The translation of the program needs the translator with both patches and --late-depth with the addresses in the
+game's game.env, where late_depth=1 also asks for this patch.
 
 New here: on the desktop the game still waits for the picture before. A phone's chip needs the whole time of a field for a picture, so that wait
 halves the speed. Here the game gets the values of three pictures ago, always with the same lag (finish_late_depth_later), and a copy waits for its own
