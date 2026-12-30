@@ -10,7 +10,8 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
   the finished EXE of 1.0.3, marked and not marked; `scripts/test_marked_exe.py` marks a program itself.
 - `scripts/Check-FinishedExe.py` sets the game up with the finished EXE on a real Windows, marked as downloaded: as RecompLauncher starts it and as a
   double-click does, with a made-up disc and up to the first step of the compiler. The package run uses it. The site of BusyBox refuses GitHub's machines,
-  so there it ends after five of the six build tools. `windows-setup.yml` does the same over folders of older versions. Not run anywhere yet.
+  so there it ends after five of the six build tools. `windows-setup.yml` does the same over folders of older versions, with or without the mark.
+  There the marked EXE of 1.0.2 stopped before its first tool, as described above. The older versions have not been set up there yet.
 - A freshly unpacked folder of build tools is moved into place with up to ten seconds of patience, as the sources already are. A virus scanner that held
   a file for a moment ended the setup before.
 - `WrcRecomp.exe` ties everything it starts to itself (`TieTogether`, from my port of the first WRC). `scripts/test_ends_together.py` compiles that part on Windows and looks whether a program goes on after its parent was ended.

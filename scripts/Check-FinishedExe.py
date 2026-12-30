@@ -1,12 +1,13 @@
 """Does the finished WrcRecomp-Windows-x64.exe set the game up on a real Windows? With a made-up disc, up to the first step of the compiler.
 
-  Check-FinishedExe.py EXE [--over OLD.exe ...] [--work FOLDER] [--needs-compiler]
+  Check-FinishedExe.py EXE [--over OLD.exe ...] [--work FOLDER] [--unmarked] [--needs-compiler]
 
-The EXE is marked as downloaded, as a browser does it. It runs as RecompLauncher starts it (--prepare) and as a double-click does once a disc is chosen.
---over: an older EXE sets the same folder up first, once broken off at the tools and once up to the compiler, then the new one goes over it.
+The EXE is marked as downloaded, as a browser does it, or not with --unmarked, as other programs save it. It runs as RecompLauncher starts it (--prepare) and as a double-click does once a disc is chosen.
+--over: an older EXE sets the same folder up first, once broken off at the tools and once up to the compiler, then the new one goes over it. The older ones are never marked.
 The tools come from their own sites, about 300 MB. The site of BusyBox refuses GitHub's machines: there the setup ends at that tool, and without
 --needs-compiler this counts as passed when all the others were installed. No game data."""
 import argparse
+import contextlib
 import os
 from pathlib import Path
 import re
@@ -77,6 +78,7 @@ def main():
     parser.add_argument("exe", type=Path)
     parser.add_argument("--over", type=Path, nargs="*", default=[])
     parser.add_argument("--work", type=Path)
+    parser.add_argument("--unmarked", action="store_true")
     parser.add_argument("--needs-compiler", action="store_true")
     parser.add_argument("--disc-only", type=Path, help="only write the made-up disc")
     args = parser.parse_args()
@@ -89,11 +91,18 @@ def main():
     logs, image, faults = work / "logs", work / "made-up disc.iso", []
     logs.mkdir(exist_ok=True)
     disc(image)
-    new = work / "new/WrcRecomp-Windows-x64.exe"
-    new.parent.mkdir(exist_ok=True)
-    shutil.copyfile(args.exe, new)
-    with open(f"{new}:Zone.Identifier", "w") as mark:
-        mark.write("[ZoneTransfer]\nZoneId=3\n")
+
+    def copy(exe, folder):
+        target = work / folder / "WrcRecomp-Windows-x64.exe"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(exe, target)
+        with contextlib.suppress(OSError):
+            os.remove(f"{target}:Zone.Identifier")
+        return target
+    new, marked = copy(args.exe, "new"), "not marked" if args.unmarked else "marked"
+    if not args.unmarked:
+        with open(f"{new}:Zone.Identifier", "w") as mark:
+            mark.write("[ZoneTransfer]\nZoneId=3\n")
 
     def check(name, exe, arguments, setup, launcher=True, until=COMPILER, old=False):
         said, reached = run(exe, arguments, until, launcher, logs / f"{name}.log")
@@ -105,25 +114,27 @@ def main():
         good = "network location" not in said and first and (reached or refused or old)
         result = "the compiler works" if reached and until == COMPILER else "broken off at the tools, as planned" if reached else "all tools but BusyBox, whose site refuses this machine" if refused else "STOPPED: " + " / ".join(said.splitlines()[-4:])[:600]
         print(f"{'ok   ' if good else 'WRONG'} {name}: {result}; tools installed now: {', '.join(tools) or 'none'}", flush=True)
-        if not first:
-            sys.exit(f"Not one tool was installed. The rest would show nothing. Logs: {logs}")
         if not good:
             faults.append(name)
+        return first
 
     def prepare(data):
         return ["--prepare", "--disc", image, "--data-dir", data, "--setup-dir", data / "cache/setup"]
     first = work / "from the launcher/recompdata"
-    check("marked, --prepare", new, prepare(first), first / "cache/setup")
+    if not check(f"{marked}, --prepare", new, prepare(first), first / "cache/setup"):
+        sys.exit(f"Not one tool was installed. The rest would show nothing. Logs: {logs}")
     beside = new.parent / "WrcRecompData/cache/setup"
     if not beside.exists() and (first / "cache/setup/portable").exists():
         shutil.copytree(first / "cache/setup/portable", beside / "portable")  # not 300 MB once more
-    check("marked, double-click with a chosen disc", new, ["--disc", image], beside, launcher=False)
+    check(f"{marked}, double-click with a chosen disc", new, ["--disc", image], beside, launcher=False)
     for exe in args.over:
         name = exe.parent.name or exe.stem
-        for how, until in (("half of its tools", r"^\[3/6\]|Restoring ninja|\(ninja\)"), ("up to its compiler", COMPILER)):
-            data = work / f"over {name}, {how}/recompdata"
-            check(f"{name}, {how}", exe, prepare(data), data / "cache/setup", until=until, old=True)
-            check(f"over {name}, {how}", new, prepare(data), data / "cache/setup")
+        old = copy(exe, f"old/{name}")
+        for short, how, until in (("half", "half of its tools", r"^\[3/6\]|Restoring ninja|\(ninja\)"), ("full", "up to its compiler", COMPILER)):
+            data = work / f"{name} {short}/recompdata"
+            if check(f"{name}, {how}", old, prepare(data), data / "cache/setup", until=until, old=True):
+                check(f"over {name}, {how}", new, prepare(data), data / "cache/setup")
+            shutil.rmtree(data.parent, ignore_errors=True)  # a gigabyte each
     print(f"logs: {logs}")
     if faults:
         sys.exit("Failed: " + ", ".join(faults))

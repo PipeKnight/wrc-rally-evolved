@@ -10,6 +10,10 @@ on:
       old:
         description: Versions that set the folder up first
         default: v0.2.6 v1.0.0 v1.0.1
+      unmarked:
+        description: Leave the new EXE without the mark of downloaded files (1.0.2 and older stop with it)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -27,6 +31,7 @@ jobs:
         env:
           NEW: ${{ inputs.new }}
           OLD: ${{ inputs.old }}
+          UNMARKED: ${{ inputs.unmarked }}
         run: |
           $over = @()
           foreach ($version in @($env:NEW) + $env:OLD.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
@@ -35,11 +40,13 @@ jobs:
             Invoke-WebRequest "https://github.com/PipeKnight/wrc-rally-evolved/releases/download/$version/WrcRecomp-Windows-x64.exe" -OutFile "exe/$version/WrcRecomp-Windows-x64.exe"
             if ($version -ne $env:NEW) { $over += "exe/$version/WrcRecomp-Windows-x64.exe" }
           }
-          python -B scripts/Check-FinishedExe.py "exe/$env:NEW/WrcRecomp-Windows-x64.exe" --work work --over @over
+          $mark = @(if ($env:UNMARKED -eq 'true') { '--unmarked' })
+          # A short path: the tools have deep folders.
+          python -B scripts/Check-FinishedExe.py "exe/$env:NEW/WrcRecomp-Windows-x64.exe" --work "$env:RUNNER_TEMP/w" @mark --over @over
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         if: always()
         with:
           name: setup-logs
-          path: work/logs
+          path: ${{ runner.temp }}/w/logs
           retention-days: 7
