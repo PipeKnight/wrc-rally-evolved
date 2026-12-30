@@ -29,10 +29,10 @@ internal static class Harness {
             (root / "fixture.bin").write_bytes(payload)
             exe = root / "Check.exe"
             subprocess.run([compiler, "/nologo", "/main:Harness", "/platform:x64",
-                            "/reference:System.Windows.Forms.dll", "/out:" + str(exe),
+                            "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll", "/out:" + str(exe),
                             "/resource:fixture.bin,support/scripts/test.bin,private",
                             "/resource:fixture.bin,support/sources/second.bin,private",
-                            source.resolve(), source.resolve().with_name("ToolIntegrity.cs"), harness], cwd=root, check=True)
+                            source.resolve(), source.resolve().with_name("ToolIntegrity.cs"), source.resolve().with_name("GameFolder.cs"), harness], cwd=root, check=True)
             data = root / "test data [1]"
             data.mkdir()
             save = data / "save.dat"

@@ -2,6 +2,13 @@
 
 Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slow-stages.md).
 
+## After 1.0.3, not released yet
+
+- **Folder of the game's files on Windows.** The start window says where they go or are, with the free space, and **Change...** picks another folder or moves an installation. `--move` and `--where` do the same without the window. `scripts/GameFolder.cs`
+  is the shared file of my The Fast and the Furious port; `scripts/Check-FolderChoice.py` works the real windows with a stand-in for PowerShell. RecompLauncher and `--data-dir` decide alone, as before.
+- **After a move**, files of CMake that name the old folder are deleted, so that an unfinished setup configures anew. By reading the code, nothing that a finished game checks depends on its folder. **Open:** nobody has seen a finished game start after
+  a move on Windows. The window therefore says before moving that a new setup may follow. With square brackets in one of the two paths it always follows, because such a folder keeps its build in `%LOCALAPPDATA%`.
+
 ## After 1.0.2, not released yet
 
 - A second start while the game runs is refused, by the lock beside the memory card (after my Tokyo Xtreme Racer Zero port, 933658b). It used to open a game without a card. Setup and starts with `--no-save` are not affected. `scripts/test_second_start.py`.

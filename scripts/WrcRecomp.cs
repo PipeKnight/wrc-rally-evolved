@@ -19,11 +19,12 @@ using System.Windows.Forms;
 
 internal static class WrcRecomp
 {
-    internal const string Version = "1.0.3";
+    internal const string Version = "1.0.4";
     private const string Backend = "ps2-native-recomp-157e1781de61c1b338986a8f6350024838c048f1.zip";
     private const string Help =
         "WRC: Rally Evolved Recomp\n\n" +
         "WrcRecomp.exe [--disc PATH] [--data-dir PATH] [--setup-dir PATH]\n" +
+        "              [--where | --move [PATH]]\n" +
         "              [--prepare | --inspect-disc | --direct]\n" +
         "              [--fullscreen | --windowed] [--original-aspect | --widescreen | --wide-camera]\n" +
         "              [--presentation standard|sdl] [--vsync auto|on|off]\n" +
@@ -31,6 +32,7 @@ internal static class WrcRecomp
         "              [--road-filter off|2|4|quality] [--mip-filter guest|base|blend]\n" +
         "              [--controller-layout classic|racing-triggers|wheel|wheel-trace|wheel-ffb]\n" +
         "              [--frame-limit N] [--headless] [--no-save] [--edge-aa] [--fast-opening]\n\n" +
+        "--where lists where the game's files are. --move moves them to another folder; without PATH a window asks for it.\n" +
         "--edge-aa starts with the Crisp + edges display filter for this session. F2 changes the look.\n" +
         "--fast-opening runs through the logos before the language choice as fast as the computer can, without sound.\n" +
         "Choose a retail PlayStation 2 ISO. The launcher builds the runner locally.\n" +
@@ -99,7 +101,7 @@ internal static class WrcRecomp
 
     // Only the interactive portable launcher asks. Automation and Easy Setup
     // keep their explicit layout and never open a controls dialog.
-    private static string PickDisc(string previous, bool chooseLayout, out string selectedLayout, out string selectedScale, bool allowPreset, List<string> options, DiscDisplay screen)
+    private static string PickDisc(string previous, bool chooseLayout, out string selectedLayout, out string selectedScale, bool allowPreset, List<string> options, DiscDisplay screen, FolderLine files)
     {
         selectedLayout = null;
         selectedScale = null;
@@ -132,6 +134,7 @@ internal static class WrcRecomp
             panel.Controls.Add(new Label { Text = chooseLayout
                 ? "Paste a path or browse, then choose controls to play."
                 : "Paste a path or browse, then press Play.", AutoSize = true });
+            if (files != null) files.Attach(form, panel);
             screen.Attach(panel);
             var low = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
             low.Items.AddRange(new[] { "Default graphics", "Low Spec (1x, fewer workers)",
@@ -175,6 +178,7 @@ internal static class WrcRecomp
             }
             panel.Controls.Add(new Label { Text = "F6 calibrates. For force, choose the F7 option and arm in a stage.", AutoSize = true });
             if (form.ShowDialog() != DialogResult.OK || form.Tag == null) return null;
+            if (files != null) screen.Use(files.Accept());
             screen.Accept();
             if (!options.Contains("-RoadFilter"))
                 AddOption(options, "-RoadFilter", new[] { "off", "2", "4", "quality" }[road.SelectedIndex]);
@@ -230,13 +234,43 @@ internal static class WrcRecomp
         return safe;
     }
 
+    private static string SetupDirectory(string data, string setup, bool direct)
+    {
+        setup = Path.GetFullPath(String.IsNullOrEmpty(setup) ? Path.Combine(data, "cache", "setup") : setup);
+        string build = BuildDirectory(setup, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), direct);
+        if (build != setup) Console.WriteLine("Using a local build cache because the setup path contains brackets: " + build);
+        return build;
+    }
+
+    private static int Where(string data, string setup, bool used)
+    {
+        string built = SetupDirectory(data, setup, false);
+        foreach (string line in new[] { "Everything|" + data, "Memory card|" + Path.Combine(data, "wrc-sces-53247.ps2"), "Keys|" + Path.Combine(data, "keys.ini"),
+            "Quick saves|" + Path.Combine(data, "states"), "Logs|" + Path.Combine(data, "logs"), "Build tools|" + Path.Combine(built, "portable"),
+            "Compiled game|" + built, "Temporary files|" + Path.Combine(built, "temp") })
+            Console.WriteLine(line.Split('|')[0].PadRight(17) + line.Split('|')[1]);
+        if (!used) Console.WriteLine("Nothing is there yet. The start window shows the folder and can change it.");
+        return 0;
+    }
+
+    private static int Move(FolderLine files, string target)
+    {
+        if (!files.Used) throw new IOException("There are no files of the game to move yet.");
+        bool ask = target == null;
+        if (!files.Move(target)) return 0;
+        Console.WriteLine("The game's files are in " + files.Data);
+        if (ask) MessageBox.Show("The game's files are now in\n" + files.Data, "WRC: Rally Evolved");
+        return 0;
+    }
+
     private static int Run(string[] args)
     {
         string disc = null;
         string data = Environment.GetEnvironmentVariable("RECOMPLAUNCHER_DATA");
         string setup = null;
         string mode = "Play";
-        bool direct = false;
+        bool direct = false, where = false, move = false;
+        string target = null;
         string display = null, picture = null;
         var options = new List<string>();
         for (int i = 0; i < args.Length; i++)
@@ -249,6 +283,11 @@ internal static class WrcRecomp
                 case "--prepare": mode = "Prepare"; break;
                 case "--inspect-disc": mode = "Inspect"; break;
                 case "--direct": direct = true; break;
+                case "--where": where = true; break;
+                case "--move":
+                    move = true;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal)) target = Value(args, ref i);
+                    break;
                 case "--fullscreen":
                 case "--windowed": display = args[i]; break;
                 case "--wide-camera":
@@ -308,29 +347,45 @@ internal static class WrcRecomp
         bool quiet = direct && GetConsoleProcessList(new uint[2], 2) < 2;
         if (quiet) FreeConsole();
 
-        data = Path.GetFullPath(String.IsNullOrEmpty(data)
-            ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WrcRecompData") : data);
-        setup = Path.GetFullPath(String.IsNullOrEmpty(setup) ? Path.Combine(data, "cache", "setup") : setup);
-        string build = BuildDirectory(setup, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), direct);
-        if (build != setup) Console.WriteLine("Using a local build cache because the setup path contains brackets.");
-        setup = build;
+        // RecompLauncher, or whoever else names the folder, decides; then nothing here changes it.
+        bool interactive = disc == null && !direct && mode == "Play" && !where && !move;
+        FolderLine files = null;
+        if (String.IsNullOrEmpty(data))
+        {
+            var folder = new GameFolder("WRC: Rally Evolved", "WrcRecompData", 2560L << 20, 1536L << 20,
+                "cache", "disc.txt", "display.txt", "keys.ini", "wrc-sces-53247.ps2");
+            string found = folder.Find(interactive);
+            // Without a window the folder beside the program is taken, as in every version before.
+            data = found ?? (interactive ? folder.Suggested() : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WrcRecompData"));
+            files = new FolderLine(folder, data, found != null);
+        }
+        else if (move) throw new ArgumentException("--move does not go with --data-dir.");
+        data = Path.GetFullPath(data);
+        if (where) return Where(data, setup, files == null || files.Used);
+        if (move) return Move(files, target);
         bool portable = !direct && mode == "Play" && !options.Contains("-Headless") &&
             Environment.GetEnvironmentVariable("RECOMPLAUNCHER") != "1";
         var screen = new DiscDisplay(data, portable || (disc == null && !direct && mode == "Play"),
                                      display, picture, options.Contains("-WindowSize"));
         string lastDisc = Path.Combine(data, "disc.txt");
-        bool interactive = disc == null && !direct && mode == "Play";
         if (interactive)
         {
             string previous = File.Exists(lastDisc) ? File.ReadAllText(lastDisc).Trim() : "";
             bool chooseLayout = args.Length == 0 && String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PS2_PAD_PROFILE"));
             string selected;
             string selectedScale;
-            disc = PickDisc(previous, chooseLayout, out selected, out selectedScale, !options.Contains("-RenderScale"), options, screen);
+            disc = PickDisc(previous, chooseLayout, out selected, out selectedScale, !options.Contains("-RenderScale"), options, screen, files);
             if (selectedScale != null) AddOption(options, "-RenderScale", selectedScale);
             if (disc == null) return 0;
             if (selected != null) AddOption(options, "-ControllerLayout", selected);
+            if (files != null)
+            {
+                data = files.Data;  // the player may have changed it in the window
+                lastDisc = Path.Combine(data, "disc.txt");
+            }
         }
+        setup = SetupDirectory(data, setup, direct);
+        if (files != null) Console.WriteLine("The game's files are in " + data);
         if (disc == null || !File.Exists(disc) || !String.Equals(Path.GetExtension(disc), ".iso", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Choose a readable retail PS2 DVD ISO.");
         if (direct && mode != "Play") throw new ArgumentException("--direct is a play option.");
@@ -538,11 +593,130 @@ internal static class WrcRecomp
     }
 }
 
+// The line of the start window that says where the game's files are, with a button to choose another folder. GameFolder.cs does the work.
+internal sealed class FolderLine
+{
+    readonly GameFolder folder;
+    internal string Data;
+    internal bool Used;  // an installation is there already, so another folder means moving it
+    Label shown;
+    const string MayBuild = "The compiled game moves along, but it may have to be set up again at the next start. " +
+        "That needs the disc image, the internet and about as long as the first setup.";
+    const string MustBuild = "The path of one of the two folders has square brackets. The compiled game cannot move along then and has to be set up again at the next start. " +
+        "Memory card, keys and quick saves move in any case.";
+
+    internal FolderLine(GameFolder folder, string data, bool used)
+    {
+        this.folder = folder;
+        folder.AfterMove = MayBuild;
+        Data = data;
+        Used = used;
+    }
+
+    void Show()
+    {
+        string free = "";
+        try
+        {
+            free = "\n" + (new DriveInfo(Path.GetPathRoot(Data)).AvailableFreeSpace / (double)(1 << 30)).ToString("0.0") + " GB free there" + (Used ? "" : ", the setup needs 2.5 GB");
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (ArgumentException) { }
+        shown.Text = (Used ? "Files are in: " : "Files go to: ") + Data + free;
+    }
+
+    internal void Attach(Form form, FlowLayoutPanel panel)
+    {
+        shown = new Label { AutoSize = true, MaximumSize = new System.Drawing.Size(340, 0), UseMnemonic = false };
+        var change = new Button { Text = "Change...", Width = 100, Height = 30 };
+        change.Click += delegate {
+            form.UseWaitCursor = true;
+            try { Move(null); }
+            catch (IOException error) { MessageBox.Show(form, error.Message, form.Text); }
+            catch (UnauthorizedAccessException error) { MessageBox.Show(form, error.Message, form.Text); }
+            finally { form.UseWaitCursor = false; }
+            Show();
+        };
+        panel.Controls.Add(shown);
+        panel.Controls.Add(change);
+        Show();
+    }
+
+    // Asks for the folder if there is no target. Returns whether the files are in another place now, or will go there.
+    internal bool Move(string target)
+    {
+        bool ask = target == null;
+        if (Used) CheckIdle();
+        if (ask) target = folder.Ask(Used ? Data : null);
+        if (target == null) return false;
+        if (Used)
+        {
+            bool must = (Data + target).IndexOfAny(new[] { '[', ']' }) >= 0;
+            if (!ask) Console.WriteLine(must ? MustBuild : MayBuild);
+            else if (must && MessageBox.Show(MustBuild, "WRC: Rally Evolved", MessageBoxButtons.OKCancel) != DialogResult.OK) return false;
+        }
+        if (Used)
+        {
+            CheckIdle();
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), setup = Path.Combine(Data, "cache", "setup");
+            string build = WrcRecomp.BuildDirectory(setup, local, false);
+            target = folder.Move(Data, target, Console.WriteLine);
+            ForgetPaths(Path.Combine(target, "cache", "setup"));
+            if (build != setup && Directory.Exists(build))
+            {
+                // The build of a folder with brackets lies on its own and belongs to nobody now. A running program in it keeps it.
+                try { Directory.Move(build, build + ".old"); Directory.Delete(build + ".old", true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        Data = target;
+        return true;
+    }
+
+    // CMake and Ninja note the folder that they work in. A setup that was not finished would go on in the old place and fail, so it configures anew.
+    // A finished game needs neither file.
+    static void ForgetPaths(string setup)
+    {
+        try
+        {
+            foreach (string backend in Directory.Exists(setup) ? Directory.GetDirectories(setup) : new string[0])
+            {
+                if (Path.GetFileName(backend) == "portable") continue;
+                foreach (string cache in Directory.GetFiles(backend, "CMakeCache.txt", SearchOption.AllDirectories))
+                {
+                    File.Delete(Path.Combine(Path.GetDirectoryName(cache), "build.ninja"));
+                    File.Delete(cache);
+                }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    // Run-Windows.ps1 holds this file while it sets the game up; GameFolder.cs looks for running programs.
+    void CheckIdle()
+    {
+        GameFolder.CheckNotRunning(Data);
+        string held = Path.Combine(Data, "cache", "setup", ".setup.lock");
+        if (!File.Exists(held)) return;
+        try { using (new FileStream(held, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
+        catch (IOException) { throw new IOException("The game or its setup is still running. Please close it first."); }
+    }
+
+    internal string Accept()
+    {
+        if (!Used) folder.Remember(Data);
+        return Data;
+    }
+}
+
 // Standalone display preferences. Managed and diagnostic launches keep their own defaults.
 internal sealed class DiscDisplay
 {
     internal string Mode, Picture;
-    readonly string file;
+    string file;
     readonly bool fixedMode, fixedPicture;
     ComboBox modes, pictures;
     static readonly string[] Modes = { "--fullscreen", "--windowed" };
@@ -562,6 +736,8 @@ internal sealed class DiscDisplay
         if (!fixedPicture)
             Picture = saved.Length == 2 && Array.IndexOf(Pictures, saved[1]) >= 0 ? saved[1] : Pictures[0];
     }
+
+    internal void Use(string data) { file = Path.Combine(data, "display.txt"); }
 
     internal void Attach(FlowLayoutPanel panel)
     {

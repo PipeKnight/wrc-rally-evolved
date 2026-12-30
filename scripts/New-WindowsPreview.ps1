@@ -41,11 +41,12 @@ foreach ($patch in Get-ChildItem -LiteralPath (Join-Path $root 'patches') -File)
 foreach ($name in 'gamecontrollerdb.txt', 'LICENSE', 'COMMIT') {
     $resources["support/third_party/gamecontrollerdb/$name"] = Join-Path $root "third_party/gamecontrollerdb/$name"
 }
-$options = @('/nologo', '/optimize+', '/target:exe', '/platform:x64', '/reference:System.Windows.Forms.dll', "/out:`"$candidate`"", "/win32icon:`"$(Join-Path $root 'store-art/icon.ico')`"")
+$options = @('/nologo', '/optimize+', '/target:exe', '/platform:x64', '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', "/out:`"$candidate`"", "/win32icon:`"$(Join-Path $root 'store-art/icon.ico')`"")
 foreach ($resource in $resources.GetEnumerator()) {
     $options += "/resource:`"$($resource.Value)`",$($resource.Key),private"
 }
 $options += '"' + (Join-Path $PSScriptRoot 'ToolIntegrity.cs') + '"'
+$options += '"' + (Join-Path $PSScriptRoot 'GameFolder.cs') + '"'
 $options += '"' + (Join-Path $PSScriptRoot 'WrcRecomp.cs') + '"'
 try {
     [IO.File]::WriteAllLines($response, [string[]]$options, [Text.Encoding]::UTF8)
