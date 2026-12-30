@@ -82,7 +82,9 @@ def main():
     args = parser.parse_args()
     if args.disc_only:
         return disc(args.disc_only)
-    work = args.work or Path(tempfile.mkdtemp(prefix="finished exe "))
+    # Each EXE runs in its own folder, so a relative path would lead it nowhere.
+    work = (args.work or Path(tempfile.mkdtemp(prefix="finished exe "))).resolve()
+    args.exe, args.over = args.exe.resolve(), [exe.resolve() for exe in args.over]
     work.mkdir(parents=True, exist_ok=True)
     logs, image, faults = work / "logs", work / "made-up disc.iso", []
     logs.mkdir(exist_ok=True)
@@ -93,31 +95,35 @@ def main():
     with open(f"{new}:Zone.Identifier", "w") as mark:
         mark.write("[ZoneTransfer]\nZoneId=3\n")
 
-    def check(name, exe, arguments, launcher=True, until=COMPILER, old=False):
+    def check(name, exe, arguments, setup, launcher=True, until=COMPILER, old=False):
         said, reached = run(exe, arguments, until, launcher, logs / f"{name}.log")
-        tools = re.findall(r"^Restoring (\S+)", said, re.M)
+        tools = re.findall(r"^Restoring (\S+)|^\[\d/6\] (\S+)(?!.*already there)", said, re.M)
+        tools = [a or b for a, b in tools]
+        first, last = ((setup / "portable" / file).is_file() for file in ("llvm-mingw/bin/clang++.exe", "mingit/usr/bin/bash.exe"))
         end = "\n".join(said.splitlines()[-60:])
-        refused = not args.needs_compiler and "mingit" in tools and "frippery.org" in end and re.search("403|Forbidden", end) is not None
-        good = "network location" not in said and (reached or refused)
-        result = "the compiler works" if reached else "all tools but BusyBox, whose site refuses this machine" if refused else "STOPPED: " + " / ".join(said.splitlines()[-4:])[:600]
-        print(f"{'ok   ' if good or old else 'WRONG'} {name}: {result}; tools installed now: {', '.join(tools) or 'none'}", flush=True)
-        if not good and not old:
+        refused = not args.needs_compiler and last and "frippery.org" in end and re.search("403|Forbidden", end) is not None
+        good = "network location" not in said and first and (reached or refused or old)
+        result = "the compiler works" if reached and until == COMPILER else "broken off at the tools, as planned" if reached else "all tools but BusyBox, whose site refuses this machine" if refused else "STOPPED: " + " / ".join(said.splitlines()[-4:])[:600]
+        print(f"{'ok   ' if good else 'WRONG'} {name}: {result}; tools installed now: {', '.join(tools) or 'none'}", flush=True)
+        if not first:
+            sys.exit(f"Not one tool was installed. The rest would show nothing. Logs: {logs}")
+        if not good:
             faults.append(name)
 
     def prepare(data):
         return ["--prepare", "--disc", image, "--data-dir", data, "--setup-dir", data / "cache/setup"]
     first = work / "from the launcher/recompdata"
-    check("marked, --prepare", new, prepare(first))
+    check("marked, --prepare", new, prepare(first), first / "cache/setup")
     beside = new.parent / "WrcRecompData/cache/setup"
     if not beside.exists() and (first / "cache/setup/portable").exists():
         shutil.copytree(first / "cache/setup/portable", beside / "portable")  # not 300 MB once more
-    check("marked, double-click with a chosen disc", new, ["--disc", image], launcher=False)
+    check("marked, double-click with a chosen disc", new, ["--disc", image], beside, launcher=False)
     for exe in args.over:
         name = exe.parent.name or exe.stem
         for how, until in (("half of its tools", r"^\[3/6\]|Restoring ninja|\(ninja\)"), ("up to its compiler", COMPILER)):
             data = work / f"over {name}, {how}/recompdata"
-            check(f"{name}, {how}", exe.resolve(), prepare(data), until=until, old=True)
-            check(f"over {name}, {how}", new, prepare(data))
+            check(f"{name}, {how}", exe, prepare(data), data / "cache/setup", until=until, old=True)
+            check(f"over {name}, {how}", new, prepare(data), data / "cache/setup")
     print(f"logs: {logs}")
     if faults:
         sys.exit("Failed: " + ", ".join(faults))
