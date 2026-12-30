@@ -13,7 +13,9 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
   so there it ends after five of the six build tools. `windows-setup.yml` does the same over folders of older versions, with or without the mark.
   There the marked EXE of 1.0.2 stopped before its first tool, as described above. The older versions have not been set up there yet.
 - `windows-letters.yml` sets up on GitHub's Windows in two folders with letters such as Á, Ł and Ж, with a made-up disc. BusyBox is left out there, because its site
-  refuses GitHub's machines; `scripts/Test-WindowsLetters.ps1` says what that leaves untested. Not passed yet.
+  refuses GitHub's machines; `scripts/Test-WindowsLetters.ps1` says what that leaves untested. Passed on 30 December 2026 in four folders, up to the
+  finished build: a plain name, José Iñaki, José Iñaki Ángel Íñigo and Łukasz Иван Ж. So a user's name with such letters does not stop this setup there.
+  One player's report that 1.0.2 does not set up stays open, its cause is not known.
 - A freshly unpacked folder of build tools is moved into place with up to ten seconds of patience, as the sources already are. A virus scanner that held
   a file for a moment ended the setup before.
 - `WrcRecomp.exe` ties everything it starts to itself (`TieTogether`, from my port of the first WRC). `scripts/test_ends_together.py` compiles that part on Windows and looks whether a program goes on after its parent was ended.
