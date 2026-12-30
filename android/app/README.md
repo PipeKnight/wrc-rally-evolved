@@ -13,7 +13,7 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 | Tokyo Xtreme Racer Drift 2 | [`games/txrd2`](../games/txrd2) | on the phone, 30 December 2026: one course by day at 59 to 61 fields a second, 41 % of the pictures left out, see [the notes](phone-2026-12-29.md) |
 | Tokyo Xtreme Racer Drift | [`games/txrd`](../games/txrd) | 30 December 2026: menus and the first 22 seconds of a race on the server, looked at. Not on the phone yet |
 | Racing Battle: C1 Grand Prix | [`games/rbattle`](../games/rbattle) | 30 December 2026: a drive on the C1 on the server, looked at. Not on the phone yet |
-| Enthusia Professional Racing | [`games/enthusia`](../games/enthusia) | 30 December 2026: the American disc drives on the server, looked at. The European one is built in and has not run yet. Not on the phone yet |
+| Enthusia Professional Racing | [`games/enthusia`](../games/enthusia) | 30 December 2026: the American disc drives on the server, looked at. The European one starts and drives there too, up to 119 km/h. Not on the phone yet |
 
 **Nothing here is published.** An APK with `--translations` holds compiled code of the game. Only TOCA 2 and TOCA 3 have the owner's permission for that.
 
