@@ -1,0 +1,65 @@
+Give one corner one place: ERCPR as exact as DIV, no more
+
+By PipeKnight. Issue 8: dark shapes flicker on the road for one picture. The game draws the road and then a bright layer on it, both with
+the same corners. The road's vector program takes 1 / w from DIV, the layer's program from ERCPR. Here DIV cut its quotient and ERCPR
+rounded to nearest, so about every second reciprocal differed in the last bit. Now and then that moved a corner by a sixteenth of a pixel,
+the layer came to lie a few depth units behind the road, and the depth test dropped it. On the console the two units agree to the last bit.
+Neither has that very last bit right here (the console's divider rounds in its own way), but both now have the same one.
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -221,6 +221,9 @@
+     # which graphics chips get the draw program without wgpu's run-time checks by default (no game, no graphics): ninja ps2trustedtest
+     add_executable(ps2trustedtest EXCLUDE_FROM_ALL tests/trusted_shader.cpp)
+     target_include_directories(ps2trustedtest PRIVATE runtime/src)
++    # ERCPR and DIV give one and the same reciprocal, no game needed: ninja ps2reciprocaltest
++    add_executable(ps2reciprocaltest EXCLUDE_FROM_ALL tests/vu_reciprocal.cpp)
++    target_include_directories(ps2reciprocaltest PRIVATE runtime/include)
+     # the picture pace's hold (runtime/include/ps2/pace.hpp) with made-up games, no game and no runtime needed: ninja ps2pacetest
+     add_executable(ps2pacetest EXCLUDE_FROM_ALL tests/pace.cpp)
+     target_include_directories(ps2pacetest PRIVATE runtime/include)
+--- a/runtime/include/ps2/vu_ops.hpp
++++ b/runtime/include/ps2/vu_ops.hpp
+@@ -1371,7 +1371,9 @@
+     case 0x76: r.p = fp::add(fp::add(fp::add(v.w[0], v.w[1]), v.w[2]), v.w[3]); break;
+     case 0x78: r.p = efu_root(v.w[fsf]); break;
+     case 0x79: r.p = efu_reciprocal(efu_root(v.w[fsf])); break;
+-    case 0x7A: r.p = efu_reciprocal(v.w[fsf]); break;
++    // ERCPR gives what DIV gives for 1 / x, to the last bit: on the console the two agree. A game may place one and the same corner with
++    // either of them, and one step of the last bit then puts a layer behind the surface it lies on.
++    case 0x7A: r.p = fp::div(0x3F800000u, v.w[fsf]).value; break;
+     case 0x7C: r.p = efu_sine(v.w[fsf]); break;
+     case 0x7D: r.p = efu_arctangent(v.w[fsf], fp::kOne); break;
+     case 0x7E: r.p = efu_exponential(v.w[fsf]); break;
+--- a/tests/vu_reciprocal.cpp
++++ b/tests/vu_reciprocal.cpp
+@@ -0,0 +1,29 @@
++// ERCPR (the reciprocal of the elementary-function unit) and DIV with 1 above the line have to give the same number, to the last bit.
++// No game data. A game drew a road with the one and the bright layer on it with the other: the layer fell behind the road for single
++// pictures, which showed as dark shapes.
++#include "ps2/vu_ops.hpp"
++
++#include <cstdint>
++#include <cstdio>
++
++int main() {
++    ps2::Vu0Regs r{};
++    unsigned long long checked = 0, wrong = 0;
++    const auto check = [&](std::uint32_t x) {
++        r.vf[1].w[0] = x;
++        ps2::vuops::efu(r, 0x7A, 1, 0);
++        const std::uint32_t reciprocal = r.p;
++        ps2::vu::div(r, 0x3F800000u, x);
++        ++checked;
++        if (reciprocal != r.q && wrong++ < 10) std::printf("FAIL 1 / %08X: ERCPR %08X, DIV %08X\n", x, reciprocal, r.q);
++    };
++    // the corner from the game, zeros, a denormal, the largest and the smallest numbers, one, and values beyond a PC float's range
++    for (std::uint32_t x : {0x41455940u, 0u, 0x80000000u, 0x00000001u, 0x00800000u, 0x7F7FFFFFu, 0x7FFFFFFFu, 0xFFFFFFFFu, 0x7F800000u, 0x3F800000u, 0xBF800000u}) check(x);
++    std::uint64_t s = 1;
++    for (int i = 0; i < 4000000; ++i) {
++        s = s * 6364136223846793005ull + 1442695040888963407ull;
++        check(static_cast<std::uint32_t>(s >> 32));
++    }
++    std::printf("%llu reciprocals checked, %llu differ\n", checked, wrong);
++    return wrong != 0;
++}
