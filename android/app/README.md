@@ -14,6 +14,8 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 | Tokyo Xtreme Racer Drift | [`games/txrd`](../games/txrd) | 30 December 2026: menus and the first 22 seconds of a race on the server, looked at. Not on the phone yet |
 | Racing Battle: C1 Grand Prix | [`games/rbattle`](../games/rbattle) | 30 December 2026: a drive on the C1 on the server, looked at. Not on the phone yet |
 | Kaido Racer (Kaido Battle 2) | [`games/kaido2`](../games/kaido2) | 31 December 2026: the first race driven to its win on the server, looked at. Not on the phone yet |
+| Bomberman Kart | [`games/bkart`](../games/bkart) | 31 December 2026: the first 13 seconds of a Grand Prix race on the server, looked at. One player only. Not on the phone yet |
+| The Fast and the Furious | [`games/fastfurious`](../games/fastfurious) | 31 December 2026: a new profile and the first 12 seconds of the first Career race on the server, looked at. Not on the phone yet |
 | Enthusia Professional Racing | [`games/enthusia`](../games/enthusia) | 30 December 2026: the American disc drives on the server, looked at. The European one starts and drives there too, up to 119 km/h. Not on the phone yet |
 
 **Nothing here is published.** An APK with `--translations` holds compiled code of the game. Only TOCA 2 and TOCA 3 have the owner's permission for that.
