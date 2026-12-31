@@ -240,6 +240,8 @@ elif [[ -n "$scale" ]]; then
     export PS2_SCALE="$scale" PS2_AUTO_SCALE=0
 fi
 if [[ -n "$controller" ]]; then export PS2_PAD_PROFILE="$controller"; fi
+# the pressures the car answers to, accelerator and brake; only the layouts with triggers or pedals use them
+export PS2_PAD_PEDAL_RANGE="${PS2_PAD_PEDAL_RANGE:-16-80,16-112}"
 # button layouts of controllers that SDL does not know
 export PS2_PAD_LIST="${PS2_PAD_LIST:-$support/third_party/gamecontrollerdb/gamecontrollerdb.txt}"
 args=(--disc "$disc" --game-dir "$data" --no-record)

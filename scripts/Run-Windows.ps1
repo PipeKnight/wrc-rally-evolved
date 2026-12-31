@@ -138,7 +138,7 @@ try {
         $env:PS2_PROGRESS_SPAN = '28 30'
     }
     & $environment -Quiet -Keep 'MSYSTEM', 'PS2_KEEP_DOWNLOADS', 'PS2_PROGRESS', 'PS2_PROGRESS_SPAN', 'PS2_JOBS', 'PS2_GS', 'PS2_GPU_BACKEND', 'PS2_EE_LIVE_BG', 'PS2_EE_INTERACTIVE', 'PS2_VU_LIVE_DRAIN', 'PS2_LANGUAGE',
-        'PS2_SCALE', 'PS2_ROAD_AF', 'PS2_ROAD_COVERAGE', 'PS2_ROAD_MIPS', 'PS2_MIP_FILTER', 'PS2_PREWARM_ULTRA', 'PS2_INTERP_RANGE', 'PS2_TILE_THREAD', 'PS2_GPU_SUBMIT_THREAD', 'PS2_GPU_LOW_POWER', 'PS2_PAD_PROFILE',
+        'PS2_SCALE', 'PS2_ROAD_AF', 'PS2_ROAD_COVERAGE', 'PS2_ROAD_MIPS', 'PS2_MIP_FILTER', 'PS2_PREWARM_ULTRA', 'PS2_INTERP_RANGE', 'PS2_TILE_THREAD', 'PS2_GPU_SUBMIT_THREAD', 'PS2_GPU_LOW_POWER', 'PS2_PAD_PROFILE', 'PS2_PAD_PEDAL_RANGE',
         'PS2_WHEEL_FFB', 'PS2_WHEEL_FFB_INVERT', 'PS2_FAST_OPENING', 'PS2_OPENING_FRAMES', 'PS2_START_HINT', 'PS2_LOOK',
         'PS2_GS_NATIVE32', 'PS2_GS_NATIVE_TRIANGLES', 'PS2_GS_DECODE_SPRITE', 'PS2_GS_TILE_BOUNDS'
     $discUnix = $discPath.Replace('\', '/')
@@ -286,6 +286,8 @@ try {
     if ($RoadFilter) { $env:PS2_ROAD_AF = if ($RoadFilter -eq 'off') { '0' } else { $RoadFilter } }
     if ($MipFilter) { $env:PS2_MIP_FILTER = $MipFilter.ToLowerInvariant() }
     if ($ControllerLayout) { $env:PS2_PAD_PROFILE = $ControllerLayout }
+    # the pressures the car answers to, accelerator and brake; only the layouts with triggers or pedals use them
+    if (!$env:PS2_PAD_PEDAL_RANGE) { $env:PS2_PAD_PEDAL_RANGE = '16-80,16-112' }
     # button layouts of controllers that SDL does not know
     if (!$env:PS2_PAD_LIST) { $env:PS2_PAD_LIST = Join-Path $root 'third_party/gamecontrollerdb/gamecontrollerdb.txt' }
     if (!$Headless -and $RenderScale -in @('3', '4', '6', '8')) {

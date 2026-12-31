@@ -37,6 +37,9 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
   When the setup or the game ends by itself, the EXE lets go of the rest first (after my R: Racing Evolution port, be22391). Otherwise Windows would
   close an editor that the player opened with `keys.ini` from the F1 menu, unsaved text included. The first 1.0.3 packages, never published, did that.
 - The unseen drive of the setup counts its looks at the progress and not the clock, so a computer that slept does not end it. It gives up after thirty looks, ten minutes, without a new file or line of the log; before after four minutes.
+- **Travel of triggers and pedals.** The accelerator does nothing up to pressure 16 of 255 and is full at 80 (24 gives 9 %, 40 gives 46 %, 64 gives 91 %), the brake does nothing up to 16 and is full at 112 (24 gives 4 %, 48 gives 34 %, 80 gives 73 %).
+  Up to 1.0.3 more than half of the travel of an analog trigger or pedal did nothing. `racing-triggers` and the wheel layouts now spread it over these two ranges (`speed-57-pad-pedal-range.patch`, from my Kaido Battle 2 port; `PS2_PAD_PEDAL_RANGE` sets
+  others). The classic layout keeps its pressures. Measured with one car on one stage, Spain SS1, from a saved state, 21 pressures for each pedal. The controller test covers what the game receives. Not tried: a real trigger or pedal in a drive.
 - After five seconds of silence every step of the compiler is named (`speed-56-setup-news.patch`, after my R: Racing Evolution port).
 - The search for vector programs passes over data that looks like an upload code (after my WRC II Extreme port, e15b7bb). On this disc it changes nothing.
 - The setup prepares vector programs for editions that are not in its table, such as the French disc `SCES-53680`. It searches the memory of the

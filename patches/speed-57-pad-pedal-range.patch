@@ -1,0 +1,200 @@
+Spread the trigger and pedal travel over the pressures the game answers to
+
+PS2_PAD_PEDAL_RANGE=<low>-<high>,<low>-<high>, for Cross and Square: many games are at full throttle with the trigger pressed less than
+half, and the rest of its travel does nothing. Buttons, keys and the classic layout keep their pressures; without the variable nothing
+changes. From the Kaido Battle 2 port (pad-pedal-range.patch, commit adcefda, same author, MIT); host/window.cpp is changed in the same
+way, the places in the controller test are others here.
+Test: ps2padtest with the variable set checks partial, full and released triggers, alone and together with buttons, and in the wheel
+layout the pedals, which had no test with a range before.
+In the wheel layout a button or key for Cross or Square gives the upper end of the range instead of 255; for the game both are full.
+
+diff --git a/host/pad_test.cpp b/host/pad_test.cpp
+index 15d22c2..7d166cb 100644
+--- a/host/pad_test.cpp
++++ b/host/pad_test.cpp
+@@ -175,6 +175,14 @@ constexpr Expect kButtons[] = {
+ 
+ }
+ 
++// The byte for a pedal at this travel: the whole range, or the part of it that PS2_PAD_PEDAL_RANGE names
++int spread(bool brake, int travel) {
++    int r[4] = {1, 255, 1, 255};
++    if (const char *spec = SDL_getenv("PS2_PAD_PEDAL_RANGE")) std::sscanf(spec, "%d-%d,%d-%d", &r[0], &r[1], &r[2], &r[3]);
++    const int low = r[brake * 2], high = r[brake * 2 + 1];
++    return low + ((travel - 1) * (high - low) + 127) / 254;
++}
++
+ int test_wheel() {
+     // Isolate calibration files from the player's profile.
+     auto file = std::filesystem::temp_directory_path() /
+@@ -230,15 +238,15 @@ int test_wheel() {
+     move(p, 0, 0);
+     move(p, 1, 0);
+     auto a = poll_state(0);
+-    check(a[1] == 0x79 && buttons(a) == 0xc000 && a[15] == 124 && a[16] == 124 &&
++    check(a[1] == 0x79 && buttons(a) == 0xc000 && a[15] == spread(false, 124) && a[16] == spread(true, 124) &&
+           !a[19] && !a[20], "simultaneous half pressure, no L2/R2: %d %d", a[15], a[16]);
+     SDL_JoystickSetVirtualButton(w, 3, 1); pump();
+-    check(poll_state(0)[15] == 255 && poll_state(0)[16] == 124, "digital Cross wins over pedal");
++    check(poll_state(0)[15] == spread(false, 255) && poll_state(0)[16] == spread(true, 124), "digital Cross wins over pedal");
+     SDL_JoystickSetVirtualButton(w, 3, 0); pump();
+-    check(poll_state(0)[15] == 124, "analog pressure resumes");
++    check(poll_state(0)[15] == spread(false, 124), "analog pressure resumes");
+     move(p, 0, -32768);
+     move(p, 1, 32767);
+-    check(poll_state(0)[15] == 255 && poll_state(0)[16] == 255, "full pedal pressure");
++    check(poll_state(0)[15] == spread(false, 255) && poll_state(0)[16] == spread(true, 255), "full pedal pressure");
+     move(p, 0, 32767);
+     move(p, 1, -32768);
+     a = poll_state(0);
+@@ -263,9 +271,9 @@ int test_wheel() {
+     for (int i = 0; i < 5; ++i) key();
+     move(w, 1, 0);
+     move(w, 1, 32767);
+-    check(buttons(poll_state(0)) == 0x4000 && poll_state(0)[15] == 255, "combined throttle");
++    check(buttons(poll_state(0)) == 0x4000 && poll_state(0)[15] == spread(false, 255), "combined throttle");
+     move(w, 1, -32768);
+-    check(buttons(poll_state(0)) == 0x8000 && poll_state(0)[16] == 255, "combined brake");
++    check(buttons(poll_state(0)) == 0x8000 && poll_state(0)[16] == spread(true, 255), "combined brake");
+     SDL_JoystickClose(w);
+     SDL_JoystickDetachVirtual(wi); pump();
+     check(!buttons(poll_state(0)) && poll_state(0)[7] == 128, "wheel unplug neutral");
+@@ -711,6 +719,67 @@ void test_opening_line() {
+     check(!read("fast_opening = perhaps\n", 1), "another word is reported and changes nothing");
+ }
+ 
++// PS2_PAD_PEDAL_RANGE: the bytes a game gets from the triggers, alone and together with buttons
++int test_pedal_range(bool racing, int cross_low, int cross_high, int square_low, int square_high) {
++    plug(0);
++    pump();
++    set_up_pad(0);
++    std::printf("pedal range (%s layout)\n", racing ? "racing" : "classic");
++    struct Pedal {
++        SDL_GameControllerAxis sdl;
++        const char *name;
++        int bit, index, low, high;
++        SDL_GameControllerButton face;
++    };
++    const Pedal pedals[] = {racing ? Pedal{SDL_CONTROLLER_AXIS_TRIGGERRIGHT, "RT -> cross", 14, 15, cross_low, cross_high, SDL_CONTROLLER_BUTTON_A}
++                                   : Pedal{SDL_CONTROLLER_AXIS_TRIGGERRIGHT, "RT -> R2", 9, 20, 1, 255, SDL_CONTROLLER_BUTTON_A},
++                            racing ? Pedal{SDL_CONTROLLER_AXIS_TRIGGERLEFT, "LT -> square", 15, 16, square_low, square_high, SDL_CONTROLLER_BUTTON_X}
++                                   : Pedal{SDL_CONTROLLER_AXIS_TRIGGERLEFT, "LT -> L2", 8, 19, 1, 255, SDL_CONTROLLER_BUTTON_X}};
++    for (const Pedal &p : pedals) {
++        int last = 0;
++        for (int value : {0, 2000, 2100, 4096, 8192, 16384, 24576, 32767, 16384, 0}) {
++            trigger(0, p.sdl, value);
++            const auto a = poll_state(0);
++            const bool down = value > 2000;
++            const int travel = (value * 255 + 16383) / 32767;
++            const double want = down ? p.low + (travel - 1) * (p.high - p.low) / 254.0 : 0;
++            check(buttons(a) == (down ? 1u << p.bit : 0u) && std::abs(a[p.index] - want) <= 1 && (value != 32767 || a[p.index] == p.high),
++                  "%s at %5d: %s, pressure %3d (expected %.1f)", p.name, value, buttons(a) ? "pressed" : "released", a[p.index], want);
++        }
++        for (int value = 2100; value <= 32767; value += 511) {
++            trigger(0, p.sdl, value);
++            const int now = poll_state(0)[p.index];
++            if (now < last) last = 1000;
++            else last = std::max(last, now);
++        }
++        check(last <= p.high, "%s never falls while the trigger goes down", p.name);
++        trigger(0, p.sdl, 16384);
++        const int half = poll_state(0)[p.index];
++        button(0, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, true);
++        auto a = poll_state(0);
++        check(buttons(a) == ((1u << p.bit) | (1u << 11)) && a[p.index] == half && a[18] == 255, "%s half with R1 held: pressures %d and %d", p.name,
++              a[p.index], a[18]);
++        button(0, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, false);
++        button(0, p.face, true);
++        a = poll_state(0);
++        const int face_bit = p.face == SDL_CONTROLLER_BUTTON_A ? 14 : 15, face_index = p.face == SDL_CONTROLLER_BUTTON_A ? 15 : 16;
++        check(buttons(a) == ((1u << p.bit) | (1u << face_bit)) && a[face_index] == 255, "the face button itself stays at 255 over a half trigger: %d", a[face_index]);
++        button(0, p.face, false);
++        check(poll_state(0)[p.index] == half, "releasing it restores %d", half);
++        trigger(0, p.sdl, 0);
++        check(buttons(poll_state(0)) == 0 && poll_state(0)[p.index] == 0, "%s released", p.name);
++    }
++    trigger(0, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767);
++    trigger(0, SDL_CONTROLLER_AXIS_TRIGGERLEFT, 16384);
++    const auto both = poll_state(0);
++    check(both[pedals[0].index] == pedals[0].high && std::abs(both[pedals[1].index] - (pedals[1].low + pedals[1].high) / 2) <= 1,
++          "both triggers at once: %d and %d", both[pedals[0].index], both[pedals[1].index]);
++    trigger(0, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 0);
++    trigger(0, SDL_CONTROLLER_AXIS_TRIGGERLEFT, 0);
++    std::printf("pad test: %d checks, %d failed\n", g_checks, g_failed);
++    return g_failed != 0;
++}
++
+ int main() {
+     std::setvbuf(stdout, nullptr, _IONBF, 0);
+     SDL_SetMainReady();
+@@ -726,6 +795,11 @@ int main() {
+     ps2::iop::sio2::reset();
+     if (wheel::enabled()) return test_wheel();
+     pump();
++    if (int r[4] = {1, 255, 1, 255}; const char *spec = SDL_getenv("PS2_PAD_PEDAL_RANGE")) {
++        // PS2_PAD_PEDAL_RANGE_BAD=1: the window code has to refuse this value and keep the whole range
++        if (!SDL_getenv("PS2_PAD_PEDAL_RANGE_BAD")) std::sscanf(spec, "%d-%d,%d-%d", &r[0], &r[1], &r[2], &r[3]);
++        return test_pedal_range(ps2::os::env("PS2_PAD_PROFILE") == "racing-triggers", r[0], r[1], r[2], r[3]);
++    }
+ 
+     std::printf("port 1 with no controller (the keyboard drives it)\n");
+     {
+diff --git a/host/window.cpp b/host/window.cpp
+index 4b88b43..e88f5ff 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -38,6 +38,7 @@
+ #endif
+ 
+ #include <algorithm>
++#include <array>
+ #include <atomic>
+ #include <chrono>
+ #include <cmath>
+@@ -938,6 +939,30 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
+     }
+ }
+ 
++// PS2_PAD_PEDAL_RANGE=<low>-<high>,<low>-<high>: the Cross (throttle) and Square (brake) pressures this game answers to, from the
++// first that moves the car to the first that counts as full. Many games treat a light press as full throttle, which leaves a
++// trigger or a wheel pedal most of its travel without effect. The analog pedals of the racing layouts are spread over this range;
++// buttons, keys and the classic layout keep their pressures. Without the variable the range is 1 to 255.
++std::uint8_t pedal_pressure(bool brake, std::uint8_t travel) {
++    struct Range {
++        int low = 1, high = 255;
++    };
++    static const std::array<Range, 2> ranges = [] {
++        std::array<Range, 2> r;
++        const std::string spec = ps2::os::env("PS2_PAD_PEDAL_RANGE");
++        if (spec.empty()) return r;
++        std::array<Range, 2> given;
++        char more = 0;
++        if (std::sscanf(spec.c_str(), "%d-%d,%d-%d%c", &given[0].low, &given[0].high, &given[1].low, &given[1].high, &more) == 4 &&
++            std::all_of(given.begin(), given.end(), [](const Range &g) { return g.low >= 1 && g.low < g.high && g.high <= 255; }))
++            return given;
++        std::fprintf(stderr, "[pad] PS2_PAD_PEDAL_RANGE=%s is not <low>-<high>,<low>-<high> within 1 to 255; ignored\n", spec.c_str());
++        return r;
++    }();
++    const Range &r = ranges[brake];
++    return travel ? static_cast<std::uint8_t>(r.low + ((travel - 1) * (r.high - r.low) + 127) / 254) : std::uint8_t{0};
++}
++
+ void poll_port(int port) {
+     // The racing layout presents the analog triggers as pressure-sensitive face buttons.
+     static const bool triggers = ps2::os::env("PS2_PAD_PROFILE") == "racing-triggers";
+@@ -984,6 +1009,7 @@ void poll_port(int port) {
+             if (v <= 2000 || (pressed & bit)) return;
+             pressed |= bit;
+             pressure = static_cast<std::uint8_t>((v * 255 + 16383) / 32767);
++            if (triggers) pressure = pedal_pressure(bit == kSquare, pressure);
+         };
+         trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, left_trigger, l2);
+         trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, right_trigger, r2);
+@@ -1002,6 +1028,7 @@ void poll_port(int port) {
+         rumble(port);  // while the game waits its rumble is not sent again, so it stops after 200 ms
+     }
+     if (port == 0) wheel_force::poll(g_window, g_menu.is_open() || g_block_input[port], pressed, lx, r2, l2);
++    if (port == 0 && wheel::enabled()) l2 = pedal_pressure(true, l2), r2 = pedal_pressure(false, r2);
+     static std::uint64_t last[2] = {~0ull, ~0ull};
+     const std::uint64_t state = pressed | (static_cast<std::uint64_t>(rx) << 16) | (static_cast<std::uint64_t>(ry) << 24) | (static_cast<std::uint64_t>(lx) << 32) |
+                                 (static_cast<std::uint64_t>(ly) << 40) | (static_cast<std::uint64_t>(l2) << 48) | (static_cast<std::uint64_t>(r2) << 56);

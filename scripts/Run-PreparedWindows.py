@@ -306,6 +306,8 @@ def launch(args, disc, backend, identity, slot):
         env["PS2_MIP_FILTER"] = args.MipFilter
     if args.ControllerLayout:
         env["PS2_PAD_PROFILE"] = args.ControllerLayout
+    # the pressures the car answers to, accelerator and brake; only the layouts with triggers or pedals use them
+    env.setdefault("PS2_PAD_PEDAL_RANGE", "16-80,16-112")
     # button layouts of controllers that SDL does not know
     env.setdefault("PS2_PAD_LIST", str(Path(__file__).resolve().parents[1] / "third_party/gamecontrollerdb/gamecontrollerdb.txt"))
     if not args.Headless and presentation == "sdl" and getattr(args, "VSync", "auto") != "auto":

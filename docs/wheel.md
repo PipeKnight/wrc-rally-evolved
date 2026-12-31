@@ -2,8 +2,8 @@
 
 The optional **Wheel and pedals** layout reads raw SDL2 joystick axes on Windows and Linux.
 It feeds a DualShock 2 on port 1. Steering uses the left stick. Gas and brake press Cross
-and Square with pressure from 0 to 255. The game decides how it responds to pressure and
-can apply its own steering assist. Keep the original in-game pad bindings for this mapping.
+and Square with pressure. The car answers to 16 to 80 of 255 on the accelerator and 16 to 112
+on the brake, so the travel of the pedals is spread over that part. The game can apply its own steering assist. Keep the original in-game pad bindings for this mapping.
 
 ## Windows portable launcher
 
@@ -58,7 +58,7 @@ ranges work, and whether calibration survives a restart.
 ## Repeating the input test
 
 Build the patched backend target `ps2padtest`. Run it three times with `PS2_PAD_PROFILE`
-set to `classic`, `racing-triggers` and `wheel`. Keep physical gamepads idle.
+set to `classic`, `racing-triggers` and `wheel`, and the last two again with `PS2_PAD_PEDAL_RANGE=16-80,16-112`. Keep physical gamepads idle.
 The wheel suite attaches virtual SDL steering and pedal devices, steps through calibration
 and reads the guest pad protocol. It checks inverted axes, dead zone, independent and
 combined pedals, simultaneous digital input, release and disconnection. It uses a
