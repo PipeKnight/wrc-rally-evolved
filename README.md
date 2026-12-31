@@ -1,6 +1,8 @@
 # WRC: Rally Evolved Recomp
 
-## Upcoming v1.0.3
+## Changes in v1.0.3
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.3)
 
 On Windows, when Direct3D 12 uses the older FXC shader compiler, startup now skips shaders for unused resolutions. Switching to another scale manually for the first time may take longer. Auto still prepares its fallback to 1×. DXC, Vulkan and Metal keep their existing behavior.
 
