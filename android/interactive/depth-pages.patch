@@ -1,0 +1,167 @@
+A picture kept in the depth buffer and drawn back while depth is written no longer ends a batch at every shape
+
+The renderer part of patches/depth-pages.patch of racing-battle-c1-grand-prix (MIT, commit 5651024), on top of renderer.patch. The cause and the test
+(ps2depthpagestest) are described there: pages of 8 KB are compared instead of the range from the first to the last address. For every game of the
+shared app, no names or addresses of one are in it. PS2_DEPTH_PAGES=0 goes by the ranges as before.
+
+diff --git a/src/gs/gpu/gpu.cpp b/src/gs/gpu/gpu.cpp
+--- a/src/gs/gpu/gpu.cpp
++++ b/src/gs/gpu/gpu.cpp
+@@ -537,8 +537,15 @@ struct Batch {
+     std::uint32_t texflushes = 0;
+     int rx0 = 0, ry0 = 0, rx1 = -2, ry1 = -2;
+     Range fb_range, z_range;
++    std::array<std::uint64_t, 8> z_pages{};  // the pages of GS memory (512 of 8 KB) its shapes can write depth to, as far as they have been looked at
++    std::array<std::uint64_t, 8> z_marks{};  // the pages mark_rendered would have been told of, had every one of these shapes been a batch of its own
++    std::size_t z_seen = 0;                  // how many shapes that is (look_at_depth)
++    bool z_apart = false;                    // a shape joined because its texture and the batch's depth lie in different pages
+ } g_batch;
+ 
++int g_depth_pages = -1;               // PS2_DEPTH_PAGES (set_depth_pages); -1: not read yet
++unsigned long long g_batch_count = 0;  // batches drawn (batches())
++
+ struct SetupCache {
+     std::uint32_t generation = ~0u, clut = ~0u, serial = 0;
+     std::uint64_t attr = ~0ull;
+@@ -2898,6 +2905,8 @@ void drop_stream() {
+     g_stream = nullptr;
+ }
+ 
++void look_at_depth(Batch &b);
++
+ void reset_batch() {
+     drop_stream();
+     Batch &b = g_batch;
+@@ -2911,6 +2920,9 @@ void reset_batch() {
+     b.key = ~0ull;
+     b.minx = b.miny = 1 << 30;
+     b.maxx = b.maxy = -1;
++    b.z_pages = b.z_marks = {};
++    b.z_seen = 0;
++    b.z_apart = false;
+ }
+ 
+ // Workgroups of the raster program for a batch's lists: one per tile, or one per strip (PS2_GPU_STRIPS, STRIPS in gs.wgsl).
+@@ -3021,7 +3033,13 @@ void flush_batch() {
+         job->command = static_cast<std::uint32_t>(g_commands.size() - 1);
+     }
+     mark_rendered(pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy));
+-    if (b.zwrite) mark_rendered(pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy));
++    if (b.z_apart) {
++        look_at_depth(b);
++        for (std::uint32_t page = 0; page < 512; ++page)
++            if (b.z_marks[page / 64] >> (page % 64) & 1u) g_rendered[page] = true;
++    } else if (b.zwrite) {
++        mark_rendered(pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy));
++    }
+     if (g_dec_on) {  // the decode cache: this batch's decodes saw memory as it was, its draws are writers
+         stamp_pages(pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy), true);
+         if (b.zwrite) stamp_pages(pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy), true);
+@@ -3039,6 +3057,7 @@ void flush_batch() {
+             rec[3] = 0;
+         }
+     b.prims.commit();
++    ++g_batch_count;
+     reset_batch();
+ }
+ 
+@@ -4569,6 +4588,57 @@ bool shares_frame(const std::uint32_t *setup, const Batch &b) {
+     return setup[12] == b.fbp && setup[13] == b.fbw && (setup[14] == b.fpsm || (wide(setup[14]) && wide(b.fpsm)));
+ }
+ 
++// The pages of 8 KB that hold the pixels of a rectangle, one by one: unlike region() and pages(), which give one range from the first to the last.
++template <class F> void each_page(std::uint32_t bp, std::uint32_t bw, std::uint32_t psm, int x0, int y0, int x1, int y1, F &&f) {
++    std::uint32_t pw, ph;
++    page_size(psm, pw, ph);
++    const std::uint32_t per_row = std::max<std::uint32_t>(1, bw * 64 / pw);
++    const std::uint32_t px0 = static_cast<std::uint32_t>(std::max(x0, 0)) / pw, px1 = static_cast<std::uint32_t>(std::max(x1, 0)) / pw;
++    const std::uint32_t py0 = static_cast<std::uint32_t>(std::max(y0, 0)) / ph, py1 = static_cast<std::uint32_t>(std::max(y1, 0)) / ph;
++    for (std::uint32_t y = py0; y <= py1; ++y)
++        for (std::uint32_t x = px0; x <= px1; ++x) {
++            const std::uint32_t at = bp / 32 + y * per_row + x;
++            f(at & 511u);
++            if (bp % 32) f((at + 1) & 511u);  // it does not begin at a page: each of its pages lies in two
++        }
++}
++
++void look_at_depth(Batch &b) {
++    const std::size_t shapes = b.prims.size() / kPrimWords;
++    for (; b.z_seen < shapes; ++b.z_seen) {
++        const std::uint32_t lo = b.prims.data()[b.z_seen * kPrimWords + 2], hi = b.prims.data()[b.z_seen * kPrimWords + 3];
++        const int x0 = static_cast<int>(lo & 0xFFFFu), y0 = static_cast<int>(lo >> 16), x1 = static_cast<int>(hi & 0xFFFFu), y1 = static_cast<int>(hi >> 16);
++        each_page(b.zbp, b.fbw, b.zpsm, x0, y0, x1, y1, [&](std::uint32_t page) { b.z_pages[page / 64] |= 1ull << (page % 64); });
++        const Range r = pages(b.zbp, b.fbw, b.zpsm, x0, y0, x1, y1);
++        for (std::uint64_t at = r.lo; at < r.hi; at += 8192) b.z_marks[((at >> 13) & 511u) / 64] |= 1ull << ((at >> 13) & 63u);
++    }
++}
++
++// Whether a texture holds upscaled samples (rendered) must not depend on how the shapes were cut into batches: what this batch will mark counts already.
++bool marked_here(Batch &b, const Range &r) {
++    look_at_depth(b);
++    for (std::uint64_t at = r.lo; at < r.hi; at += 8192)
++        if (b.z_marks[((at >> 13) & 511u) / 64] >> ((at >> 13) & 63u) & 1u) return true;
++    return false;
++}
++
++// Can a texture's rectangle hold a word of depth that a shape of the batch wrote? The caller has found that the ranges from the first to the last
++// address overlap, but a picture in a corner of the depth buffer and shapes elsewhere on the screen do not touch each other: Racing Battle: C1
++// Grand Prix shrinks the picture into its depth buffer and draws it back as a mesh of a thousand triangles, each of which ended a batch and copied
++// memory. PS2_DEPTH_PAGES=0 goes by the ranges alone, =2 never cuts here (wrong, a control for tests/depth_pages.cpp).
++bool depth_pages_hit(Batch &b, const std::uint32_t *setup, const int rect[4]) {
++    if (g_depth_pages < 0) {
++        const std::string v = os::env("PS2_DEPTH_PAGES");
++        g_depth_pages = v == "0" ? 0 : v == "2" ? 2 : 1;
++    }
++    if (g_depth_pages != 1 || g_live || hw::enabled()) return g_depth_pages != 2;
++    look_at_depth(b);
++    bool hit = false;
++    each_page(setup[12], setup[13], setup[14], rect[0], rect[1], rect[2], rect[3], [&](std::uint32_t page) { hit = hit || (b.z_pages[page / 64] >> (page % 64) & 1u); });
++    b.z_apart = b.z_apart || !hit;
++    return hit;
++}
++
+ bool drawn_under(const Batch &b, const int rect[4]) {
+     const auto hits = [&](int x0, int y0, int x1, int y1) { return rect[0] <= x1 && x0 <= rect[2] && rect[1] <= y1 && y0 <= rect[3]; };
+     const std::size_t prims = b.prims.size() / kPrimWords;
+@@ -5526,7 +5596,7 @@ void draw(const State &st, const Vertex *v, int count) {
+                     // Its reads come from the batch's snapshot (snapshot_batch takes read_rect, which still spares the texel), so a later shape writing them changes nothing.
+                     int taps[4] = {-1, -1, -1, -1};
+                     if (frame && same && prim == 6 && sprite_rect(rec, setup, minx, miny, maxx, maxy, taps) && !drawn_under(b, taps)) frame = false;
+-                    const bool zhit = b.zwrite && !z_untouched && used.overlaps(b.z_range.lo, b.z_range.hi);
++                    const bool zhit = b.zwrite && !z_untouched && used.overlaps(b.z_range.lo, b.z_range.hi) && depth_pages_hit(b, setup, rect);
+                     if ((frame || zhit) && !(frame && !zhit && exact_ok && exact_join())) {
+                         if (g_batch_log_frame > 1 && frame_count() == g_batch_log_frame) {
+                             int hit = -1;
+@@ -5597,7 +5667,8 @@ void draw(const State &st, const Vertex *v, int count) {
+         if (texel_rect(setup, v, count, prim, fst, rect)) {
+             const Range used = region(setup[12], setup[13], setup[14], rect[0], rect[1], rect[2], rect[3]);
+             if (rendered(pages(setup[12], setup[13], setup[14], rect[0], rect[1], rect[2], rect[3])) ||
+-                (!b.prims.empty() && used.overlaps(b.fb_range.lo, b.fb_range.hi)))
++                (!b.prims.empty() && used.overlaps(b.fb_range.lo, b.fb_range.hi)) ||
++                (b.z_apart && marked_here(b, pages(setup[12], setup[13], setup[14], rect[0], rect[1], rect[2], rect[3]))))
+                 rec[1] |= kUpscaledSource;
+         }
+     }
+@@ -6382,6 +6453,10 @@ std::uint32_t display_params(const DisplaySource &src, std::uint32_t scratch_at)
+                         o.active ? 1u : 0u, o.fbp, o.fbw, o.psm, o.dbx, o.dby, static_cast<std::uint32_t>(o.x), static_cast<std::uint32_t>(o.y), o.width, o.height});
+ }
+ 
++void set_depth_pages(int mode) { g_depth_pages = mode; }
++
++unsigned long long batches() { return g_batch_count; }
++
+ std::uint32_t scale() { return g_scale; }
+ 
+ void set_scale(std::uint32_t new_scale) {
+diff --git a/src/gs/gpu/gpu.hpp b/src/gs/gpu/gpu.hpp
+--- a/src/gs/gpu/gpu.hpp
++++ b/src/gs/gpu/gpu.hpp
+@@ -56,6 +56,8 @@ void resize_surface(std::uint32_t width, std::uint32_t height);
+ bool has_surface();
+ bool present(const DisplaySource &src);
+ std::uint32_t scale();
++void set_depth_pages(int mode);  // PS2_DEPTH_PAGES, for tests/depth_pages.cpp
++unsigned long long batches();    // batches drawn so far
+ void set_scale(std::uint32_t s);
+ double busy_ms();
+ void stats();

@@ -125,6 +125,8 @@ def prepare(work, archive, translations, game=None):
     patches = ["renderer.patch"]
     if archive not in ("RD2", "WRC"):
         patches.append("vector-thread.patch")
+    if game:
+        patches.append("depth-pages.patch")
     if game and "\nlate_depth=1\n" in (game / "game.env").read_text():
         patches.append("late-depth.patch")
     if game:                                # ../games/NAME: what only this game needs, on top of the renderer

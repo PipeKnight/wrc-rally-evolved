@@ -12,10 +12,10 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 | Initial D: Special Stage | [`games/initiald`](../games/initiald) | on the phone, 31 December 2026: the first story race at 60 fields a second, see [the notes](phone-2026-12-31.md) |
 | Tokyo Xtreme Racer Drift 2 | [`games/txrd2`](../games/txrd2) | on the phone, 31 December 2026: one course by day at 60 fields a second, under 1 % of the pictures left out, see [the notes](phone-2026-12-31.md) |
 | Tokyo Xtreme Racer Drift | [`games/txrd`](../games/txrd) | on the phone, 31 December 2026: the first race at 60 fields a second, under 1 % of its pictures left out, see [the notes](phone-2026-12-31.md) |
-| Racing Battle: C1 Grand Prix | [`games/rbattle`](../games/rbattle) | on the phone, 31 December 2026: a drive on the C1 at 60 fields a second, but 21 to 41 around its start, see [the notes](phone-2026-12-31.md) |
+| Racing Battle: C1 Grand Prix | [`games/rbattle`](../games/rbattle) | on the phone, 31 December 2026: a lap alone on the C1 at 60 fields a second, 57 around its start; no race against others yet, see [the notes](phone-2026-12-31.md) |
 | Kaido Racer (Kaido Battle 2) | [`games/kaido2`](../games/kaido2) | on the phone, 31 December 2026: the first race at its 50 fields a second, see [the notes](phone-2026-12-31.md). Driven to its win on the server |
 | Bomberman Kart | [`games/bkart`](../games/bkart) | on the phone, 31 December 2026: a Grand Prix race at its 50 fields a second, see [the notes](phone-2026-12-31.md). One player only. No race driven to its end yet |
-| The Fast and the Furious | [`games/fastfurious`](../games/fastfurious) | on the phone, 31 December 2026: the first Career race at 13 to 16 fields a second, not playable yet, see [the notes](phone-2026-12-31.md). On the server the race runs up to its result screen |
+| The Fast and the Furious | [`games/fastfurious`](../games/fastfurious) | on the phone, 31 December 2026: the first Career race at 42 to 53 fields a second with gaps in the sound, not at full speed yet, see [the notes](phone-2026-12-31.md). On the server the race runs up to its result screen |
 | Enthusia Professional Racing | [`games/enthusia`](../games/enthusia) | on the phone, 31 December 2026: the American disc at 60 fields a second without a gap in the sound, see [the notes](phone-2026-12-31.md). The European one drives on the server only |
 
 **Nothing here is published.** An APK with `--translations` holds compiled code of the game. Only TOCA 2 and TOCA 3 have the owner's permission for that.

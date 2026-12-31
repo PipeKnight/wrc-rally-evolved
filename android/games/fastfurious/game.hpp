@@ -15,7 +15,8 @@ inline constexpr Program programs[] = {
 };
 inline constexpr char tried[] = "SLUS-21449";
 inline constexpr const char *files[] = {"ARCHIVE.AR"};
-inline constexpr std::array<Switch, 0> switches{};
+// It shows one buffer only, as Enthusia does.
+inline constexpr std::array switches{Switch{"PS2_FRAME_DROP_SINGLE", "1"}};
 #ifdef ORDERED_RENDERER
 inline constexpr auto drawing = ordered_strip::TourStack;
 #endif
