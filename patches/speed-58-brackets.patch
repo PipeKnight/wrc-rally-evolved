@@ -1,0 +1,20 @@
+Find the files of the achievements library in a folder with square brackets
+
+CMake reads brackets in a search as a pattern. In a folder such as "Games [PS2]" it found none of the library's files and stopped the setup.
+The same escape as for the translated game in CMakeLists.txt. From my R: Racing Evolution port, bd5c6b7.
+
+diff --git a/host/ra.cmake b/host/ra.cmake
+--- a/host/ra.cmake
++++ b/host/ra.cmake
+@@ -31,8 +31,9 @@
+     endif()
+     set(src "${CMAKE_BINARY_DIR}/rcheevos-${pin}")
+     file(ARCHIVE_EXTRACT INPUT "${bundle}" DESTINATION "${CMAKE_BINARY_DIR}")
+-    file(GLOB files "${src}/src/api/*.c" "${src}/src/client/*.c" "${src}/src/runtime/*.c"
+-                    "${src}/src/util/*.c" "${src}/src/hash/*.c")
++    string(REGEX REPLACE "([][])" "[\\1]" place "${src}")
++    file(GLOB files "${place}/src/api/*.c" "${place}/src/client/*.c" "${place}/src/runtime/*.c"
++                    "${place}/src/util/*.c" "${place}/src/hash/*.c")
+     list(FILTER files EXCLUDE REGEX "(rc_client_external|rc_client_raintegration)\\.c$")
+     add_library(recomp_rc STATIC ${files})
+     target_include_directories(recomp_rc PUBLIC "${src}/include")

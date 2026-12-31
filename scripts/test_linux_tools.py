@@ -13,7 +13,10 @@ SCRIPTS = Path(__file__).resolve().parent
 MANAGER = """#!/bin/bash
 while (($#)); do [[ $1 != -p ]] || sdk=$2; shift; done
 site=$sdk/lib/python{version}/site-packages
-mkdir -p "$sdk/bin" "$site/_distutils_hack" "$CONDA_PKGS_DIRS"
+[[ $CONDA_PKGS_DIRS == "'"*"'" ]] || {{ echo "the real one reads this as a YAML list: $CONDA_PKGS_DIRS"; exit 1; }}
+packages=${{CONDA_PKGS_DIRS:1:-1}}
+mkdir -p "$sdk/bin" "$site/_distutils_hack" "$packages" "$sdk/share/cmake-3.31/Modules"
+printf '%s\\n' 'function(compiler_id_detection outvar lang)' '"${{CMAKE_ROOT}}/Modules/Compiler/*-"' > "$sdk/share/cmake-3.31/Modules/CMakeCompilerIdDetection.cmake"
 ln -s "{python}" "$sdk/bin/python3"
 printf "home = {home}\\ninclude-system-site-packages = false\\n" > "$sdk/pyvenv.cfg"
 echo "x = 1" > "$site/_distutils_hack/__init__.py"
@@ -70,6 +73,25 @@ install_linux_sdk; use; state; use; state
 """)
         self.assertEqual([line for line in said if "/" not in line], ["accepted"] * 2 + ["refused"] + ["accepted"] * 2)
         self.assertEqual(sum(str(self.root) in line for line in said), 4)  # Python did read the start-up file
+
+    def test_brackets_in_the_folder(self):
+        """tools of the version before, whose CMake does not know a compiler there, are repaired by the next setup"""
+        said = self.bash("""
+for folder in "$setup/plain" "$setup/new [2]"; do
+    mkdir -p "$folder/share/cmake-3.31/Modules"; file=$folder/share/cmake-3.31/Modules/CMakeCompilerIdDetection.cmake
+    printf '%s\\n' 'function(compiler_id_detection outvar lang)' '  file(GLOB a "${CMAKE_ROOT}/Modules/Compiler/*-DetermineCompiler.cmake")' > "$file"
+    ln "$file" "$folder/cached"
+    mkdir -p "$folder/lib/cmake/SDL2"; echo 'file(GLOB _cmake_config_files "${CMAKE_CURRENT_LIST_DIR}/SDL2Targets-*.cmake")' > "$folder/lib/cmake/SDL2/SDL2Targets.cmake"
+done
+setup=/tools; linux_sdk_brackets "$2/new [2]" || echo refused
+linux_sdk_brackets "$2/new [2]" repair; linux_sdk_brackets "$2/new [2]" && echo accepted
+cat "$2/new [2]"/share/cmake-3.31/Modules/* "$2/new [2]"/lib/cmake/SDL2/*; grep -c compiler_module_root "$2/new [2]/cached" || :
+""")
+        self.assertEqual(said, ["refused", "accepted", "function(compiler_id_detection outvar lang)",
+                                '  string(REGEX REPLACE "([][])" "[\\\\1]" compiler_module_root "${CMAKE_ROOT}")',
+                                '  file(GLOB a "${compiler_module_root}/Modules/Compiler/*-DetermineCompiler.cmake")',
+                                'string(REGEX REPLACE "([][])" "[\\\\1]" _cmake_config_place "${CMAKE_CURRENT_LIST_DIR}")',
+                                'file(GLOB _cmake_config_files "${_cmake_config_place}/SDL2Targets-*.cmake")', "0"])
 
     def test_names_without_binutils(self):
         said = self.bash("""

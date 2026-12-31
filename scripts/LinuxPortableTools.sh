@@ -35,10 +35,31 @@ f2febeb33f1ec43684e533fff9db2c76af9141194eb0394c2875aff0f7863b8e  bin/ld.lld
 PINS
 )
 
+# CMake looks for its list of compilers with a search pattern below its own folder, and the libraries of the set for their build types in the same
+# way. Square brackets have a meaning there, so in a folder such as "Games [PS2]" it would find neither. sed writes new files, the package cache
+# keeps its own.
+linux_sdk_brackets() {
+    local module file search='${CMAKE_ROOT}/Modules/Compiler/*-' library='file(GLOB _cmake_config_files "${CMAKE_CURRENT_LIST_DIR}/'
+    [[ $1 == *[][]* ]] || return 0
+    for module in "$1"/share/cmake-*/Modules/CMakeCompilerIdDetection.cmake; do
+        [[ -f $module ]] || return 1
+        grep -qF -- "$search" "$module" || continue
+        [[ ${2:-} == repair ]] || return 1
+        sed -i -e 's|^function(compiler_id_detection .*|&\n  string(REGEX REPLACE "([][])" "[\\\\1]" compiler_module_root "${CMAKE_ROOT}")|' \
+            -e 's|[$]{CMAKE_ROOT}/Modules/Compiler/[*]-|${compiler_module_root}/Modules/Compiler/*-|' "$module"
+        grep -q '^  string(REGEX REPLACE .* compiler_module_root ' "$module" || return 1
+    done
+    for file in "$1"/lib/cmake/*/*.cmake; do
+        [[ -f $file ]] && grep -qF -- "$library" "$file" || continue
+        [[ ${2:-} == repair ]] || return 1
+        sed -i 's|^file(GLOB _cmake_config_files "[$]{CMAKE_CURRENT_LIST_DIR}/|string(REGEX REPLACE "([][])" "[\\\\1]" _cmake_config_place "${CMAKE_CURRENT_LIST_DIR}")\nfile(GLOB _cmake_config_files "${_cmake_config_place}/|' "$file"
+    done
+}
+
 linux_sdk_valid() {
     local actual
     [[ -f $tools_root/ready && ! -L $tools_root/ready && ! -L $sdk ]] || return 1
-    linux_sdk_core "$sdk" || return 1
+    linux_sdk_core "$sdk" && linux_sdk_brackets "$sdk" || return 1
     actual=$(linux_sdk_digest "$sdk") || return 1
     [[ $(<"$tools_root/ready") == "v2 $spec_hash $prefix_hash $actual" ]]
 }
@@ -70,10 +91,12 @@ install_linux_sdk() (
         old=$(mktemp -d "$tools_root/previous-XXXXXXXX")
         mv -T -- "$sdk" "$old/sdk"
     fi
-    MAMBA_ROOT_PREFIX="$stage/mamba" CONDA_PKGS_DIRS="$stage/packages" \
+    # The installer reads this variable as a YAML list, so the path stands in quotes. Without them square brackets and commas in it end the setup.
+    MAMBA_ROOT_PREFIX="$stage/mamba" CONDA_PKGS_DIRS="'${stage//\'/\'\'}/packages'" \
         XDG_CACHE_HOME="$stage/cache" "$manager" --no-rc create --yes --no-pyc \
         --safety-checks enabled --extra-safety-checks -p "$sdk" --file "$spec"
     linux_sdk_core "$sdk" || exit 1
+    linux_sdk_brackets "$sdk" repair || exit 1
     # The setup runs Python with -I, which ignores PYTHONDONTWRITEBYTECODE. Let it write its start-up
     # cache now, or the first run after the receipt changes the folder and --direct refuses to start.
     "$sdk/bin/python3" -I -c pass
