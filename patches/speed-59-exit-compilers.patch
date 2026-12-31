@@ -1,0 +1,282 @@
+Stop the live translation's compilers whenever the game ends, on Linux and macOS
+
+A window run ends with _Exit, which runs no exit handlers, so nobody stopped the compilers that were still translating code: they went on
+after the player had closed the game, and after a crash or a kill too. Windows ends them together with the program. Now the hook right before
+that end stops them, and they belong to a process group whose leader, a small shell, waits on a pipe that only the game holds open. The system
+closes that pipe however the game ends. The pipes of the log copy and of the memory card helper are no longer passed on to started programs:
+the log copy waited at the end until every compiler was done, so a closed game stayed in memory.
+
+From ps2-native-recomp ad607f9 and 1c886f8 (same author, MIT), which belong together: the process group without the change of the log's pipe
+makes the game hang when it is closed. The headless run with three threads of that repository does not exist here. The rest is unchanged.
+Test: ps2exitcompilerstest, no game and no compiler needed.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7b31432..a89d884 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -211,6 +211,10 @@ if(NOT EMSCRIPTEN)
+     add_executable(ps2bigstacktest_small EXCLUDE_FROM_ALL tests/big_stack.cpp)
+     target_compile_definitions(ps2bigstacktest_small PRIVATE PS2_SMALL_STACK)
+     target_link_libraries(ps2bigstacktest_small PRIVATE pthread)
++    # the live translation's compilers end with the game, no game needed: ninja ps2exitcompilerstest
++    add_executable(ps2exitcompilerstest EXCLUDE_FROM_ALL tests/exit_compilers.cpp)
++    target_include_directories(ps2exitcompilerstest PRIVATE runtime/src)
++    target_link_libraries(ps2exitcompilerstest PRIVATE ps2runtime)
+     # the memory card file and save state writes, no game needed: ninja ps2savetest
+     add_executable(ps2savetest EXCLUDE_FROM_ALL tests/save_files.cpp)
+     target_include_directories(ps2savetest PRIVATE runtime/src)
+diff --git a/host/main.cpp b/host/main.cpp
+index d47ddb3..856cb3f 100644
+--- a/host/main.cpp
++++ b/host/main.cpp
+@@ -9,6 +9,7 @@
+ #include "ps2/ee_live.hpp"
+ #include "ps2/vu_live.hpp"
+ #include "switch_file.hpp"
++#include "../runtime/src/live_build.hpp"
+ 
+ #include "big_stack_thread.hpp"
+ #ifdef PS2_WINDOW
+@@ -55,13 +56,11 @@
+ #include <shellapi.h>
+ #else
+ #include <cerrno>
++#include <fcntl.h>
+ #include <unistd.h>
+ #ifdef __GLIBC__
+ #include <execinfo.h>
+ #endif
+-#ifdef PS2_WINDOW
+-#include <fcntl.h>
+-#endif
+ #endif
+ 
+ #ifndef _WIN32
+@@ -224,6 +223,8 @@ public:
+         SetStdHandle(STD_ERROR_HANDLE, reinterpret_cast<HANDLE>(_get_osfhandle(err_fd_)));  // code that writes to the handle (wgpu-native) too
+ #else
+         if (pipe(fds) != 0) return false;
++        // no program started from here may keep an end: stop() waits until the last write end is closed, and the live translation's compilers held one
++        for (const int fd : fds) fcntl(fd, F_SETFD, FD_CLOEXEC);
+         saved_ = dup(2);
+         if (saved_ < 0) saved_ = open("/dev/null", O_WRONLY);
+         if (dup2(fds[1], 2) < 0) return false;
+@@ -472,8 +473,10 @@ void card_helper() {
+ }
+ 
+ void start_card_helper() {
+-    if (pipe(g_card_wake) == 0) std::thread(card_helper).detach();
+-    else g_card_wake[0] = g_card_wake[1] = -1;
++    if (pipe(g_card_wake) == 0) {
++        for (const int fd : g_card_wake) fcntl(fd, F_SETFD, FD_CLOEXEC);
++        std::thread(card_helper).detach();
++    } else g_card_wake[0] = g_card_wake[1] = -1;
+ }
+ #endif
+ 
+@@ -803,6 +806,12 @@ int main(int argc, char **argv) {
+ #else
+     ps2::crash::test_parse(ps2::os::env("PS2_CRASH_TEST").c_str());  // as in the block above, a runner without a window
+ #endif
++    // A window run ends with _Exit, which runs no exit handlers. Windows ends the live translation's compilers together with the program;
++    // on Linux and macOS they went on for as long as they had work, after the game was closed.
++    ps2::g_options.on_exit = [log_end = std::move(ps2::g_options.on_exit)] {
++        ps2::live::stop_all();
++        if (log_end) log_end();
++    };
+     log_start_lines(argc, argv);  // the first lines of the log: the arguments and the PS2_* switches
+     // the switches the runtime tests as plain flags, now that switches.txt is in the environment (a global filled when the program loads
+     // would miss the file's switches); after the log's first lines, so the [interp] line lands in the log copy too
+diff --git a/runtime/src/live_build.cpp b/runtime/src/live_build.cpp
+index daed405..3adacbe 100644
+--- a/runtime/src/live_build.cpp
++++ b/runtime/src/live_build.cpp
+@@ -92,6 +92,38 @@ HANDLE compiler_job() {
+ }
+ #endif
+ 
++#ifndef _WIN32
++// Linux and macOS: what the job above does on Windows. A shell waits on a pipe that only this program holds open and leads a process group
++// that every compiler joins (and the linker a compiler starts). When this program ends, in whatever way (also a crash or SIGKILL), the
++// system closes the pipe, and the shell ends its group. 0: no shell or no pipe, the compilers then run without this.
++pid_t compiler_group() {
++    static const pid_t group = []() -> pid_t {
++        int ends[2];
++        if (pipe(ends) != 0) return 0;
++        for (const int end : ends) fcntl(end, F_SETFD, FD_CLOEXEC);
++        posix_spawn_file_actions_t actions;
++        posix_spawn_file_actions_init(&actions);
++        posix_spawn_file_actions_adddup2(&actions, ends[0], 0);
++        posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
++        posix_spawn_file_actions_adddup2(&actions, 1, 2);
++        posix_spawnattr_t attributes;
++        posix_spawnattr_init(&attributes);
++        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
++        posix_spawnattr_setpgroup(&attributes, 0);  // a group of its own
++        char name[] = "sh", option[] = "-c", script[] = "read -r line; kill -TERM 0";  // 0: the shell's whole group
++        char *argv[] = {name, option, script, nullptr};
++        pid_t pid = 0;
++        if (posix_spawn(&pid, "/bin/sh", &actions, &attributes, argv, environ) != 0) pid = 0;
++        posix_spawnattr_destroy(&attributes);
++        posix_spawn_file_actions_destroy(&actions);
++        close(ends[0]);
++        if (!pid) close(ends[1]);  // else it stays open for as long as this program lives
++        return pid;
++    }();
++    return group;
++}
++#endif
++
+ // Starts a program with its output (both streams) appended to log. Runs below normal priority, the game comes first, unless the
+ // machine is so busy that this left the compiler no time at all (normal_priority) or the caller asks for normal priority.
+ bool spawn(const std::vector<std::string> &args, const fs::path &log, Process &out, bool below_normal) {
+@@ -137,7 +169,16 @@ bool spawn(const std::vector<std::string> &args, const fs::path &log, Process &o
+     posix_spawn_file_actions_adddup2(&actions, 1, 2);
+     posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+     pid_t pid = -1;
+-    const int status = posix_spawn(&pid, argv[0], &actions, nullptr, argv.data(), environ);
++    int status = -1;
++    if (const pid_t group = compiler_group()) {
++        posix_spawnattr_t attributes;
++        posix_spawnattr_init(&attributes);
++        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
++        posix_spawnattr_setpgroup(&attributes, group);
++        status = posix_spawn(&pid, argv[0], &actions, &attributes, argv.data(), environ);
++        posix_spawnattr_destroy(&attributes);
++    }
++    if (status != 0) status = posix_spawn(&pid, argv[0], &actions, nullptr, argv.data(), environ);  // no group, or it is gone
+     posix_spawn_file_actions_destroy(&actions);
+     if (status != 0) return false;
+     if (low) setpriority(PRIO_PROCESS, static_cast<id_t>(pid), 10);
+diff --git a/tests/exit_compilers.cpp b/tests/exit_compilers.cpp
+new file mode 100644
+index 0000000..27fc297
+--- /dev/null
++++ b/tests/exit_compilers.cpp
+@@ -0,0 +1,126 @@
++// The compilers of the live translation must end with the program, however it ends. A window run ends with _Exit, which runs no exit
++// handlers (host/window.cpp): host/main.cpp calls ps2::live::stop_all() first. After a crash or SIGKILL nothing in the program can do it:
++// there the compilers' process group ends with a pipe the program held open (compiler_group in live_build.cpp). On Linux and macOS they
++// used to go on after the game was closed; on Windows they belong to a job that ends with the program, so there is nothing to check.
++//   clang++ -std=c++20 -Iruntime/include -Iruntime/src tests/exit_compilers.cpp runtime/src/live_build.cpp -o exit_compilers && ./exit_compilers
++// The program is its own compiler: it is started with "-c" and only sleeps. No game, no disc and no real compiler needed.
++#include "live_build.hpp"
++
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <string>
++#include <thread>
++#include <vector>
++
++#ifdef _WIN32
++int main() {
++    std::printf("exit compilers test: nothing to check on Windows\n");
++    return 0;
++}
++#else
++#include <csignal>
++#include <spawn.h>
++#include <unistd.h>
++extern char **environ;
++
++namespace fs = std::filesystem;
++using namespace std::chrono_literals;
++
++static constexpr int kFiles = 3;
++
++static fs::path source(const fs::path &dir, int n) { return dir / ("part" + std::to_string(n) + ".cpp"); }
++
++static bool runs(pid_t pid) {
++    if (kill(pid, 0) != 0) return false;
++    std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");  // Linux: one that ended and was not collected yet does not run
++    std::string text;
++    if (stat && std::getline(stat, text))
++        if (const std::size_t at = text.rfind(") "); at != std::string::npos && text[at + 2] == 'Z') return false;
++    return true;
++}
++
++static pid_t compiler_of(const fs::path &dir, int n) {
++    std::ifstream in(source(dir, n).string() + ".pid");
++    long pid = 0;
++    return in >> pid ? static_cast<pid_t>(pid) : 0;
++}
++
++static int compiler(int argc, char **argv) {
++    for (int i = 1; i + 1 < argc; ++i)
++        if (std::strcmp(argv[i], "-c") == 0) {
++            const std::string name = std::string(argv[i + 1]) + ".pid";
++            std::ofstream(name + ".new") << getpid() << '\n';
++            fs::rename(name + ".new", name);
++        }
++    std::this_thread::sleep_for(60s);
++    return 1;
++}
++
++static int game(const std::string &self, const std::string &mode, const fs::path &dir) {
++    if (mode == "loose") {  // compilers started without any of it
++        for (int n = 0; n < kFiles; ++n) {
++            std::string part = source(dir, n).string(), name = self, option = "-c";
++            char *argv[] = {name.data(), option.data(), part.data(), nullptr};
++            pid_t pid = 0;
++            if (posix_spawn(&pid, self.c_str(), nullptr, nullptr, argv, environ) != 0) std::_Exit(8);
++        }
++    } else
++        std::thread([&] {
++            ps2::live::Job job;
++            for (int n = 0; n < kFiles; ++n) job.sources.push_back(source(dir, n));
++            job.include_dir = job.work = dir;
++            job.library = dir / "library.so";
++            job.compiler = self;
++            job.jobs = kFiles;
++            ps2::live::Timing timing;
++            ps2::live::compile_and_link(job, timing);
++        }).detach();
++    for (int n = 0; n < kFiles; ++n)
++        for (int i = 0; !compiler_of(dir, n); ++i) {
++            if (i == 3000) std::_Exit(9);
++            std::this_thread::sleep_for(10ms);
++        }
++    if (mode == "stop") ps2::live::stop_all();
++    if (mode == "kill") kill(getpid(), SIGKILL);
++    std::_Exit(0);
++}
++
++static bool check(const std::string &self, const char *mode, int want) {
++    std::error_code error;
++    const fs::path dir = fs::temp_directory_path() / ("ps2-exit-compilers-" + std::to_string(getpid()) + "-" + mode);
++    fs::create_directories(dir);
++    const int status = std::system(("\"" + self + "\" game " + mode + " \"" + dir.string() + "\"").c_str());
++    int left = 0;
++    for (int i = 0; i < 100; ++i) {  // up to 5 s for the ends to arrive; the control case needs no more than one look
++        left = 0;
++        for (int n = 0; n < kFiles; ++n)
++            if (const pid_t pid = compiler_of(dir, n)) left += runs(pid);
++        if (left == want) break;
++        std::this_thread::sleep_for(50ms);
++    }
++    int started = 0;
++    for (int n = 0; n < kFiles; ++n)
++        if (const pid_t pid = compiler_of(dir, n)) {
++            ++started;
++            if (runs(pid)) kill(pid, SIGKILL);
++        }
++    fs::remove_all(dir, error);
++    const bool ok = started == kFiles && left == want && (status == 0) == (std::strcmp(mode, "kill") != 0);
++    std::printf("%s %-5s: %d of %d compilers left after the end (want %d), status %d\n", ok ? "PASS" : "FAIL", mode, left, started, want, status);
++    return ok;
++}
++
++int main(int argc, char **argv) {
++    if (argc == 4 && std::strcmp(argv[1], "game") == 0) return game(argv[0], argv[2], argv[3]);
++    if (argc > 2) return compiler(argc, argv);
++    const std::string self = fs::absolute(argv[0]).string();
++    bool ok = check(self, "stop", 0);     // a window run
++    ok = check(self, "end", 0) && ok;     // _Exit alone
++    ok = check(self, "kill", 0) && ok;    // SIGKILL
++    ok = check(self, "loose", kFiles) && ok;  // without any of it they do go on: the test sees the fault
++    return ok ? 0 : 1;
++}
++#endif
