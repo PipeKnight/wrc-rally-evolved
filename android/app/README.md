@@ -14,8 +14,8 @@ in [`games`](../games). TOCA 2, TOCA 3 and WRC: Rally Evolved still have their o
 | Tokyo Xtreme Racer Drift | [`games/txrd`](../games/txrd) | on the phone, 31 December 2026: the first race at 59 fields a second, 7 % of its pictures left out, see [the notes](phone-2026-12-31.md) |
 | Racing Battle: C1 Grand Prix | [`games/rbattle`](../games/rbattle) | on the phone, 31 December 2026: a drive on the C1 at 55 fields a second with drops to 20 to 40, 16 % of the pictures left out, see [the notes](phone-2026-12-31.md) |
 | Kaido Racer (Kaido Battle 2) | [`games/kaido2`](../games/kaido2) | 31 December 2026: the first race driven to its win on the server, looked at. Not on the phone yet |
-| Bomberman Kart | [`games/bkart`](../games/bkart) | 31 December 2026: the first 13 seconds of a Grand Prix race on the server, looked at. One player only. Not on the phone yet |
-| The Fast and the Furious | [`games/fastfurious`](../games/fastfurious) | 31 December 2026: a new profile and the first 12 seconds of the first Career race on the server, looked at. Not on the phone yet |
+| Bomberman Kart | [`games/bkart`](../games/bkart) | 31 December 2026: nearly four minutes of a Grand Prix race on the server, looked at; it was not driven to its end. One player only. Not on the phone yet |
+| The Fast and the Furious | [`games/fastfurious`](../games/fastfurious) | 31 December 2026: a new profile and the whole first Career race on the server, lost, up to its result screen, looked at. Not on the phone yet |
 | Enthusia Professional Racing | [`games/enthusia`](../games/enthusia) | on the phone, 31 December 2026: the American disc at 60 fields a second on the road, see [the notes](phone-2026-12-31.md). The European one drives on the server only |
 
 **Nothing here is published.** An APK with `--translations` holds compiled code of the game. Only TOCA 2 and TOCA 3 have the owner's permission for that.
