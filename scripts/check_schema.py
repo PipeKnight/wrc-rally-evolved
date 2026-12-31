@@ -27,7 +27,7 @@ def warn(text):
 def fetch(url, good):
     """The file's bytes, or None. A page that says "down for maintenance" with code 200 is not GOOD either."""
     for left in range(TRIES - 1, -1, -1):
-        done = subprocess.run(["curl", "-fsSL", "--max-time", str(LIMIT), url], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        done = subprocess.run(["curl", "-fsSL", "--max-time", str(LIMIT), url], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if not done.returncode and good(done.stdout):
             return done.stdout
         print(f"{url}: {done.stderr.decode(errors='replace').strip() or 'not the schema'}", flush=True)
