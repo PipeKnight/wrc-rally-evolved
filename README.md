@@ -1,5 +1,17 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v1.0.4
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.4)
+
+Parts of the road no longer turn dark for a single picture, as they did in Monte Carlo ([issue 8](https://github.com/PipeKnight/wrc-rally-evolved/issues/8)).
+
+On Windows the start window shows the folder for the game's files. You can choose another one, or move an existing installation with its memory card and quick saves.
+
+The setup deletes what only the build needed, and when it fails, it says why.
+
+With **Racing triggers** or a wheel, the whole travel of triggers and pedals counts.
+
 ## Changes in v1.0.3
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.3)

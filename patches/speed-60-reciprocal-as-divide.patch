@@ -6,9 +6,11 @@ rounded to nearest, so about every second reciprocal differed in the last bit. N
 the layer came to lie a few depth units behind the road, and the depth test dropped it. On the console the two units agree to the last bit.
 Neither has that very last bit right here (the console's divider rounds in its own way), but both now have the same one.
 
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a89d884..44a9950 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -221,6 +221,9 @@
+@@ -225,6 +225,9 @@ if(NOT EMSCRIPTEN)
      # which graphics chips get the draw program without wgpu's run-time checks by default (no game, no graphics): ninja ps2trustedtest
      add_executable(ps2trustedtest EXCLUDE_FROM_ALL tests/trusted_shader.cpp)
      target_include_directories(ps2trustedtest PRIVATE runtime/src)
@@ -18,9 +20,11 @@ Neither has that very last bit right here (the console's divider rounds in its o
      # the picture pace's hold (runtime/include/ps2/pace.hpp) with made-up games, no game and no runtime needed: ninja ps2pacetest
      add_executable(ps2pacetest EXCLUDE_FROM_ALL tests/pace.cpp)
      target_include_directories(ps2pacetest PRIVATE runtime/include)
+diff --git a/runtime/include/ps2/vu_ops.hpp b/runtime/include/ps2/vu_ops.hpp
+index 0705e96..96d249d 100644
 --- a/runtime/include/ps2/vu_ops.hpp
 +++ b/runtime/include/ps2/vu_ops.hpp
-@@ -1371,7 +1371,9 @@
+@@ -1371,7 +1371,9 @@ inline void efu(Vu0Regs &r, unsigned index, unsigned fs, unsigned fsf) {
      case 0x76: r.p = fp::add(fp::add(fp::add(v.w[0], v.w[1]), v.w[2]), v.w[3]); break;
      case 0x78: r.p = efu_root(v.w[fsf]); break;
      case 0x79: r.p = efu_reciprocal(efu_root(v.w[fsf])); break;
@@ -31,7 +35,10 @@ Neither has that very last bit right here (the console's divider rounds in its o
      case 0x7C: r.p = efu_sine(v.w[fsf]); break;
      case 0x7D: r.p = efu_arctangent(v.w[fsf], fp::kOne); break;
      case 0x7E: r.p = efu_exponential(v.w[fsf]); break;
---- a/tests/vu_reciprocal.cpp
+diff --git a/tests/vu_reciprocal.cpp b/tests/vu_reciprocal.cpp
+new file mode 100644
+index 0000000..3981c55
+--- /dev/null
 +++ b/tests/vu_reciprocal.cpp
 @@ -0,0 +1,29 @@
 +// ERCPR (the reciprocal of the elementary-function unit) and DIV with 1 above the line have to give the same number, to the last bit.

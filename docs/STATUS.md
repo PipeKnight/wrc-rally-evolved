@@ -2,7 +2,7 @@
 
 Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slow-stages.md).
 
-## After 1.0.3, not released yet
+## 31 December 2026 · Version 1.0.4, not published yet
 
 - **Folder of the game's files on Windows.** The start window says where they go or are, with the free space, and **Change...** picks another folder or moves an installation. `--move` and `--where` do the same without the window. `scripts/GameFolder.cs`
   is the shared file of my The Fast and the Furious port; `scripts/Check-FolderChoice.py` works the real windows with a stand-in for PowerShell. RecompLauncher and `--data-dir` decide alone, as before.
@@ -50,6 +50,8 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
   perspective from two different units of the console: DIV for the road, ERCPR for the layer. Here the two differed in the last bit for about every second number, now and then a corner moved by a sixteenth of a pixel, and the layer fell behind the road.
   Now both give the same number, as on the console (`speed-60-reciprocal-as-divide.patch`; `ps2reciprocaltest` compares four million numbers and fails without it). First minute of Monte Carlo SS1 on an NVIDIA card with Vulkan, every picture, 1.0.3 beside the
   new build, at 1x and 2x: every such shape found in 1.0.3 is gone. What still changes from picture to picture is the exhaust smoke. Seen in the career with the real calendar and in a single stage alike: the calendar only sets the order of the rallies. Not tested: other stages, Windows, macOS.
+- **Smaller things in the setup.** The game waits for the compiler of the vector programs as long as it gets on, and no longer 90 seconds in all (`speed-61-vu-progress.patch`, from my Kaido Battle 2 port). The build script goes on when it cannot
+  read the compiler's date (`speed-62-compiler-stamp.patch`). The AppImage is made with AppImage's tools from fixed releases, and the check of `recomplauncher.json` no longer depends on one website (`scripts/check_schema.py`, from my Rumble Racing port).
 - **A failed setup says why.** On Windows its last lines name the reason, the first error of the compiler and a program that Windows or a virus scanner stopped, in plain words; the same goes into `logs/setup-error.log`, the file that RecompLauncher sends with a
   report (`scripts/SetupError.cs`). `scripts/test_setup_error.py` runs it on made-up setups; `windows-places.yml` sets the finished EXE up in a folder with accents and on a full disk, on GitHub's Windows. Not seen: a real virus scanner that stops a program.
 - **Travel of triggers and pedals.** The accelerator does nothing up to pressure 16 of 255 and is full at 80 (24 gives 9 %, 40 gives 46 %, 64 gives 91 %), the brake does nothing up to 16 and is full at 112 (24 gives 4 %, 48 gives 34 %, 80 gives 73 %).

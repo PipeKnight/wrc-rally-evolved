@@ -20,7 +20,8 @@ function Initialize-VerifiedTools {
             # As bytes: .NET refuses to load a file by its path when Windows marked it as downloaded from the internet.
             [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes([IO.Path]::GetFullPath($LauncherAssembly)))
         } else {
-            Add-Type -LiteralPath (Join-Path $PSScriptRoot 'ToolIntegrity.cs')
+            # As text: the C# compiler of Windows cannot open a path with letters of another language.
+            Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ToolIntegrity.cs')))
         }
     }
     $RootPath = [IO.Path]::GetFullPath($RootPath)

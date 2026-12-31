@@ -1,0 +1,18 @@
+Do not end the build without a word when the compiler's date cannot be read
+
+The build script notes the compiler's date to know it again. Where the program for that was missing it stopped there, with code 127 and
+without a message. Without the date it now looks at the compiler again, which takes a moment.
+
+diff --git a/scripts/cxx.sh b/scripts/cxx.sh
+index 92b4ad0..c94a34b 100644
+--- a/scripts/cxx.sh
++++ b/scripts/cxx.sh
+@@ -57,7 +57,7 @@ PROBE
+     echo "no clang C++ compiler with <format> found: install clang 17+ with libc++ (e.g. clang-19 libc++-19-dev; macOS: Xcode's clang), or point CXX at one" >&2
+     exit 1
+   fi
+-  cxx_stamp=$(cxx_stat "$cxx")
++  cxx_stamp=$(cxx_stat "$cxx") || true
+   if [ -n "$cxx_stamp" ] && mkdir -p "$(dirname "$cxx_cache")" 2> /dev/null; then
+     printf '%s\n%s\n%s\n%s\nclang-vector\n' "${CXX:-}" "$cxx" "$cxx_stamp" "$stdlib" > "$cxx_cache.$$" 2> /dev/null && mv -f "$cxx_cache.$$" "$cxx_cache" 2> /dev/null || rm -f "$cxx_cache.$$"
+   fi
