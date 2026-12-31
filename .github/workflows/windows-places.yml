@@ -1,0 +1,43 @@
+# Started by hand: this version set up in places that players have and our own machines do not. A made-up disc, no game data.
+name: Windows setup in unusual places
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        place: [letters, full-disk]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build the EXE
+        shell: pwsh
+        run: |
+          Invoke-WebRequest 'https://codeload.github.com/exoteric33/ps2-native-recomp/zip/157e1781de61c1b338986a8f6350024838c048f1' -OutFile backend.zip
+          ./scripts/New-WindowsPreview.ps1 -BackendArchive backend.zip -Destination release
+      - name: A folder with letters of several languages, up to the finished game
+        if: matrix.place == 'letters'
+        shell: pwsh
+        run: |
+          python -B scripts/Check-FinishedExe.py release/WrcRecomp-Windows-x64.exe --work "$env:RUNNER_TEMP/José Ł Ж" --to-the-end
+          exit $LASTEXITCODE
+      - name: A drive that is too small
+        if: matrix.place == 'full-disk'
+        shell: pwsh
+        run: |
+          $disk = "$env:RUNNER_TEMP\small.vhdx"
+          "create vdisk file=`"$disk`" maximum=1200 type=expandable", "select vdisk file=`"$disk`"", 'attach vdisk', 'create partition primary', 'format fs=ntfs quick', 'assign letter=S' |
+            Set-Content small.txt
+          diskpart /s small.txt
+          if (!(Test-Path 'S:\')) { throw 'There is no small drive.' }
+          python -B scripts/Check-FinishedExe.py release/WrcRecomp-Windows-x64.exe --work S:/w --fails-with 'MB are free'
+          exit $LASTEXITCODE

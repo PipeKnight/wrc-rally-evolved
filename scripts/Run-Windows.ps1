@@ -158,7 +158,7 @@ try {
                     $line = $_.ToString()
                     Write-Host $line
                     $line = $line.Substring(0, [Math]::Min(2048, $line.Length))
-                    if (!$firstError -and $line -match '(?i)error:|cmake error|^failed:|permission denied|no such file') {
+                    if (!$firstError -and $line -match '(?i)error:|cmake error|^failed:|permission denied|no such file|no space left|CreateProcess|cannot execute') {
                         $firstError = $line
                     }
                     if ($buildTail.Count -eq 100) { [void]$buildTail.Dequeue() }

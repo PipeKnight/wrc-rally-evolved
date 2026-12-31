@@ -76,7 +76,13 @@ jobs:
         run: ./scripts/Test-WindowsUpdate.ps1 -BackendArchive build/ci/backend.zip
       - name: Set the game up with the finished EXE, marked as downloaded, and a made-up disc
         shell: pwsh
-        run: python -B scripts/Check-FinishedExe.py build/ci/release/WrcRecomp-Windows-x64.exe
+        run: |
+          python -B scripts/Check-FinishedExe.py build/ci/release/WrcRecomp-Windows-x64.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # A setup that cannot work has to end with its reason.
+          [IO.File]::WriteAllBytes("$PWD/build/ci/zeros.iso", (New-Object byte[] 1MB))
+          python -B scripts/Check-FinishedExe.py build/ci/release/WrcRecomp-Windows-x64.exe --work "$env:RUNNER_TEMP/z" --disc build/ci/zeros.iso --fails-with 'The setup stopped: '
+          exit $LASTEXITCODE
       - name: Upload Windows release files
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:

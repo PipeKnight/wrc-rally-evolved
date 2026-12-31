@@ -199,7 +199,7 @@ def compiled(temp, output):
         source = source.replace(old, new)
     (temp / "WrcRecomp.cs").write_text(source, encoding="utf-8-sig")
     subprocess.run([*CSC, "/nologo", "/platform:x64", "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", f"/out:{output}", str(temp / "WrcRecomp.cs"),
-                    str(SCRIPTS / "GameFolder.cs"), str(SCRIPTS / "ToolIntegrity.cs")], check=True)
+                    str(SCRIPTS / "GameFolder.cs"), str(SCRIPTS / "SetupError.cs"), str(SCRIPTS / "ToolIntegrity.cs")], check=True)
 
 
 PLAY = "Classic controller / keyboard"

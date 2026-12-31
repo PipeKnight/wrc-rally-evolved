@@ -1,12 +1,14 @@
 """Does the finished WrcRecomp-Windows-x64.exe set the game up on a real Windows? With a made-up disc, up to the first step of the compiler.
 
-  Check-FinishedExe.py EXE [--over OLD.exe ...] [--work FOLDER] [--unmarked] [--needs-compiler] [--to-the-end]
+  Check-FinishedExe.py EXE [--over OLD.exe ...] [--work FOLDER] [--unmarked] [--needs-compiler]
+                       [--to-the-end] [--fails-with TEXT [--disc FILE]]
 
 The EXE is marked as downloaded, as a browser does it, or not with --unmarked, as other programs save it. It runs as RecompLauncher starts it (--prepare) and as a double-click does once a disc is chosen.
 --over: an older EXE sets the same folder up first, once broken off at the tools and once up to the compiler, then the new one goes over it. The older ones are never marked.
 The tools come from their own sites, about 300 MB. The site of BusyBox refuses GitHub's machines: there the setup ends at that tool, and without
 --needs-compiler this counts as passed when all the others were installed. No game data.
---to-the-end: one setup only, as RecompLauncher starts it, up to its last line."""
+--to-the-end: one setup, as RecompLauncher starts it, up to its last line. --fails-with: one setup that has to fail; TEXT has to be among the last six lines
+and in logs/setup-error.log. --disc: another file than the made-up disc."""
 import argparse
 import contextlib
 import os
@@ -82,6 +84,8 @@ def main():
     parser.add_argument("--unmarked", action="store_true")
     parser.add_argument("--needs-compiler", action="store_true")
     parser.add_argument("--to-the-end", action="store_true")
+    parser.add_argument("--fails-with")
+    parser.add_argument("--disc", type=Path)
     parser.add_argument("--disc-only", type=Path, help="only write the made-up disc")
     args = parser.parse_args()
     if args.disc_only:
@@ -93,6 +97,7 @@ def main():
     logs, image, faults = work / "logs", work / "made-up disc.iso", []
     logs.mkdir(exist_ok=True)
     disc(image)
+    image = args.disc.resolve() if args.disc else image
 
     def copy(exe, folder):
         target = work / folder / "WrcRecomp-Windows-x64.exe"
@@ -123,11 +128,13 @@ def main():
     def prepare(data):
         return ["--prepare", "--disc", image, "--data-dir", data, "--setup-dir", data / "cache/setup"]
     first = work / "from the launcher/recompdata"
-    if args.to_the_end:
-        said, reached = run(new, prepare(first), r"progress 1\.0 ", True, logs / "one setup.log", 6000)
-        print(f"{'ok   ' if reached else 'WRONG'} set up to the end in {ascii(str(first))}. Its last lines:")
-        print("\n".join("      " + ascii(line)[1:300] for line in said.splitlines()[-12:]))
-        sys.exit(not reached)
+    if args.to_the_end or args.fails_with:
+        said, reached = run(new, prepare(first), r"$^" if args.fails_with else r"progress 1\.0 ", True, logs / "one setup.log", 6000)
+        end, log = said.splitlines()[-6:], first / "logs/setup-error.log"
+        good = reached if args.to_the_end else any(args.fails_with in line for line in end) and log.is_file() and args.fails_with in log.read_text(encoding="utf-8")
+        print(f"{'ok   ' if good else 'WRONG'} {'set up to the end' if args.to_the_end else 'fails and says why'}, in {ascii(str(first))}. Its last lines:")
+        print("\n".join("      " + ascii(line)[1:300] for line in end))
+        sys.exit(not good)
     if not check(f"{marked}, --prepare", new, prepare(first), first / "cache/setup"):
         sys.exit(f"Not one tool was installed. The rest would show nothing. Logs: {logs}")
     beside = new.parent / "WrcRecompData/cache/setup"

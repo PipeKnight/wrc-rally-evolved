@@ -4,6 +4,7 @@
 - **Move an existing installation.** The same button moves it, or start the program with `--move`. Memory card, keys, quick saves and logs are copied and compared first; only then the old folder is deleted. While the game or its setup runs, nothing is moved. `--where` lists where everything is.
 - **A newer program finds your files.** An EXE of a later version in another folder uses the installation that you have, with its memory card.
 - **Less left behind after the setup.** Files and tools that only the build needed are deleted, together about 750 MB on Windows. An update downloads those tools again, about 286 MB. On Windows the setup also kept a second name for your disc image, so if you deleted the image, its space stayed in use. That name goes too.
+- **A failed setup says why.** On Windows the last lines now name the reason and, if Windows or a virus scanner stopped a program, which one. The same is in `logs\setup-error.log`, which RecompLauncher sends with a report.
 - **The whole travel of triggers and pedals counts.** With **Racing triggers** or a wheel, a light press was already full throttle, and the rest did nothing. Now the travel is spread over the pressures that the car answers to. I tested this with virtual controllers, not yet with a real one.
 
 ### Start here

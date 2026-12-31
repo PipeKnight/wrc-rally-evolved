@@ -48,6 +48,7 @@ foreach ($resource in $resources.GetEnumerator()) {
 }
 $options += '"' + (Join-Path $PSScriptRoot 'ToolIntegrity.cs') + '"'
 $options += '"' + (Join-Path $PSScriptRoot 'GameFolder.cs') + '"'
+$options += '"' + (Join-Path $PSScriptRoot 'SetupError.cs') + '"'
 $options += '"' + (Join-Path $PSScriptRoot 'WrcRecomp.cs') + '"'
 try {
     [IO.File]::WriteAllLines($response, [string[]]$options, [Text.Encoding]::UTF8)

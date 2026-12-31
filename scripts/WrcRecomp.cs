@@ -90,9 +90,12 @@ internal static class WrcRecomp
         catch (Win32Exception error) { return Fail(args, error, 3); }
     }
 
+    private static string logs;  // the folder whose newest .log a launcher sends with a report
+
     private static int Fail(string[] args, Exception error, int code)
     {
         Console.Error.WriteLine(error.Message);
+        if (code == 3 && logs != null) SetupError.Write(logs, "WRC: Rally Evolved Recomp " + Version, new List<string> { error.Message });
         if (args.Length == 0)
             MessageBox.Show(error.Message + "\n\nCheck the ISO path and run the EXE from a writable folder.",
                             "WRC: Rally Evolved", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -363,6 +366,7 @@ internal static class WrcRecomp
         data = Path.GetFullPath(data);
         if (where) return Where(data, setup, files == null || files.Used);
         if (move) return Move(files, target);
+        if (mode != "Inspect") logs = Path.Combine(data, "logs");
         bool portable = !direct && mode == "Play" && !options.Contains("-Headless") &&
             Environment.GetEnvironmentVariable("RECOMPLAUNCHER") != "1";
         var screen = new DiscDisplay(data, portable || (disc == null && !direct && mode == "Play"),
@@ -382,6 +386,7 @@ internal static class WrcRecomp
             {
                 data = files.Data;  // the player may have changed it in the window
                 lastDisc = Path.Combine(data, "disc.txt");
+                logs = Path.Combine(data, "logs");
             }
         }
         setup = SetupDirectory(data, setup, direct);
@@ -427,7 +432,17 @@ internal static class WrcRecomp
         if (interactive)
             Console.WriteLine("First setup can take several minutes. Keep this window open until the game starts.");
         DateTime started = DateTime.UtcNow;
-        if (RunProcess(powershell, command, data) == 0) return 0;
+        int exit = RunProcess(powershell, command, data);
+        if (exit == 0) return 0;
+        var last = new List<string>();
+        if (mode != "Inspect")
+        {
+            last = SetupError.Lines(setup, logs, started, exit);
+            // A game that ran has a log of its own, and a second start says nothing about the first game.
+            if (last[0].Contains("The runner stopped with exit code") || last[0].Contains("already running")) last.Clear();
+            else if (SetupError.Write(logs, "WRC: Rally Evolved Recomp " + Version, last)) last.Add("This is also in logs\\setup-error.log.");
+            foreach (string line in last) Console.Error.WriteLine(line);
+        }
         if (interactive)
         {
             string log = Path.Combine(data, "logs", "last-launch-error.txt");
@@ -438,6 +453,7 @@ internal static class WrcRecomp
                 if (details.Length > 2) message += "\n\n" + details[2];
                 message += "\n\nError log: " + log;
             }
+            if (last.Count > 0) message = "WRC could not start.\n\n" + String.Join("\n\n", last);
             MessageBox.Show(message, "WRC: Rally Evolved", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         return 3;
