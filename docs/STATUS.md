@@ -2,7 +2,9 @@
 
 Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slow-stages.md).
 
-## After 1.0.2, not released yet
+## 31 December 2026 · Version 1.0.3, published
+
+1.0.3 is out since 31 December 2026, built from `4436a1b`. The published files were downloaded again and are the checked ones, byte for byte. What was checked is below.
 
 - A second start while the game runs is refused, by the lock beside the memory card (after my Tokyo Xtreme Racer Zero port, 933658b). It used to open a game without a card. Setup and starts with `--no-save` are not affected. `scripts/test_second_start.py`.
 - The setup on Windows works with an EXE that Windows marked as downloaded. Since 0.2.28 it takes its tool check out of the EXE, and .NET refuses to load
