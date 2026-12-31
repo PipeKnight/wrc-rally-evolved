@@ -1376,7 +1376,7 @@ def wide(code, source):
     """For games whose race the fast programs above refuse: fog, a 16-bit depth buffer, any alpha test, any texture format.
 
     One more program, with and without mipmaps, for batches that got none of the others. Like them it keeps the pixel's color and depth in
-    registers from the first shape to the last; what it leaves out is only what wide_target() excludes: destination alpha tests, scan masks,
+    registers from the first shape to the last; what it leaves out is only what wide_target() excludes: destination alpha tests,
     lines and points, textures in the memory that the batch draws to. A 16-bit depth value shares its word with another pixel, so the change
     of the own half goes back with one atomicXor. The game's game.env asks for this with wide=1. PS2_WIDE=0 turns it off, to compare.
     """
@@ -1388,6 +1388,14 @@ def wide(code, source):
             if (pix_zl.mask == 0xFFFFu) { atomicXor(&vram[pix_zl.word],((owned_z ^ before_z) & 0xFFFFu) << pix_zl.shift); }
             else { atomicStore(&vram[pix_zl.word],owned_z); }
         }""")
+    src = once(src, "fn lean_early(p: u32, setups: u32, zin: u32) -> bool {", "fn lean_early(p: u32, setups: u32, y: i32, zin: u32) -> bool {")
+    src = once(src, "    let ztst = (data[setup_at + 7u] >> 8u) & 3u;\n", """    let modes = data[setup_at + 7u];
+    let scan = (modes >> 28u) & 3u;            // 2: even lines stay as they are, 3: odd ones
+    if (scan > 1u && (u32(y) & 1u) == (scan & 1u)) { return false; }
+    let ztst = (modes >> 8u) & 3u;
+""")
+    for z in ("tz", "data[p + 24u]"):
+        src = once(src, f"!lean_early(p, setup_base, {z})", f"!lean_early(p, setup_base, y, {z})")
     src = four_taps(src)
     src = once(src, "        } else {\n            // T8 tables count bytes, T4 tables count nibbles.", """        } else if (s.tpsm != 0x13u && s.tpsm != 0x14u) {
             taps = vec4<u32>(fetch_at(s,xa,ya,k),fetch_at(s,xb,ya,k),fetch_at(s,xa,yb,k),fetch_at(s,xb,yb,k));
@@ -1412,7 +1420,7 @@ bool wide_target(const Batch &b) {
     for (std::size_t i = 0; i < b.setups.size(); i += kSetupWords) {
         const auto *s = b.setups.data() + i;
         const auto f = s[0], m = s[7];
-        if ((f & 128u) || !(f & 512u) || !(m & 768u) || (m & (3u << 28))) return false;
+        if ((f & 128u) || !(f & 512u) || !(m & 768u)) return false;
         if ((f & 2u) && (!ordered_strip::bounded_axis((m >> 24) & 3u, s[15] & 255u, s[18]) ||
                          !ordered_strip::bounded_axis((m >> 26) & 3u, s[15] >> 8, s[19]))) return false;
     }
@@ -1435,3 +1443,392 @@ void flush_batch() {""")
     code = once(code, "const bool native=mip || k==ordered_strip::KindSweep || k==ordered_strip::KindPlain;",
                 "const bool native=mip || k==ordered_strip::KindSweep || k==ordered_strip::KindPlain || k==ordered_strip::KindWide;")
     return 'static const char kOrderedWide[]=R"GSW(' + src + ')GSW";\n' + code
+
+
+def gather(code):
+    """Send texture uploads and palette loads in groups, for games that alternate between them before every batch.
+
+    Uploads that follow each other already share a command, and so do palette loads, but texture, palette, texture, palette was a command and a wait
+    of the graphics chip each. What may trade places was decided by whole pages, so a palette beside a texture kept both apart. Now every upload and
+    load gets a step from the blocks of 256 bytes that it writes or reads: an upload comes after every load that read these blocks before it and after
+    every upload that wrote them, a load after every upload that it reads. Loads keep their order among themselves. One step is one command. An upload
+    whose blocks are all written over by later ones, before any load reads them, is left out: no batch lies between, as a batch that reads them would
+    have sent the list first.
+
+    These games also send every texture through the same place in memory, and each time the open batch had to go out, as it still read the texture
+    before. Most of these textures are in the decode cache, which finds them by their contents. settle() looks there first: when every texture of the
+    batch in the memory that is about to change is kept, the batch reads them from the cache and stays open. A texture that is missed for the second
+    time is decoded with its batch, however small, so that it is there the next time. A palette load that then has no reader, and whose colours the
+    next load replaces, is left out, and with it often the upload that brought it.
+
+    The cache's number for a block of memory grew with every upload that covers only a part of it, so a small icon was new in every picture.
+    patched_id() keeps such uploads as a short list over the block's last whole contents and drops those that a newer one covers, and view_id() asks
+    only for those that the texture or palette can see. And the number of a texture's bytes was that of its place in the ring of uploaded data, which
+    is full after a picture or two: content_id() reads the bytes. The part of the palette memory that a palette is loaded into (CSA) is no longer a
+    part of any number: the colours do not depend on it. And a palette of 256 colours is numbered in parts of 16: the icons of Tokyo Xtreme Racer
+    Drift use the first part, while the memory of the others holds something else in every picture.
+    The game's game.env asks for this with gather=1. PS2_GATHER=0 turns it off, to compare.
+    """
+    code = once(code, "struct PreOp {\n", "struct PreOp {\n    std::uint32_t step = 0;      // gather_pre\n")
+    code = once(code, "void emit_pre() {\n", """bool gather_on() {
+    static const bool on = os::env("PS2_GATHER") != "0";
+    return on && !g_live && !hwcache::g_on && !g_bench.capturing && !g_swizzle.empty();
+}
+
+bool settle_on() {
+    static const bool on = os::env("PS2_SETTLE") != "0";
+    return on && gather_on() && g_dec_on && g_dec_small && g_decode && g_scale == 1 && !hw::enabled() && !g_tex_dump_enabled && !g_tex_overrides_enabled;
+}
+
+bool setup_mips(std::uint32_t i) {
+    const Batch &b = g_batch;
+    return b.any_mip && (i + 1) * kMipWords <= b.mips.size() && mip_top_of(b.mips.data() + i * kMipWords);
+}
+
+// Take the texture of a setup from the decode cache, as plan_decodes would when the batch goes out.
+bool settle_setup(std::uint32_t *w) {
+    if (!(w[0] & 2u) || w[24] != 0xFFFFFFFFu) return true;
+    const std::uint32_t tw = w[15] & 0xFFu, th = w[15] >> 8;
+    const auto inside = [](std::uint32_t mode, std::uint32_t region, std::uint32_t size) { return mode < 2 || ((region & 0x3FFu) < (1u << size) && (region >> 16) < (1u << size)); };
+    if (tw > 10 || th > 10 || !inside((w[7] >> 24) & 3u, w[18], tw) || !inside((w[7] >> 26) & 3u, w[19], th)) return ++ordered_strip::pre_why[0], false;
+    std::uint64_t ident;
+    if (!texture_id(w, ident)) return ++ordered_strip::pre_why[1], false;
+    std::uint32_t key[8];
+    key_of(w, key);
+    const std::uint64_t pal = palette_id(w);
+    const auto [first, last] = g_kept_index.equal_range(kept_hash(key, pal, ident));
+    for (auto it = first; it != last; ++it) {
+        Kept &e = g_kept[it->second];
+        if (e.pal != pal || e.ident != ident || !std::equal(key, key + 8, e.key)) continue;
+        e.used = g_serial;
+        e.batch = g_dec_batch;
+        w[24] = e.offset;
+        g_held.push_back(it->second);
+        return true;
+    }
+    g_dec_want = true;
+    return ++ordered_strip::pre_why[2], false;
+}
+
+// Memory that the open batch reads is about to change. True: every texture in it is kept, the batch reads it from there and stays open.
+bool settle(const Range &r) {
+    Batch &b = g_batch;
+    const std::uint32_t setups = static_cast<std::uint32_t>(b.setups.size() / kSetupWords);
+    if (!settle_on() || g_exact.pending_valid || g_exact.state == 1 || g_setup_reads.size() < setups) return false;
+    batch_ranges();
+    static std::vector<Range> rest;
+    rest.clear();
+    bool all = true;
+    for (std::uint32_t i = 0; i < setups; ++i) {
+        std::uint32_t *w = b.setups.data() + i * kSetupWords;
+        if (!(w[0] & 2u)) continue;
+        const bool mips = setup_mips(i);
+        if (w[24] != 0xFFFFFFFFu && !mips) continue;
+        const Range &t = g_setup_reads[i];
+        if (t.overlaps(r.lo, r.hi)) {
+            if (b.fb_range.overlaps(t.lo, t.hi) || (b.zte && b.z_range.overlaps(t.lo, t.hi))) return ++ordered_strip::pre_why[3], false;
+            if (mips) return ++ordered_strip::pre_why[4], false;
+            all &= settle_setup(w);
+        } else if (rest.empty() || rest.back().lo != t.lo || rest.back().hi != t.hi) {
+            bool known = false;
+            for (const Range &o : rest) known = known || (o.lo <= t.lo && t.hi <= o.hi);
+            if (!known) rest.push_back(t);
+        }
+    }
+    if (!all) return false;
+    g_batch_reads.swap(rest);
+    b.setup_serial = 0;                          // the same setup words mean the new contents from now on
+    ++ordered_strip::pre_settled;
+    return true;
+}
+
+std::vector<std::uint32_t> g_slot_read(kClutSlots);      // the palette slots that the open batch reads: g_slot_serial
+std::uint32_t g_slot_serial = 0;
+
+// Before the list goes out: which palettes does the open batch still need?
+void settle_rest() {
+    ++g_slot_serial;
+    Batch &b = g_batch;
+    const std::uint32_t setups = static_cast<std::uint32_t>(b.setups.size() / kSetupWords);
+    for (std::uint32_t i = 0; i < setups; ++i) {
+        std::uint32_t *w = b.setups.data() + i * kSetupWords;
+        if (!(w[0] & 2u) || (settle_setup(w) && !setup_mips(i))) continue;
+        g_slot_read[w[22] % kClutSlots] = g_slot_serial;
+    }
+}
+
+// The blocks of 256 bytes that an upload writes or a palette load reads. True when it writes them whole.
+bool blocks_of(const PreOp &op, std::vector<std::uint16_t> &out) {
+    const std::uint32_t *r = op.rec;
+    std::uint32_t psm = r[2], bp = r[0], bw = r[1], x0 = op.x0, y0 = op.y0, x1 = op.x1, y1 = op.y1;
+    if (op.clut) {
+        psm = r[3], bp = r[2], bw = r[4] ? r[7] : 1;
+        x0 = r[4] ? r[8] * 16 : 0, y0 = r[4] ? r[9] : 0;
+        x1 = r[4] ? x0 + 255 : r[6] ? 15 : 7, y1 = r[4] ? y0 : r[6] ? 15 : 1;
+    }
+    std::uint32_t f[5];
+    fmt_words(psm, bp, bw, f);
+    out.clear();
+    bool whole = !op.clut && psm != PSMCT24 && psm != PSMZ24 && psm != PSMT8H && psm != PSMT4HL && psm != PSMT4HH;
+    for_cells(f, x0, y0, x1, y1, [&](std::uint32_t b, std::uint32_t cx0, std::uint32_t cy0, std::uint32_t cx1, std::uint32_t cy1) {
+        out.push_back(static_cast<std::uint16_t>(b));
+        whole = whole && cx0 >= x0 && cy0 >= y0 && cx1 <= x1 && cy1 <= y1;
+    });
+    return whole && !r[6] && r[7] == op.image_pixels && r[7] % r[5] == 0;
+}
+
+struct GatherBlock {
+    std::uint32_t serial = 0, writes = 0, reads = 0, writer = 0;    // step + 1 of the last write and read, and whose write it was
+    bool alone = false;
+};
+
+// False: the list stays as it was.
+bool gather_pre() {
+    if (g_pre.size() < 2) return false;
+    for (const PreOp &op : g_pre)
+        if (!op.clut && upload_may_wrap(op)) return false;
+    static std::vector<GatherBlock> cells(16384);
+    static std::uint32_t serial = 0;
+    static std::vector<std::uint16_t> blocks;
+    static std::vector<PreOp> kept, sorted;
+    // From the end: which uploads are written over before anything reads them?
+    ++serial;
+    kept.clear();
+    const bool settles = settle_on();
+    std::uint32_t next = ~0u, next_entries = 0;  // the palette load after this one: its place in `kept` and the entries it writes
+    for (std::size_t i = g_pre.size(); i--;) {
+        const PreOp &op = g_pre[i];
+        const bool whole = blocks_of(op, blocks);
+        if (op.clut) {
+            const std::uint32_t entries = op.rec[10];
+            const bool replaced = next != ~0u && ((entries - next_entries) & 511u) + (entries >> 16) <= next_entries >> 16;
+            next_entries = entries;
+            if (settles && replaced && g_slot_read[op.rec[1] % kClutSlots] != g_slot_serial) {
+                kept[next].rec[0] = op.rec[0];   // the next load starts from what this one started from
+                ++ordered_strip::pre_dead;
+                continue;
+            }
+            next = static_cast<std::uint32_t>(kept.size());
+            for (const std::uint16_t b : blocks) cells[b].serial = 0;
+        } else {
+            bool covered = true;
+            for (const std::uint16_t b : blocks) covered &= cells[b].serial == serial;
+            if (covered) {
+                ++ordered_strip::pre_dead;
+                continue;
+            }
+            if (whole)
+                for (const std::uint16_t b : blocks) cells[b].serial = serial;
+        }
+        kept.push_back(op);
+    }
+    ++serial;
+    std::uint32_t palette = 1, last = 1;     // uploads have even steps, palette loads odd ones
+    for (std::size_t i = kept.size(); i--;) {
+        PreOp &op = kept[i];
+        blocks_of(op, blocks);
+        std::uint32_t at = op.clut ? palette : 0;
+        for (const std::uint16_t b : blocks) {
+            GatherBlock &c = cells[b];
+            if (c.serial != serial) c = {serial};
+            if (c.writes) {
+                if (op.clut) at = std::max(at, c.writes);
+                else {
+                    const PreOp &before = kept[c.writer];
+                    const bool apart = (op.image && op.image == before.image) || (c.alone && !uploads_overlap(before, op));
+                    at = std::max(at, c.writes - 1 + (apart ? 0u : 2u));
+                }
+            }
+            if (!op.clut) at = std::max(at, c.reads);
+        }
+        for (const std::uint16_t b : blocks) {
+            GatherBlock &c = cells[b];
+            if (op.clut) c.reads = std::max(c.reads, at + 1);
+            else {
+                c.alone = c.writes != at + 1;
+                c.writes = at + 1;
+                c.writer = static_cast<std::uint32_t>(i);
+            }
+        }
+        op.step = at;
+        if (op.clut) palette = at;
+        last = std::max(last, at);
+    }
+    static std::vector<std::uint32_t> place;     // counting sort: the steps in order, inside a step the order of the game
+    place.assign(last + 2, 0);
+    for (const PreOp &op : kept) ++place[op.step + 1];
+    for (std::uint32_t at = 0; at <= last; ++at) place[at + 1] += place[at];
+    sorted.resize(kept.size());
+    for (std::size_t i = kept.size(); i--;) sorted[place[kept[i].step]++] = kept[i];
+    ordered_strip::pre_ops += g_pre.size();
+    g_pre.swap(sorted);
+    return true;
+}
+
+void emit_pre() {
+    const bool gathers = gather_on() && gather_pre();
+""")
+    code = once(code, """        while (j < g_pre.size() && g_pre[j].clut == clut) {
+            bool overlap = false;
+            if (!clut)
+""", """        const bool squares_first = gathers && !clut && upload_in_squares(g_pre[i].rec);
+        while (j < g_pre.size() && g_pre[j].clut == clut) {
+            // one record that needs a thread per pixel would take the whole group with it
+            bool overlap = gathers && (g_pre[j].step != g_pre[i].step || (!clut && upload_in_squares(g_pre[j].rec) != squares_first));
+            if (!clut && !gathers)
+""")
+    code = once(code, """void emit_all() {
+    emit_pre();
+""", """void emit_all() {
+    if (settle_on()) settle_rest();
+    emit_pre();
+""")
+    code = once(code, "id_upload(op.rec, source ?", "id_upload(op.rec, n >= kCacheMinBytes && gather_on() ? content_id(bytes, n) : source ?")
+    code = once(code, "bool id_upload(const std::uint32_t *rec, std::uint64_t content) {\n", """// A number for all `n` bytes, 32 at least.
+std::uint64_t content_id(const std::uint8_t *p, std::size_t n) {
+    std::uint64_t h[4] = {n, 1, 2, 3}, v[4];
+    const auto mix = [&](const std::uint8_t *at) {
+        std::memcpy(v, at, 32);
+        for (int k = 0; k < 4; ++k) {
+            h[k] = (h[k] ^ v[k]) * 0x9FB21C651E98DF25ull;
+            h[k] ^= h[k] >> 32;
+        }
+    };
+    for (std::size_t i = 0; i + 32 <= n; i += 32) mix(p + i);
+    mix(p + n - 32);
+    return mix64(mix64(h[0], h[1]), mix64(h[2], h[3])) | 1;
+}
+
+// Uploads that cover a part of a block, over the number the block had before them. All coordinates are pixels inside the block.
+struct BlockPatches {
+    struct Patch {
+        std::uint64_t id = 0, shape = 0;
+        std::uint32_t psm = 0;
+        std::uint8_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        bool whole_rows = false;
+    };
+    std::uint64_t base = 0, now = 0;
+    std::uint32_t count = 0;
+    Patch list[8];
+};
+
+std::vector<BlockPatches> g_patches(16384);
+
+std::uint64_t patched_id(std::uint32_t block, std::uint64_t prev, const BlockPatches::Patch &add) {
+    BlockPatches &p = g_patches[block];
+    if (p.now != prev || p.count == 8) p.base = prev, p.count = 0;       // written in another way since, or too many
+    std::uint32_t kept = 0;
+    for (std::uint32_t i = 0; i < p.count; ++i) {
+        const BlockPatches::Patch &o = p.list[i];
+        const bool covered = o.psm == add.psm && (o.shape == add.shape ||
+                             (add.whole_rows && add.x0 <= o.x0 && add.y0 <= o.y0 && o.x1 <= add.x1 && o.y1 <= add.y1));
+        if (!covered) p.list[kept++] = o;
+    }
+    p.list[kept] = add;
+    p.count = kept + 1;
+    std::uint64_t h = p.base;
+    for (std::uint32_t i = 0; i < p.count; ++i) h = mix64(h, p.list[i].id);
+    return p.now = mix64(h, block) | 1;
+}
+
+// The number of the pixels x0..x1, y0..y1 of a block-sized cell, read in format `psm`. The block's own number says more than that.
+std::uint64_t view_id(std::uint32_t block, bool &drawn, std::uint32_t psm, std::uint32_t x0, std::uint32_t y0, std::uint32_t x1, std::uint32_t y1) {
+    const std::uint64_t all = block_id(block, drawn);
+    const BlockPatches &p = g_patches[block];
+    if (!p.count || p.now != all || !gather_on()) return all;
+    std::uint64_t h = 0x71E3ull;
+    for (std::uint32_t i = p.count; i--;) {                              // the newest first
+        const BlockPatches::Patch &o = p.list[i];
+        if (o.psm == psm) {
+            if (o.x1 < x0 || x1 < o.x0 || o.y1 < y0 || y1 < o.y0) continue;
+            h = mix64(h, o.id);
+            if (o.whole_rows && o.x0 <= x0 && o.y0 <= y0 && x1 <= o.x1 && y1 <= o.y1) return mix64(h, block) | 1;
+        } else h = mix64(h, o.id);
+    }
+    return mix64(mix64(h, p.base), block) | 1;
+}
+
+bool id_upload(const std::uint32_t *rec, std::uint64_t content) {
+""")
+    code = once(code, "    for (int k : {0, 1, 2, 3, 4, 5, 6, 7, 9}) chunk = mix64(chunk, rec[k]);\n",
+                "    std::uint64_t shape = 0x5A9Eull;\n    for (int k : {0, 1, 2, 3, 4, 5, 6, 7, 9}) chunk = mix64(chunk, rec[k]), shape = mix64(shape, rec[k]);\n")
+    code = once(code, "        const std::uint64_t next = (full ? mix64(chunk, b) : mix64(mix64(prev, chunk), b)) | 1;\n", """        std::uint64_t next = mix64(chunk, b) | 1;
+        if (!full && !gather_on()) next = mix64(mix64(prev, chunk), b) | 1;
+        else if (!full) {
+            BlockPatches::Patch add;
+            add.id = chunk;
+            add.shape = mix64(shape, (std::uint64_t{cx0} << 32) | cy0);
+            add.psm = psm;
+            const std::uint32_t lx = std::max(x0, cx0), ly = std::max(y0, cy0), hx = std::min(x1, cx1), hy = std::min(y1, cy1);
+            add.x0 = static_cast<std::uint8_t>(lx - cx0), add.y0 = static_cast<std::uint8_t>(ly - cy0);
+            add.x1 = static_cast<std::uint8_t>(hx - cx0), add.y1 = static_cast<std::uint8_t>(hy - cy0);
+            add.whole_rows = ly >= full0 && hy < full_end;
+            next = patched_id(b, prev, add);
+        }
+""")
+    code = once(code, "for_cells(f, 0, 0, (1u << tw) - 1, (1u << th) - 1, [&](std::uint32_t b, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {\n        h = mix64(h, block_id(b, drawn));",
+                """const std::uint32_t tx = (1u << tw) - 1, ty = (1u << th) - 1;
+    for_cells(f, 0, 0, tx, ty, [&](std::uint32_t b, std::uint32_t cx0, std::uint32_t cy0, std::uint32_t cx1, std::uint32_t cy1) {
+        h = mix64(h, view_id(b, drawn, w[14], 0, 0, std::min(tx, cx1) - cx0, std::min(ty, cy1) - cy0));""")
+    code = once(code, "    key[7] = w[0] & 32768u;  // AEM\n", "    key[7] = w[0] & 32768u;  // AEM\n    if (gather_on()) key[5] = 0;             // CSA: palette_id() looks at the entries it stands for\n")
+    code = once(code, "void id_clut(const std::uint32_t *rec) {\n", """void id_clut_groups(const std::uint32_t *rec) {
+    const std::uint32_t cbp = rec[2], cpsm = rec[3], csm = rec[4], csa = rec[5], groups = rec[6] ? 16u : 1u;
+    std::uint32_t f[5];
+    fmt_words(cpsm, cbp, csm ? rec[7] : 1u, f);
+    std::array<std::uint64_t, 32> next = g_id.slot[rec[0] % kClutSlots];
+    for (std::uint32_t g = 0; g < groups; ++g) {        // 16 colours each: a row of 16 pixels, or two of 8 as clut_read (gs.wgsl) finds them
+        const std::uint32_t x0 = csm ? (rec[8] + g) * 16 : (g & 1u) * 8, y0 = csm ? rec[9] : (g >> 1) * 2;
+        const std::uint32_t x1 = x0 + (csm ? 15 : 7), y1 = y0 + (csm ? 0 : 1);
+        std::uint64_t h = mix64(mix64(mix64(0xC1u, cpsm), cbp), (std::uint64_t{csm} << 40) | (std::uint64_t{x0} << 20) | y0);
+        for_cells(f, x0, y0, x1, y1, [&](std::uint32_t b, std::uint32_t cx0, std::uint32_t cy0, std::uint32_t cx1, std::uint32_t cy1) {
+            bool drawn = false;
+            h = mix64(h, view_id(b, drawn, cpsm, std::max(x0, cx0) - cx0, std::max(y0, cy0) - cy0, std::min(x1, cx1) - cx0, std::min(y1, cy1) - cy0));
+        });
+        next[csm ? (csa + g) & 31u : groups == 16 ? g : csa & 15u] = h | 1;
+    }
+    g_id.slot[rec[1] % kClutSlots] = next;
+}
+
+void id_clut(const std::uint32_t *rec) {
+    if (gather_on()) return id_clut_groups(rec);
+""")
+    code = once(code, "std::uint64_t mix64(std::uint64_t a, std::uint64_t b) {\n", "bool gather_on();\n\nstd::uint64_t mix64(std::uint64_t a, std::uint64_t b) {\n")
+    code = once(code, "bool batch_conflict(const Range &r, bool clut) {\n", "bool settle(const Range &r);\n\nbool batch_conflict(const Range &r, bool clut) {\n")
+    code = once(code, "            if (t.overlaps(r.lo, r.hi)) return true;\n    return false;\n", "            if (t.overlaps(r.lo, r.hi)) return !settle(r);\n    return false;\n")
+    code = once(code, "            b.setups.insert(b.setups.end(), setup, setup + kSetupWords);\n",
+                "            b.setups.insert(b.setups.end(), setup, setup + kSetupWords);\n            g_setup_reads.resize(setup_index);\n            g_setup_reads.push_back(tex);\n")
+    code = once(code, "void plan_decodes(std::uint32_t prims) {\n", """std::vector<Range> g_setup_reads;         // what every setup of the open batch may read
+std::vector<std::uint32_t> g_held;       // kept textures that the open batch reads already (settle_setup)
+bool g_dec_want = false;                 // the open batch missed one and had to go out for it
+bool missed_before(std::uint64_t hash) {
+    static std::array<std::uint64_t, 4096> seen{};
+    std::uint64_t &at = seen[hash & 4095u];
+    if (at == hash) return true;
+    at = hash;
+    return false;
+}
+
+void plan_decodes(std::uint32_t prims) {
+    const bool want = g_dec_want;
+    g_dec_want = false;
+    const std::uint64_t held_batch = g_dec_batch + 1;
+    for (const std::uint32_t k : g_held)
+        if (k < g_kept.size()) g_kept[k].batch = held_batch;
+    g_held.clear();
+""")
+    code = once(code, """                if (!big) continue;
+                if (!worth()) {
+                    ++g_dec_count.in_place;
+                    continue;
+                }
+                std::uint32_t offset;
+""", """                const bool wanted = want && words <= 1u << 18 && missed_before(kept_hash(key, pal, ident));
+                if (!big && !wanted) continue;
+                if (!wanted && !worth()) {
+                    ++g_dec_count.in_place;
+                    continue;
+                }
+                std::uint32_t offset;
+""")
+    code = once(code, "        i = j;\n    }\n    g_pre.clear();\n", "        i = j;\n        ++ordered_strip::pre_commands;\n    }\n    if (!gathers) ordered_strip::pre_ops += g_pre.size();\n    g_pre.clear();\n")
+    return once(code, "                if (squares) g_commands.push_back({kUpload,", "                ++ordered_strip::pre_commands;\n                if (squares) g_commands.push_back({kUpload,")

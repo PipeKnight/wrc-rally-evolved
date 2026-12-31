@@ -171,6 +171,8 @@ def prepare(work, archive, translations, game=None):
         gpu = ordered_shader.frame24(gpu)
     if game and "\nwide=1\n" in (game / "game.env").read_text():
         gpu = ordered_shader.wide(gpu, wgsl)
+    if game and "\ngather=1\n" in (game / "game.env").read_text():
+        gpu = ordered_shader.gather(gpu)
     gpu = once(gpu, "extern const char kGsShader[];", 'extern const char kGsShader[]=R"GSW(' + wgsl + ')GSW";')
     (dest / "gpu.cpp").write_text(pilot_ordered.upload_trial(gpu))
 

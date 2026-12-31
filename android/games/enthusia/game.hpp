@@ -14,7 +14,8 @@ inline constexpr Program programs[] = {
 inline constexpr char tried[] = "SLUS-20967 and SLES-53125";
 inline constexpr const char *files[] = {"IRX/IRX/LGDEVW.IRX", "IRX/IRX/USBHANDL.IRX", "IRX/IRX/SDDRVIOP.IRX"};       // the archive's folder differs from edition to edition
 // The game looks at a depth value of an older picture in every picture (late-depth.patch), as Rumble Racing does.
-inline constexpr std::array switches{Switch{"PS2_FRAME_DROP_BEHIND", "1"}};
+// It copies the finished picture into the one buffer that is shown (frame_drop.hpp), so pictures can only be left out with the second switch.
+inline constexpr std::array switches{Switch{"PS2_FRAME_DROP_BEHIND", "1"}, Switch{"PS2_FRAME_DROP_SINGLE", "1"}};
 #ifdef ORDERED_RENDERER
 inline constexpr auto drawing = ordered_strip::TourStack;
 #endif
