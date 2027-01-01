@@ -1,0 +1,101 @@
+Auto Scale takes no notice of pictures during which vector programs are still being compiled
+
+While programs are compiled they run in a slow way, and the game drops far below its speed. Auto took that for a slow graphics card, went from 2x
+to 1x and stayed there until the game was closed. In a race of TOCA Race Driver 3 with an empty store that took 12 pictures. No game data.
+
+By PipeKnight, from my TOCA Race Driver 3 port (61414bf), with its test, here ps2autoscaletest.
+
+This form is for all my ports on this engine: the lines of CMakeLists.txt are at a place that all of them have, and little context is given on purpose.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 04c36d4..3052b5e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -204,2 +204,5 @@ endif()
+ if(NOT EMSCRIPTEN)
++    # when Auto goes from 2x to 1x (no game data): cmake --build build --target ps2autoscaletest
++    add_executable(ps2autoscaletest EXCLUDE_FROM_ALL tests/auto_scale.cpp)
++    target_include_directories(ps2autoscaletest PRIVATE host)
+     add_executable(ps2thbasetest EXCLUDE_FROM_ALL tests/iop_thbase.cpp)
+diff --git a/host/auto_scale.hpp b/host/auto_scale.hpp
+index 2b185fa..aba155b 100644
+--- a/host/auto_scale.hpp
++++ b/host/auto_scale.hpp
+@@ -4,2 +4,3 @@
+ #include <cmath>
++#include <cstdint>
+ 
+@@ -11,4 +12,17 @@ class AutoScale {
+     double elapsed = 0;
++    std::uint64_t calls_before = 0;
++    unsigned left_out = 0, rest = 0;
+ public:
+     bool enabled = false;
++    // True for a picture that says nothing about the graphics card: vector programs still ran in the slow way because they are being compiled.
++    // `calls` is the sum of such calls so far. In a race of TOCA Race Driver 3 there are over 3,000 a picture then and about 100 at most later.
++    // The next ten pictures do not count either. Where programs never get ready (no compiler), this ends after 3,000 pictures, about a minute.
++    bool compiling(std::uint64_t calls) {
++        const bool many = calls - calls_before >= 200;
++        calls_before = calls;
++        if (many && left_out < 3000) ++left_out, rest = 10;
++        else if (rest) --rest;
++        else return false;
++        return true;
++    }
+     bool observe(double ms, bool pal) {
+diff --git a/host/window.cpp b/host/window.cpp
+index 7fb53c1..b89f54d 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -2127,3 +2127,4 @@ void show_speed() {
+         (g_gpu_present || ps2::os::env("PS2_SDL_RENDERER") == "1")) {
+-        const double dt = previous && !g_menu.is_open() ? (now - previous) * 1000.0 / SDL_GetPerformanceFrequency() : 0;
++        const bool compiling = g_auto_scale.compiling(ps2::vu1_interpreted_calls());
++        const double dt = previous && !compiling && !g_menu.is_open() ? (now - previous) * 1000.0 / SDL_GetPerformanceFrequency() : 0;
+         previous = now;
+diff --git a/tests/auto_scale.cpp b/tests/auto_scale.cpp
+new file mode 100644
+index 0000000..618ed23
+--- /dev/null
++++ b/tests/auto_scale.cpp
+@@ -0,0 +1,40 @@
++// Auto scale: when it goes from 2x to 1x, and which pictures do not count (no game needed): cmake --build build --target ps2autoscaletest
++#undef NDEBUG
++#include "auto_scale.hpp"
++#include <cassert>
++#include <cstdio>
++
++static int feed(AutoScale &s, int n, double ms, bool pal = false) {
++    int switches = 0;
++    while (n-- > 0) switches += s.observe(ms, pal);
++    return switches;
++}
++
++int main() {
++    AutoScale scale;
++    assert(feed(scale, 200, 20) == 0);
++    scale.enabled = true;
++    assert(feed(scale, 200, 20, true) == 0);
++    assert(feed(scale, 50, 20) == 0);
++    assert(!scale.observe(101, false));
++    assert(feed(scale, 50, 20) == 0);
++    assert(feed(scale, 63, 16) == 0);
++    assert(feed(scale, 99, 20) == 0);
++    assert(scale.observe(20, false));
++    assert(feed(scale, 300, 30) == 0);
++    AutoScale pal;
++    pal.enabled = true;
++    assert(feed(pal, 80, 25, true) == 1);
++
++    // Pictures during which programs are still being compiled, and ten more, do not count.
++    AutoScale busy;
++    std::uint64_t calls = 0;
++    for (int i = 0; i < 200; ++i) assert(busy.compiling(calls += 3000));
++    for (int i = 0; i < 10; ++i) assert(busy.compiling(calls += 100));
++    for (int i = 0; i < 200; ++i) assert(!busy.compiling(calls += 100));
++    // Without a compiler the slow way never ends: the rule gives up after 3,000 pictures in all.
++    for (int i = 0; i < 2800; ++i) assert(busy.compiling(calls += 3000));
++    for (int i = 0; i < 10; ++i) assert(busy.compiling(calls += 3000));
++    for (int i = 0; i < 200; ++i) assert(!busy.compiling(calls += 3000));
++    std::puts("auto scale: 0 failed");
++}

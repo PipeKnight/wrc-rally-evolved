@@ -11,6 +11,10 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
 
 - **A slow computer no longer loses the first-stage step to a time limit.** `Warm-Stage.py` ended it after an hour in all, or after ten minutes without a new file or log line. Now only an hour without one ends it, and ten minutes once the unseen game has played
   to its end, because a display driver can hang there and the run is checked once more then. Found in Tourist Trophy. Tried with a made-up game (`scripts/test_warm_stage.py`). **Open:** a setup on a computer that really is this slow.
+- **Auto waits for the compiler.** While vector programs are still being compiled, the game runs slowly, and Auto took that for a slow graphics card: it went to 1x and stayed there. Pictures with many programs still in the slow way no longer count, for a
+  minute at most. `speed-65-auto-compiling.patch`, from my TOCA Race Driver 3 port (61414bf) by way of WRC II Extreme. `ps2autoscaletest` needs no game and passes on Linux. **Open:** the limit of 200 slow calls a picture was measured in TOCA Race Driver 3, not here.
+- **A window in the background lets go of the controller.** Whoever held a trigger and switched to another window left the game going on with it. Now the game gets no button and no stick there, and what is still held on the way back counts only after it was
+  let go. `speed-66-background-window.patch`, from my engine ps2nr (672bd3e), with its test in `ps2padtest`, which passes on Linux for all three layouts. **Open:** a real window with a real controller.
 - Esc presses Start and Triangle together. In the first WRC and WRC II Extreme that changed the view after a pause. Not here: from a saved drive, the view after the pause is the same with Start alone and with both, gone on with Esc or with "continue game" in
   the menu. Triangle alone does change it. So the keys stay as they are.
 

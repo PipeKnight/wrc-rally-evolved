@@ -290,7 +290,7 @@ Setup checks the cached libraries again after a failed repair, including empty f
 
 This project builds a native runner for the PlayStation 2 game WRC: Rally Evolved from the user's own DVD image. It uses a pinned [ps2-native-recomp snapshot](https://github.com/exoteric33/ps2-native-recomp/tree/157e1781de61c1b338986a8f6350024838c048f1) to translate the boot ELF into C++ and provide the PS2 runtime.
 
-The backend is by exoteric33, Samir Nuri and others, under the MIT licence up to 17 December 2026 ([text](patches/LICENSE)). The patches named `upstream` bring later MIT commits by ripsnort, exoteric33, Stilgear and AsuraSerph to the pinned version. Each names its commits. The `speed` patches are shared with my other PS2 ports.
+The backend is by exoteric33, Samir Nuri and others, under the MIT licence up to 17 December 2026 ([text](patches/LICENSE)). The patches named `upstream` bring later MIT commits by ripsnort, exoteric33, Stilgear and AsuraSerph to the pinned version. Each names its commits. The `speed` patches are shared with my other PS2 ports; `speed-65` is from my TOCA Race Driver 3 port by way of WRC II Extreme, `speed-66` from my engine ps2nr.
 
 The button layouts of controllers that SDL does not know come from the community's [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) at commit `70f82c2cf9390c3f0add552eb36b60d360c4f91d`, unchanged, under the [zlib licence](third_party/gamecontrollerdb/LICENSE).
 

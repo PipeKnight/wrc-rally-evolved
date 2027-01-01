@@ -1,0 +1,70 @@
+A window in the background lets go of the controller
+
+The system sends no new input to a window that is not in front, but the last position of a stick or trigger stayed as it was. Whoever held a
+trigger and switched to another window left the game going on with it. Now the game gets no button, no pressure and sticks in the middle there. What is
+still held on the way back stays blocked until it is let go. Recorded test input goes on without the window in front, as before.
+
+By PipeKnight, from my engine ps2nr (commit 672bd3e, MIT), with its test in ps2padtest. Only the places of the lines differ. Little context on purpose: one file
+for R: Racing Evolution and WRC: Rally Evolved, whose line about the quick menu differs. Games with riding-input.patch or focus-input.patch have this already.
+
+diff --git a/host/pad_test.cpp b/host/pad_test.cpp
+index 2a71df2..41121ef 100644
+--- a/host/pad_test.cpp
++++ b/host/pad_test.cpp
+@@ -938,2 +938,31 @@ int main() {
+ 
++    std::printf("the window goes to the background while a button and the stick are held\n");
++    {
++        const auto focus = [](Uint8 event) {
++            SDL_Event e{};
++            e.type = SDL_WINDOWEVENT;
++            e.window.event = event;
++            SDL_PushEvent(&e);
++            pump();
++        };
++        const auto quiet = [] {  // no button, the sticks in the middle, no pressure
++            const auto a = poll_state(0);
++            return !buttons(a) && std::all_of(a.begin() + 5, a.begin() + 9, [](int v) { return v == 0x80; }) && std::all_of(a.begin() + 9, a.end(), [](int v) { return !v; });
++        };
++        SDL_JoystickSetVirtualAxis(g_virtual[0].joystick, SDL_CONTROLLER_AXIS_LEFTX, SDL_JOYSTICK_AXIS_MAX);
++        button(0, SDL_CONTROLLER_BUTTON_A, true);
++        check(!quiet(), "in front the game gets them");
++        focus(SDL_WINDOWEVENT_FOCUS_LOST);
++        check(quiet(), "in the background it gets nothing");
++        focus(SDL_WINDOWEVENT_FOCUS_GAINED);
++        check(quiet(), "in front again, a button that is still held stays blocked");
++        SDL_JoystickSetVirtualAxis(g_virtual[0].joystick, SDL_CONTROLLER_AXIS_LEFTX, 0);
++        button(0, SDL_CONTROLLER_BUTTON_A, false);
++        pump();
++        button(0, SDL_CONTROLLER_BUTTON_A, true);
++        check(!quiet(), "let go and pressed again, it works");
++        button(0, SDL_CONTROLLER_BUTTON_A, false);
++        check(quiet(), "and is released");
++    }
++
+     std::printf("each button\n");
+diff --git a/host/window.cpp b/host/window.cpp
+index 30835e8..a70c995 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -220,2 +220,3 @@ Uint32 g_menu_opened_ticks = 0;
+ bool g_block_input[2] = {};
++bool g_background = false;  // another window is in front
+ int g_stick_step[2] = {};  // the left stick moving the highlight: -1 up, 1 down, 0 near the middle
+@@ -1099,2 +1100,6 @@ void poll_port(int port) {
+     if (port == 0 && (keyboard || active())) pad_ports::in_use = !keyboard;
++    // In the background the system sends nothing new, but the last stick and trigger would stay as they were: the game would go on with them.
++    // (A test script goes on without the window in front.)
++    const bool unfocused = g_background && g_script.empty();
++    if (unfocused) g_block_input[port] = true;
+     if (port == 0 && wheel::enabled()) wheel::read(pressed, lx, l2, r2);
+@@ -1102,3 +1107,3 @@ void poll_port(int port) {
+     if (g_block_input[port]) {
+-        if (!pressed) g_block_input[port] = false;  // all let go: from the next pass on the game gets this port again
++        if (!unfocused && !pressed) g_block_input[port] = false;  // all let go: from the next pass on the game gets this port again
+         pressed = 0;
+@@ -1926,2 +1931,4 @@ void poll() {
+         if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED || e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
++            g_background = e.window.event == SDL_WINDOWEVENT_FOCUS_LOST;
++            if (g_background) g_wheel_up_until = g_wheel_down_until = 0;
+             if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
