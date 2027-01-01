@@ -31,10 +31,10 @@ def main():
         elf = work / "game/TEST.ELF"
         elf.write_bytes(program())
         (work / "game/disc.json").write_text('{"program": "TEST.ELF"}')
-        make = ["cmake", "--build", build, "--target"]
+        make, generated = ["cmake", "--build", build, "--target"], build / "helper-wait"  # stays there: a later build looks for these files
         subprocess.run([*make, "eerecomp"], check=True)
-        subprocess.run([build / "eerecomp.exe", elf, "--out", work / "generated"], check=True)
-        subprocess.run(["cmake", "-S", source, "-B", build, f"-DPS2_GENERATED={(work / 'generated').as_posix()}"], check=True)
+        subprocess.run([build / "eerecomp.exe", elf, "--out", generated], check=True)
+        subprocess.run(["cmake", "-S", source, "-B", build, f"-DPS2_GENERATED={generated.as_posix()}"], check=True)
         subprocess.run([*make, "ps2run"], check=True)
         for file in (build / "ps2run.exe", source / "third_party/sdl2/bin/SDL2.dll", *(source / "third_party/dxc").glob("*.dll"),
                      Path(shutil.which("clang++")).parent / "libwinpthread-1.dll"):
