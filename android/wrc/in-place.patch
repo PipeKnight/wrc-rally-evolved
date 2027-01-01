@@ -169,7 +169,7 @@ diff --git a/runtime/src/dispatch.cpp b/runtime/src/dispatch.cpp
  }
  
  std::vector<CoveringModule> modules_covering(std::uint32_t pc) {
-@@ -329,6 +336,40 @@
+@@ -329,6 +336,43 @@
      return instance_for(pc, true) != nullptr;
  }
  
@@ -177,7 +177,7 @@ diff --git a/runtime/src/dispatch.cpp b/runtime/src/dispatch.cpp
 +
 +// What served a code window address last time. A game that runs from a window makes thousands of calls a frame, and each one went through
 +// every unit of the module twice. An answer holds while g_instances is unchanged; one check word is still compared per call, and when it
-+// differs the search above runs again and drops the module. Relocatable modules and guessed entries are not kept.
++// differs the module is dropped and the search above runs again. Relocatable modules and guessed entries are not kept.
 +struct Served {
 +    std::uint32_t pc = 0, now = 0;
 +    const ModuleInfo *module = nullptr;
@@ -193,6 +193,9 @@ diff --git a/runtime/src/dispatch.cpp b/runtime/src/dispatch.cpp
 +        if (!m.check_count) return &s;
 +        const std::uint32_t c = g_spot_cursor++ % m.check_count;
 +        if (ld32(m.fixed_base + m.checks[2 * c]) == m.checks[2 * c + 1]) [[likely]] return &s;
++        // Dropped right here: the search would compare the word after this one and could find the module in place again, call after call.
++        std::erase_if(g_instances, [&](const Instance &i) { return i.module == &m; });
++        ++g_instances_now;
 +    }
 +    return nullptr;
 +}
@@ -210,7 +213,7 @@ diff --git a/runtime/src/dispatch.cpp b/runtime/src/dispatch.cpp
  // ---------------------------------------------------------------------------------------------------------------- the interpreter (interp.cpp)
  
  namespace {
-@@ -386,9 +427,14 @@
+@@ -386,9 +430,14 @@
      if (!interp_forced(target) && !(target & kUnwind)) {
          const UnitInfo *u = unit_for(target);
          if (const std::uint16_t id = u ? u->entries[(target - u->base) >> 2] : 0) [[clang::musttail]] return u->function(c, id, depth);
@@ -225,7 +228,7 @@ diff --git a/runtime/src/dispatch.cpp b/runtime/src/dispatch.cpp
              c.base = m->base;
              [[clang::musttail]] return mu->function(c, entry, depth);
          }
-@@ -407,11 +453,16 @@
+@@ -407,11 +456,16 @@
      const UnitInfo *u = unit_for(pc);
      const std::uint16_t id = u ? u->entries[(pc - u->base) >> 2] : 0;
      if (!id) {

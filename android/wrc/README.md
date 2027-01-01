@@ -12,6 +12,7 @@ The app of the TOCA games with this game's runtime patches. It shares the render
 | `vectors.sh` | Compiles recorded vector programs into an archive |
 | `driver.cpp`, `Driver.java`, `pad.hpp` | The native side, the Activity and the pad |
 | [`../new_card.hpp`](../new_card.hpp), `../new_card_test.cpp` | A formatted memory card where there is none, and its host test. The layout follows `mcformat.py` of ps2-native-recomp (MIT), which names mymc by Ross Ridge as its source |
+| `window_answers_test.cpp` | Test of the kept answers for code windows in `in-place.patch`; its first lines say how to build it |
 | `pad_test.cpp`, `verify.py` | Host test of the pad protocol and check of a finished APK |
 | [`../interactive/bench/host.sh`](../interactive/bench/host.sh) | The same driver, renderer and translations on Linux, for checks without a phone |
 
