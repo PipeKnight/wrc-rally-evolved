@@ -22,7 +22,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("source", type=Path, help="the patched backend, with its libraries")
     p.add_argument("build", type=Path, help="its build folder")
-    p.add_argument("--seconds", type=int, default=240, help="a run that takes longer has stopped")
+    p.add_argument("--seconds", type=int, default=600, help="a run that takes longer has stopped; GitHub's software card needs about 220")
     args = p.parse_args()
     source, build = args.source.resolve(), args.build.resolve()
     with tempfile.TemporaryDirectory(prefix="helper-wait-", dir=build.parent) as temp:
