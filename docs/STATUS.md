@@ -9,6 +9,9 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
   the rule. Checked with every picture on an NVIDIA card, the same program with and without it: 1,100 pictures of Spain have 20 sudden changes instead of 60, and what I saw of the rest is the scene itself; Monte Carlo (8) and Sweden (7) stay the same. What a console does
   here is not proven; the mask of the game only makes sense this way. Not tested yet with a whole setup, on AMD, Intel or a Mac.
 
+- **A slow computer no longer loses the first-stage step to a time limit.** `Warm-Stage.py` ended it after an hour in all, or after ten minutes without a new file or log line. Now only an hour without one ends it, and ten minutes once the unseen game has played
+  to its end, because a display driver can hang there and the run is checked once more then. Found in Tourist Trophy. Tried with a made-up game (`scripts/test_warm_stage.py`). **Open:** a setup on a computer that really is this slow.
+
 ## 1 January 2027 · Version 1.0.4, published (from `d76b982`)
 
 - **Folder of the game's files on Windows.** The start window says where they go or are, with the free space, and **Change...** picks another folder or moves an installation. `--move` and `--where` do the same without the window. `scripts/GameFolder.cs`

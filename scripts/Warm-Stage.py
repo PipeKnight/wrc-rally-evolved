@@ -134,7 +134,9 @@ def wait_with_shell(process, shell, seconds):
                 raise
 
 
-LOOKS, STILL = 180, 30  # looks every twenty seconds: an hour in all, ten minutes without a new file or line of the log
+# Looks every twenty seconds without a new file or line of the log: an hour, and ten minutes once the game has played to its end, because a display
+# driver can hang there and the run is checked once more then. How long it takes altogether never counts.
+STILL, STILL_AFTER = 180, 30
 
 
 def run_bounded(command, work, env, log, progress=False):
@@ -151,9 +153,9 @@ def run_bounded(command, work, env, log, progress=False):
     ) as process:
         try:
             start = time.monotonic()
-            # Bound both stalls and total runtime. A slow but productive compiler can exceed twenty minutes on the first run, and everything
-            # is lost then. Looks are counted, one every twenty seconds, not the clock: it also runs while the computer sleeps.
-            looks = still = 0
+            # Only a standstill ends it, never the total time: a slow computer needs more than an hour. Looks are counted, one every twenty
+            # seconds, not the clock: it also runs while the computer sleeps.
+            still = 0
             previous = None
             done = last_ready = last_objects = 0
             while True:
@@ -164,7 +166,6 @@ def run_bounded(command, work, env, log, progress=False):
                     now = time.monotonic()
                     ready, objects = build_counts(work)
                     state = (os.fstat(output.fileno()).st_size, ready, objects)
-                    looks += 1
                     still = 0 if state != previous else still + 1
                     previous = state
                     # The object files of a batch go away when its library is ready.
@@ -172,7 +173,8 @@ def run_bounded(command, work, env, log, progress=False):
                     last_ready, last_objects = ready, objects
                     report = log.read_bytes()
                     crashed = b"[crash] the program crashed:" in report
-                    if not crashed and looks < LOOKS and still < STILL:
+                    played = b"] stopped after " in report
+                    if not crashed and still < (STILL_AFTER if played else STILL):
                         prefix = share(done) if progress else ""
                         detail = f", {ready} cache files, {objects} object files"
                         print(f"{prefix}{setup_phase(report)} ({int(now - start)}s{detail})", flush=True)

@@ -3,6 +3,7 @@ import importlib.util
 import io
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -295,6 +296,34 @@ class PatienceTests(unittest.TestCase):
                     patch("sys.stdout"), self.assertRaises(subprocess.TimeoutExpired):
                 stage.run_bounded([sys.executable, "-c", "import time; time.sleep(60)"], Path(folder), dict(os.environ), log)
             self.assertEqual(len(looks), 7)  # the last news came at the fourth look
+
+    def looks_until(self, line, end):
+        """How many looks a made-up game gets: line(number) is what it writes before that look, at look `end` it is ready."""
+        with tempfile.TemporaryDirectory() as folder:
+            log, looks = Path(folder) / "log", []
+
+            def look(process, shell, seconds):
+                looks.append(seconds)
+                with log.open("ab") as file:
+                    file.write(line(len(looks)))
+                if len(looks) >= end:
+                    process.kill() if os.name == "nt" else os.killpg(process.pid, signal.SIGKILL)  # the game behind the watcher, too
+                    process.wait()
+                    return 0
+                raise subprocess.TimeoutExpired("runner", seconds)
+            with patch.object(stage, "wait_with_shell", look), patch("sys.stdout"):
+                try:
+                    stage.run_bounded([sys.executable, "-c", "import time; time.sleep(60)"], Path(folder), dict(os.environ), log)
+                    return len(looks), "ready"
+                except subprocess.TimeoutExpired:
+                    return len(looks), "stopped"
+
+    def test_only_a_standstill_ends_the_run(self):
+        """A line of the log every forty minutes, for ten hours; then a game that says nothing any more; then one that has played to its end and hangs."""
+        self.assertEqual(self.looks_until(lambda n: b"" if n % 120 else b"a line\n", 1800), (1800, "ready"))
+        self.assertEqual(self.looks_until(lambda n: b"a line\n" if n <= 200 else b"", 1800), (200 + 180, "stopped"))
+        self.assertEqual(self.looks_until(lambda n: b"[ee] stopped after 15000 frames, 5 cycles\n" if n == 200 else b"", 1800), (180 + 1, "stopped"))
+        self.assertEqual(self.looks_until(lambda n: b"[ee] stopped after 15000 frames, 5 cycles\n" if n == 20 else b"", 1800), (20 + 30, "stopped"))
 
 
 if __name__ == "__main__":
