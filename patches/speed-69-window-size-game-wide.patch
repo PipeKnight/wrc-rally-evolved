@@ -1,0 +1,82 @@
+The window sizes in F1 follow the game's own 16:9
+
+On top of f1-display-settings.patch and window-size-format.patch, for games whose own menu switches the picture to 16:9 while they run
+(game-format.patch) or that have the wide race camera: the page offers wide sizes when the picture is wide, not only with the option for 16:9, and a
+window that follows the game gets the same width as the size in the list. window-size-format.patch needs a variable that stood too far down here; it
+moves up. Test: ps2displaysettingstest. No game code is in this patch.
+
+diff --git a/host/display_settings.hpp b/host/display_settings.hpp
+--- a/host/display_settings.hpp
++++ b/host/display_settings.hpp
+@@ -38,6 +38,10 @@ inline std::vector<Size> offered(Size room, bool wide) {
+     return list;
+ }
+ 
++// Does the page offer wide sizes? With the option 16:9; when the game itself shows 16:9 (`game`); with the wide race camera (`camera`), which takes
++// the shape of the window, when the window is nearer to 16:9 than to 4:3.
++inline bool wide_sizes(bool option, bool game, bool camera, Size now) { return option || (camera ? now.w * 9 > now.h * 14 : game); }
++
+ // A size chosen while the picture had the other format, in the shape of this one and as high as before. Any other size stays as it is.
+ inline Size in_format(Size s, bool wide) {
+     const Size narrow{s.h * 4 / 3, s.h}, broad{(s.h * 16 / 9 + 1) / 2 * 2, s.h};
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1168,6 +1168,8 @@ display_settings::Shown display_shown() {
+ }
+ 
+ // The next size that the menu offers, at once: the window keeps its middle and stays inside the screen.
++int g_own_width = 0, g_own_height = 0;  // the size this program gave the window; 0: chosen by the player
++
+ void step_window_size(int step) {
+     if (display_shown().window_state != display_settings::State::live) return;
+     if (SDL_GetWindowFlags(g_window) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(g_window);
+@@ -1179,7 +1181,8 @@ void step_window_size(int step) {
+     SDL_GetWindowSize(g_window, &now.w, &now.h);
+     SDL_GetWindowPosition(g_window, &x, &y);
+     const display_settings::Size room{screen.w - left - right, screen.h - top - bottom};
+-    const auto size = display_settings::next(display_settings::offered(room, ps2::g_options.widescreen), now, step);
++    const auto size = display_settings::next(
++        display_settings::offered(room, display_settings::wide_sizes(ps2::g_options.widescreen, ps2::wide::game_wide.load(std::memory_order_relaxed), ps2::wide::enabled(), now)), now, step);
+     SDL_SetWindowSize(g_window, size.w, size.h);
+     g_own_width = size.w, g_own_height = size.h;  // one of the program's sizes: it follows the picture format
+     const auto inside = [](int at, int low, int high) { return std::max(low, std::min(at, high)); };
+@@ -1763,8 +1766,6 @@ struct EventTimer {
+ 
+ // A window that still has the size it was opened with takes the shape of the picture when the game's own option changes it: the same
+ // height, wider or narrower around the same middle, as far as the screen allows. A size chosen by the player stays.
+-int g_own_width = 0, g_own_height = 0;  // the size this program gave the window; 0: chosen by the player
+-
+ void follow_shape() {
+     static bool was = false;
+     const bool wide = !ps2::wide::enabled() && ps2::wide::game_wide.load(std::memory_order_relaxed);
+@@ -1778,7 +1779,7 @@ void follow_shape() {
+         return;
+     }
+     SDL_GetWindowPosition(g_window, &x, &y);
+-    int shaped = wide ? h * 16 / 9 : h * 4 / 3, left = x + (w - shaped) / 2;
++    int shaped = wide ? (h * 16 / 9 + 1) / 2 * 2 : h * 4 / 3, left = x + (w - shaped) / 2;
+     SDL_Rect screen;
+     if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(g_window), &screen) == 0) {
+         shaped = std::min(shaped, screen.w);
+@@ -2621,7 +2622,7 @@ bool open_window(bool fullscreen) {
+     SDL_Rect screen{};
+     if (SDL_GetDisplayUsableBounds(0, &screen) != 0) screen = {};
+     display_settings::Values chosen = g_keys.display;
+-    chosen.window = display_settings::in_format(chosen.window, ps2::g_options.widescreen);
++    if (!ps2::wide::enabled()) chosen.window = display_settings::in_format(chosen.window, ps2::g_options.widescreen);
+     if (const auto size = display_settings::window_at_start("", chosen, {screen.w, screen.h}, {}); !g_size_locked && size.w) {
+         ps2::os::set_env("PS2_WINDOW_SIZE", display_settings::text(size));
+         g_own_width = size.w, g_own_height = size.h;
+diff --git a/tests/display_settings.cpp b/tests/display_settings.cpp
+--- a/tests/display_settings.cpp
++++ b/tests/display_settings.cpp
+@@ -41,6 +41,8 @@ int main() {
+     check(read("vsync", "auto", autos, problem) && read("windowsize", "auto", autos, problem) && autos.vsync == -1 && autos.window == Size{}, "auto is the same as no line");
+     check(in_format({1280, 960}, true) == Size{1706, 960} && in_format({1706, 960}, false) == Size{1280, 960} && in_format({1280, 720}, false) == Size{960, 720}, "the other picture format, as high as before");
+     check(in_format({1280, 960}, false) == Size{1280, 960} && in_format({1000, 700}, true) == Size{1000, 700} && in_format({}, true) == Size{}, "the right shape already, a size pulled by hand, no size");
++    check(wide_sizes(true, false, false, {960, 720}) && wide_sizes(false, true, false, {960, 720}) && !wide_sizes(false, false, false, {1280, 720}), "wide sizes: the option, the game's own 16:9, neither");
++    check(wide_sizes(false, false, true, {1280, 720}) && wide_sizes(false, false, true, {1720, 720}) && !wide_sizes(false, true, true, {960, 720}), "wide sizes with the wide race camera: as the window is");
+     const Size own{960, 720}, screen{1920, 1040};
+     check(window_at_start("", Values{}, screen, own) == own && window_at_start("", v, screen, own) == Size{800, 600}, "the size at the start: own, keys.ini");
+     check(window_at_start("1280x960", v, screen, own) == Size{1280, 960} && window_at_start("huge", v, screen, own) == own, "the size at the start: from outside");

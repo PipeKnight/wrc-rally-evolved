@@ -1,0 +1,880 @@
+A page "Display settings" in F1: full screen, window size, VSync on or off, less input lag and a line with the pictures a second, kept in keys.ini.
+Less input lag lets no picture wait to be drawn (else two); PS2_PICTURE_QUEUE=0..2 sets the same. PS2_PRESENT_MODE, PS2_PICTURE_QUEUE and
+PS2_WINDOW_SIZE win and lock their line. Without a choice nothing changes.
+From Battle Gear 3 by way of Rumble Racing, fitted to the line "Fast opening" in this game's menu. No game code is in this patch.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -192,6 +192,8 @@ endif()
+ # the IOP thread manager tested through a synthetic module, no game needed: ninja ps2thbasetest
+ if(NOT EMSCRIPTEN)
+     # when Auto goes from 2x to 1x (no game data): cmake --build build --target ps2autoscaletest
++    # VSync, less input lag, the speed display and the window size: values, order, lines of the quick menu, no window needed
++    add_executable(ps2displaysettingstest EXCLUDE_FROM_ALL tests/display_settings.cpp)
+     add_executable(ps2autoscaletest EXCLUDE_FROM_ALL tests/auto_scale.cpp)
+     target_include_directories(ps2autoscaletest PRIVATE host)
+     add_executable(ps2thbasetest EXCLUDE_FROM_ALL tests/iop_thbase.cpp)
+diff --git a/host/display_settings.hpp b/host/display_settings.hpp
+new file mode 100644
+--- /dev/null
++++ b/host/display_settings.hpp
+@@ -0,0 +1,131 @@
++// VSync, less input lag, the speed display and the window size: their values, what counts first, and what the quick menu says about them.
++// Only rules here, no window and no SDL (tests/display_settings.cpp); host/window.cpp applies them. Order: the environment word or the command line
++// (then the line in the menu is locked), the line in keys.ini, the program's own choice.
++#pragma once
++
++#include <cstdio>
++#include <string>
++#include <vector>
++
++namespace display_settings {
++
++struct Size {
++    int w = 0, h = 0;
++    bool operator==(const Size &o) const { return w == o.w && h == o.h; }
++    bool operator!=(const Size &o) const { return !(*this == o); }
++};
++
++constexpr Size kSmallest{320, 240}, kLargest{7680, 4320};  // the limits of PS2_WINDOW_SIZE
++
++inline std::string text(Size s) { return std::to_string(s.w) + "x" + std::to_string(s.h); }
++
++// "1280x960"; false, and nothing changed, for anything else
++inline bool parse(const std::string &word, Size &out) {
++    Size s;
++    char tail = 0;
++    if (std::sscanf(word.c_str(), "%4dx%4d%c", &s.w, &s.h, &tail) != 2 || s.w < kSmallest.w || s.w > kLargest.w || s.h < kSmallest.h || s.h > kLargest.h) return false;
++    out = s;
++    return true;
++}
++
++// room: what the screen has for the inside of a window (without the task bar and the window's own frame). The smallest size is always there.
++inline std::vector<Size> offered(Size room, bool wide) {
++    std::vector<Size> list;
++    for (const int h : {480, 600, 720, 960, 1080, 1200, 1440, 1800, 2160}) {
++        const Size s{wide ? (h * 16 / 9 + 1) / 2 * 2 : h * 4 / 3, h};
++        if (list.empty() || (s.w <= room.w && s.h <= room.h)) list.push_back(s);
++    }
++    return list;
++}
++
++// The next larger (step 1) or smaller (-1) one, round at the ends. A window pulled to another size goes on from there.
++inline Size next(const std::vector<Size> &list, Size now, int step) {
++    if (list.empty()) return now;
++    if (step > 0) {
++        for (const Size &s : list)
++            if (s.h > now.h || (s.h == now.h && s.w > now.w)) return s;
++        return list.front();
++    }
++    for (auto s = list.rbegin(); s != list.rend(); ++s)
++        if (s->h < now.h || (s->h == now.h && s->w < now.w)) return *s;
++    return list.back();
++}
++
++// What keys.ini says. The start values are the program's own choice.
++struct Values {
++    int vsync = -1;           // 1 on, 0 off, -1 no line
++    bool less_lag = false, show_speed = false;
++    Size window;              // 0x0: no line
++};
++
++// One line of keys.ini, name and value without blanks and in small letters. False: not one of ours. `problem` says what is wrong with the value,
++// which is then left alone here and in the file. "auto" (R: Racing Evolution's word) is the same as no line.
++inline bool read(const std::string &name, const std::string &value, Values &v, std::string &problem) {
++    if (name == "windowsize") {
++        if (value == "auto") v.window = {};
++        else if (!parse(value, v.window)) problem = "window_size is a size such as 1280x960, ignored";
++        return true;
++    }
++    if (name != "vsync" && name != "lesslag" && name != "showspeed") return false;
++    if (name == "vsync" && value == "auto") {
++        v.vsync = -1;
++        return true;
++    }
++    const bool on = value == "on" || value == "1", off = value == "off" || value == "0";
++    if (!on && !off) problem = (name == "vsync" ? "vsync" : name == "lesslag" ? "less_lag" : "show_speed") + std::string(" is on or off, ignored");
++    else if (name == "vsync") v.vsync = on;
++    else if (name == "lesslag") v.less_lag = on;
++    else v.show_speed = on;
++    return true;
++}
++
++inline const char *word(bool on) { return on ? "on" : "off"; }
++
++// PS2_PRESENT_MODE for the start, "" for the program's own choice. "vsync" is the mode that the program itself takes among those that do not tear.
++inline std::string present_mode(const std::string &from_outside, const Values &v) {
++    return !from_outside.empty() || v.vsync < 0 ? from_outside : v.vsync ? "vsync" : "immediate";
++}
++inline bool tears(const std::string &present_mode) { return present_mode == "immediate"; }
++
++// The size of a new window: one from outside as it is, one from keys.ini only when the screen has room for it (screen 0x0: not known).
++inline Size window_at_start(const std::string &from_outside, const Values &v, Size screen, Size own) {
++    if (!from_outside.empty()) parse(from_outside, own);
++    else if (v.window.w && (!screen.w || (v.window.w <= screen.w && v.window.h <= screen.h))) own = v.window;
++    return own;
++}
++
++// How many pictures may wait to be drawn while the game goes on (PS2_PICTURE_QUEUE). Each one is a picture between a press and the screen when
++// drawing is slower than the game; without any the game waits for every picture, which can cost speed.
++constexpr int kUsualQueue = 2, kShortQueue = 0;
++inline int picture_queue(bool less_lag) { return less_lag ? kShortQueue : kUsualQueue; }
++
++// The lines of the "Display settings" page and the help below them, each at most kPageChars letters
++enum class State { live, locked, unavailable };  // locked: set from outside for this run
++struct Shown {
++    bool vsync = true, less_lag = false, show_speed = false;
++    Size window;
++    State vsync_state = State::live, lag_state = State::live, window_state = State::live;
++};
++constexpr int kPageChars = 48;
++
++inline State vsync_state(bool from_outside, bool on, bool off_offered) {
++    return from_outside ? State::locked : on && !off_offered ? State::unavailable : State::live;
++}
++
++inline std::string line(const char *name, const std::string &value, State state) {
++    return std::string(name) + (state == State::live ? ":  < " + value + " >" : ": " + value);
++}
++inline std::string vsync_line(const Shown &s) { return line("VSync", word(s.vsync), s.vsync_state); }
++inline std::string lag_line(const Shown &s) { return line("Less input lag", word(s.less_lag), s.lag_state); }
++inline std::string speed_line(const Shown &s) { return line("Show speed", word(s.show_speed), State::live); }
++inline std::string window_line(const Shown &s) { return line("Window size", text(s.window), s.window_state); }
++
++inline const char *help(State state, const char *live, const char *unavailable = "") {
++    return state == State::live ? live : state == State::locked ? "Set at the start, outside this menu." : unavailable;
++}
++inline const char *vsync_help(const Shown &s) { return help(s.vsync_state, "Off: less delay, but the picture may tear.", "This system offers nothing else."); }
++inline const char *lag_help(const Shown &s) { return help(s.lag_state, "Less input lag; can cost speed on slow PCs."); }
++inline const char *speed_help() { return "Pictures a second in the corner: now / full."; }
++inline const char *window_help(const Shown &s) { return help(s.window_state, "It changes at once.", "Only when the game does not fill the screen."); }
++
++}  // namespace display_settings
+diff --git a/host/keymap.cpp b/host/keymap.cpp
+--- a/host/keymap.cpp
++++ b/host/keymap.cpp
+@@ -169,6 +169,10 @@ const char *sharp_2d_word(int sharp) {
+ 
+ std::string with_sharp_2d(const std::string &file_text, int sharp) { return with_line(file_text, "sharp2d", std::string("sharp_2d = ") + sharp_2d_word(sharp)); }
+ 
++std::string with_setting(const std::string &file_text, const std::string &key, const std::string &name, const std::string &value) {
++    return with_line(file_text, key, name + " = " + value);
++}
++
+ std::string with_headroom(const std::string &text, int db) {
+     return with_line(text, "mixheadroomdb", "mix_headroom_db = " + std::to_string(db));
+ }
+@@ -371,6 +375,10 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
+             else bad("pace is 30, 20, 15, 60 or off (30 copy for a game with one shown buffer), ignored");
+             continue;
+         }
++        if (std::string problem; display_settings::read(name, squash(value), config.display, problem)) {
++            if (!problem.empty()) bad(problem);
++            continue;
++        }
+         if (name == "mousespeed") {
+             char *tail = nullptr;
+             const double v = std::strtod(value.c_str(), &tail);
+@@ -464,6 +472,17 @@ std::string default_file_text() {
+         "\n# The inner resolution: 1, 2, 3 or 4 times the console's (sharper, and more work for the graphics chip). Used when the game\n"
+         "# starts; the quick menu (F1) writes it here. The environment variable PS2_SCALE, when it is set, wins over this line.\n"
+         "# scale = 1\n"
++        "\n# Less input lag: on lets no picture wait to be drawn, so a press shows sooner; it can cost speed on slow computers. The quick\n"
++        "# menu (F1) writes it here. PS2_PICTURE_QUEUE (0, 1 or 2 waiting pictures), when it is set, wins.\n"
++        "# less_lag = on\n"
++        "\n# VSync: on lets every picture wait for the screen's refresh, off shows it at once: less delay after a press, but the picture\n"
++        "# may tear. Without this line the program chooses. The quick menu (F1) writes it here. PS2_PRESENT_MODE, when it is set, wins.\n"
++        "# vsync = off\n"
++        "\n# The size of the window when the game does not fill the screen. The quick menu (F1) writes it here. PS2_WINDOW_SIZE, when it is\n"
++        "# set, wins over this line.\n"
++        "# window_size = 1280x960\n"
++        "\n# The pictures a second in the corner of the picture: on or off. The quick menu (F1) writes it here.\n"
++        "# show_speed = on\n"
+         "\n# Text, icons and menus drawn at the console's own size, when the inner resolution is above 1: soft (plain bilinear, as\n"
+         "# before), sharp (the default: each texel keeps its colour, its edges stay smooth) or sharpest. Used when the game starts;\n"
+         "# the quick menu (F1) writes it here. PS2_SHARP_2D (0, 1, 2), when it is set, wins over this line.\n"
+diff --git a/host/keymap.hpp b/host/keymap.hpp
+--- a/host/keymap.hpp
++++ b/host/keymap.hpp
+@@ -7,6 +7,8 @@
+ #include <string>
+ #include <vector>
+ 
++#include "display_settings.hpp"
++
+ namespace keymap {
+ 
+ // What a key can do. The first 16 are the pad's buttons in the order of the controller layout in window.cpp.
+@@ -56,6 +58,7 @@ struct Config {
+     int headroom_db = 0;
+     bool fast_opening = false;  // the logos before the first menu run as fast as the computer can, without sound; used at the next start
+     int sharp_2d = -1;         // how upscaled 2D art is filtered (0 soft, 1 sharp, 2 sharpest) at the next start, -1 when the file has no line
++    display_settings::Values display;  // VSync, speed display, window size
+     std::string pace;          // the picture pace ('30', '60', 'off', ...; ps2/pace.hpp) used at the next start, "" when the file has no 'pace' line
+ };
+ 
+@@ -70,6 +73,8 @@ std::string with_look(const std::string &file_text, int look);
+ std::string with_scale(const std::string &file_text, int scale);
+ // the same for the 'sharp_2d' line (the quick menu's 2D art filter, used when the game starts the next time)
+ std::string with_headroom(const std::string &text, int db);
++// the same for any line: `name` as it stands in the file, `key` without blanks and underlines
++std::string with_setting(const std::string &file_text, const std::string &key, const std::string &name, const std::string &value);
+ std::string with_fast_opening(const std::string &text, bool on);
+ std::string with_sharp_2d(const std::string &file_text, int sharp);
+ const char *sharp_2d_word(int sharp);  // "soft", "sharp", "sharpest"
+diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
+--- a/host/quickmenu.cpp
++++ b/host/quickmenu.cpp
+@@ -109,9 +109,9 @@ constexpr const char *kFont[95] = {
+ 
+ constexpr int kEntries = 13;
+ constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,       Command::load, Command::look,        Command::scale,
+-                                         Command::sharp_2d, Command::reset_picture, Command::fullscreen, Command::headroom, Command::fast_opening, Command::keys, Command::change_keys, Command::quit};
++                                         Command::sharp_2d, Command::reset_picture, Command::display_page, Command::headroom, Command::fast_opening, Command::keys, Command::change_keys, Command::quit};
+ // the program's key for the same thing, shown dim at the right end of the entry
+-constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "F11", "", "", "", "", ""};
++constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "", "", "", "", "", ""};
+ constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
+ constexpr int kKeysPageChars = 58;
+ 
+@@ -157,7 +157,7 @@ std::string entry_text(int i, const Values &v, bool quit_armed, bool confirm_pic
+         return std::string("Text and menus:  < ") + name(v.sharp_next) + " >" + (v.sharp_next != v.sharp_now ? "  at the next start" : "");
+     }
+     case Command::reset_picture: return confirm_picture ? "Reset filters?  Enter / Cross again" : "Reset picture filters";
+-    case Command::fullscreen: return std::string("Full screen: ") + (v.fullscreen ? "on" : "off");
++    case Command::display_page: return "Display settings";
+     case Command::headroom: return "Mix headroom:  < " + std::to_string(v.headroom_db) + " dB >";
+     case Command::fast_opening:
+         if (v.fast_opening_locked) return std::string("Fast opening: ") + (v.fast_opening ? "on" : "off") + " (set by the launcher)";
+@@ -182,7 +182,15 @@ void Menu::fit() {
+     top_ = std::clamp(top_, 0, std::max(0, key_rows_ - shown));
+ }
+ 
++// --- the page "Display settings": one line per setting, "Back", and below them what the highlighted one does ---
++constexpr Command kDisplayRows[] = {Command::fullscreen, Command::window_size, Command::vsync, Command::less_lag, Command::show_speed};
++constexpr int kDisplayRowCount = 5;
++
+ bool Menu::back() {
++    if (display_page_) {
++        display_page_ = false;
++        return true;
++    }
+     if (page_ != Page::keys) return false;
+     if (pad_page_) {
+         if (first_ >= 0) {
+@@ -203,6 +211,7 @@ bool Menu::back() {
+ 
+ void Menu::open() {
+     open_ = true;
++    display_page_ = false;
+     pad_page_ = false;
+     finish_swap();
+     quit_armed_ = false;
+@@ -214,6 +223,10 @@ void Menu::open() {
+ }
+ 
+ void Menu::move(int delta) {
++    if (display_page_) {
++        display_row_ = (display_row_ + delta % (kDisplayRowCount + 1) + kDisplayRowCount + 1) % (kDisplayRowCount + 1);
++        return;
++    }
+     quit_armed_ = false;
+     defaults_armed_ = false;
+     const int n = count();
+@@ -222,6 +235,11 @@ void Menu::move(int delta) {
+ }
+ 
+ Command Menu::choose() {
++    if (display_page_) {
++        if (display_row_ < kDisplayRowCount) return kDisplayRows[display_row_];
++        back();
++        return Command::none;
++    }
+     if (page_ == Page::keys) {
+         if (selected_ < key_rows_) {
+             if (pad_page_) {
+@@ -254,6 +272,12 @@ Command Menu::choose() {
+         return Command::none;
+     }
+     const Command c = kCommands[selected_];
++    if (c == Command::display_page) {
++        quit_armed_ = false;
++        display_page_ = true;
++        display_row_ = 0;
++        return c;
++    }
+     if (c == Command::change_keys) {
+         main_selected_ = selected_;
+         page_ = Page::keys;
+@@ -274,12 +298,18 @@ Command Menu::choose() {
+ }
+ 
+ Command Menu::side() const {
++    if (display_page_) return display_row_ < kDisplayRowCount ? kDisplayRows[display_row_] : Command::none;
+     if (page_ == Page::keys) return Command::none;
+     const Command c = kCommands[selected_];
+     return c == Command::look || c == Command::scale || c == Command::sharp_2d || c == Command::fullscreen || c == Command::headroom || c == Command::fast_opening ? c : Command::none;
+ }
+ 
+ bool Menu::select_at(int x, int y) {
++    if (display_page_) {
++        if (entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + (kDisplayRowCount + 1) * entry_h_) return false;
++        display_row_ = (y - entry_y_) / entry_h_;
++        return true;
++    }
+     if (page_ == Page::keys) {
+         if (capturing_ || entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_) return false;
+         int now = -1;
+@@ -364,7 +394,53 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values,
+     c.text(text_x, y, s, pad_page_ ? "Triggers and menu controls stay the same." : kFixed, kDim);
+ }
+ 
++void Menu::draw_display(int window_width, int window_height, const Values &values, Picture &out) {
++    const display_settings::Shown &d = values.display;
++    const std::string rows[kDisplayRowCount + 1] = {std::string("Full screen:  < ") + (values.fullscreen ? "on" : "off") + " >", display_settings::window_line(d), display_settings::vsync_line(d),
++                                                    display_settings::lag_line(d), display_settings::speed_line(d), "Back"};
++    const char *const helps[kDisplayRowCount + 1] = {"The key F11 does the same.", display_settings::window_help(d), display_settings::vsync_help(d), display_settings::lag_help(d),
++                                                     display_settings::speed_help(), ""};
++    const int pad = 8, bar_pad = 5, bar_h = 14, count = kDisplayRowCount + 1;
++    const int units_w = 2 * pad + 2 * bar_pad + display_settings::kPageChars * 6, units_h = pad + 14 + 6 + count * bar_h + 5 + 6 + 11 + 8 + pad;
++    int s = std::clamp(std::min(window_height * 4 / 5 / units_h, window_width * 23 / 25 / units_w), 1, 6);
++    if (s == 1 && 2 * units_w <= window_width && 2 * units_h <= window_height) s = 2;  // 1x is hard to read: rather a full window
++    out.width = units_w * s;
++    out.height = units_h * s;
++    out.x = std::max(0, (window_width - out.width) / 2);
++    out.y = std::max(0, (window_height - out.height) / 2);
++    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, kPanel);
++    Canvas c{out};
++    const int frame = std::max(1, s / 2), left = pad * s, inside = out.width - 2 * pad * s, text_x = (pad + bar_pad) * s;
++    c.fill(0, 0, out.width, frame, kFrame);
++    c.fill(0, out.height - frame, out.width, frame, kFrame);
++    c.fill(0, 0, frame, out.height, kFrame);
++    c.fill(out.width - frame, 0, frame, out.height, kFrame);
++    int y = pad * s;
++    c.text(text_x, y, s, "Display settings - the game waits", kTitle);
++    y += 14 * s;
++    c.fill(left, y, inside, frame, kFrame);
++    y += 6 * s;
++    entry_x_ = out.x + left;
++    entry_y_ = out.y + y;
++    entry_w_ = inside;
++    entry_h_ = bar_h * s;
++    for (int i = 0; i < count; ++i, y += bar_h * s) {
++        const bool lit = i == display_row_;
++        if (lit) c.fill(left, y, inside, bar_h * s, kBar);
++        c.text(text_x, y + 3 * s, s, rows[i], lit ? kBarText : kText);
++    }
++    y += 5 * s;
++    c.fill(left, y, inside, frame, kFrame);
++    y += 6 * s;
++    c.text(text_x, y, s, helps[display_row_], kTitle);
++    c.text(text_x, y + 11 * s, s, "Left / right: change     Esc / Circle: back", kDim);
++}
++
+ void Menu::draw(int window_width, int window_height, const Values &values, Picture &out) {
++    if (display_page_) {
++        draw_display(window_width, window_height, values, out);
++        return;
++    }
+     if (page_ == Page::keys) {
+         draw_keys(window_width, window_height, values, out);
+         return;
+@@ -440,4 +516,10 @@ void Menu::draw_note(int window_width, int window_height, const std::string &tex
+     for (std::size_t i = 0; i < lines.size(); ++i) c.text(pad * s, (pad + 11 * static_cast<int>(i)) * s, s, lines[i], kTitle);
+ }
+ 
++void Menu::draw_speed(int window_width, int window_height, const std::string &text, Picture &out) {
++    draw_note(window_width, window_height, text, out);
++    out.x = std::max(0, window_width - out.width - window_height / 60);
++    out.y = std::max(0, window_height / 60);
++}
++
+ }  // namespace quickmenu
+diff --git a/host/quickmenu.hpp b/host/quickmenu.hpp
+--- a/host/quickmenu.hpp
++++ b/host/quickmenu.hpp
+@@ -6,6 +6,8 @@
+ // window lays over the game's picture: the WebGPU present pass (runtime/src/gs/gpu/overlay.hpp) or the SDL renderer. The game itself,
+ // its saved pictures and its save states never see it.
+ 
++#include "display_settings.hpp"
++
+ #include <cstdint>
+ #include <string>
+ #include <vector>
+@@ -14,6 +16,7 @@ namespace quickmenu {
+ 
+ enum class Command {
+     none, resume, save, load, look, scale, sharp_2d, reset_picture, fullscreen, headroom, fast_opening, keys, quit,
++    display_page, window_size, vsync, less_lag, show_speed,  // the page Display settings (display_settings.hpp)
+     change_keys,   // the main menu's entry that opens the keys page (the menu switches page by itself)
+     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
+     pad_swap, pad_defaults,
+@@ -39,6 +42,7 @@ struct Values {
+     };
+     std::vector<KeyRow> key_rows;
+     std::string key_note;
++    display_settings::Shown display;  // VSync, speed display, window size
+ };
+ 
+ // The panel: straight (not premultiplied) RGBA, one std::uint32_t per pixel with red in the low byte, placed at x, y in window pixels.
+@@ -57,6 +61,7 @@ public:
+     Command side() const;                      // left and right: the entries that go through values (look, resolution), else none
+     bool quit_armed() const { return quit_armed_; }
+     bool select_at(int x, int y);
++    bool on_display_page() const { return display_page_; }
+     // --- the keys page (Change keys): the same panel, one line per button ---
+     bool on_keys_page() const { return page_ == Page::keys; }
+     bool on_pad_page() const { return on_keys_page() && pad_page_; }
+@@ -71,6 +76,8 @@ public:
+     void draw(int window_width, int window_height, const Values &values, Picture &out);
+     // A small panel with one line of text at the top of the window (for a few seconds after the menu is closed: "Saved", "Loaded")
+     static void draw_note(int window_width, int window_height, const std::string &text, Picture &out);
++    // The same panel, small, in the top right corner: the pictures a second
++    static void draw_speed(int window_width, int window_height, const std::string &text, Picture &out);
+ 
+ private:
+     bool open_ = false;
+@@ -78,6 +85,9 @@ private:
+     bool quit_armed_ = false;  // Quit was chosen once; the next Enter ends the game, anything else takes it back
+     enum class Page { main, keys } page_ = Page::main;
+     int main_selected_ = 0;    // the main page's highlight while the keys page is shown
++    bool display_page_ = false;  // the page "Display settings" is shown instead of the main page
++    int display_row_ = 0;
++    void draw_display(int window_width, int window_height, const Values &values, Picture &out);
+     int key_rows_ = 0, top_ = 0;  // keys page: number of lines, first line shown
+     int keys_shown_ = 0;       // lines the last drawing showed
+     bool pad_page_ = false;
+diff --git a/host/window.cpp b/host/window.cpp
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -205,6 +205,10 @@ bool g_sharp_locked = false;
+ // A short note drawn over the picture for a moment after the menu is closed ("Saved", "Loaded"): the menu asked for a quick save or load
+ bool g_note_wanted = false;  // a save or load was asked by the menu: the next message about it is shown over the picture
+ std::string g_note_text;  // not empty while the note is up
++std::string g_speed_text;  // the pictures a second of the last second (Show speed)
++bool g_vsync_locked = false, g_lag_locked = false, g_size_locked = false;  // set from outside: PS2_PRESENT_MODE, PS2_PICTURE_QUEUE, PS2_WINDOW_SIZE
++int g_menu_retries = 0;  // the first picture of a new swap chain can fail: ask again
++bool set_vsync(bool on);
+ bool g_attach_wanted = false;  // the start: the window has no surface of the card yet
+ bool g_prepare_rest = false;  // build the graphics programs of the other resolutions once the first pictures are up
+ Uint32 g_note_until = 0;
+@@ -694,6 +698,8 @@ void load_keys() {
+     ps2::mix::headroom_db.store(config.headroom_db, std::memory_order_relaxed);
+     if (!g_look_forced && config.look >= 0) g_look = config.look;
+     g_keys.look = g_look;
++    if ((g_gpu_present || g_renderer) && !g_vsync_locked && g_keys.display.vsync >= 0) set_vsync(g_keys.display.vsync == 1);  // the file was changed while the game runs
++    if (!g_lag_locked) ps2::set_picture_queue(display_settings::picture_queue(g_keys.display.less_lag));
+     ps2::set_video_options(static_cast<std::uint32_t>(g_look));
+     remember_keys_time();
+     std::fprintf(stderr, "[keys] %s: %s%zu problem%s; mouse stick %s\n", g_keys_path.c_str(), have ? "read, " : "defaults, ", problems.size(),
+@@ -1106,10 +1112,87 @@ void window_pixels(int &w, int &h) {
+     else SDL_GetWindowSizeInPixels(g_window, &w, &h);
+ }
+ 
++// --- VSync, less input lag, the speed display and the window size (display_settings.hpp) ---
++
++int g_sdl_vsync = -1;  // -1: not asked yet
++
++bool vsync_now() {
++#ifdef PS2_GPU
++    if (g_gpu_present) return ps2::gs::gpu::vsync_on();
++#endif
++    if (SDL_RendererInfo info{}; g_sdl_vsync < 0 && g_renderer && SDL_GetRendererInfo(g_renderer, &info) == 0) g_sdl_vsync = (info.flags & SDL_RENDERER_PRESENTVSYNC) != 0;
++    return g_sdl_vsync > 0;
++}
++
++bool vsync_off_offered() {
++#ifdef PS2_GPU
++    if (g_gpu_present) return ps2::gs::gpu::vsync_off_offered();
++#endif
++    return SDL_VERSION_ATLEAST(2, 0, 18) && g_renderer;
++}
++
++// At once, in both ways of showing a picture. False when this system does not offer it.
++bool set_vsync(bool on) {
++    if (vsync_now() == on) return true;
++#ifdef PS2_GPU
++    if (g_gpu_present) {
++        g_menu_retries = 3;
++        return ps2::gs::gpu::set_vsync(on);
++    }
++#endif
++#if SDL_VERSION_ATLEAST(2, 0, 18)
++    if (g_renderer && SDL_RenderSetVSync(g_renderer, on ? 1 : 0) == 0) {
++        g_sdl_vsync = on;
++        std::fprintf(stderr, "[window] SDL vsync %s from now on\n", on ? "on" : "off");
++        return true;
++    }
++#endif
++    return false;
++}
++
++void save_display(const char *key, const char *name, const std::string &value) {
++    rewrite_keys_file([&](const std::string &text) { return keymap::with_setting(text, key, name, value); }, name);
++    std::fprintf(stderr, "[menu] %s = %s\n", name, value.c_str());
++}
++
++display_settings::Shown display_shown() {
++    display_settings::Shown s;
++    s.vsync = vsync_now();
++    s.vsync_state = display_settings::vsync_state(g_vsync_locked, s.vsync, vsync_off_offered());
++    s.show_speed = g_keys.display.show_speed;
++    s.less_lag = ps2::picture_queue() < display_settings::kUsualQueue;
++    s.lag_state = g_lag_locked ? display_settings::State::locked : display_settings::State::live;
++    SDL_GetWindowSize(g_window, &s.window.w, &s.window.h);
++    s.window_state = fullscreen::is_on(g_window) ? display_settings::State::unavailable : g_size_locked ? display_settings::State::locked : display_settings::State::live;
++    return s;
++}
++
++// The next size that the menu offers, at once: the window keeps its middle and stays inside the screen.
++void step_window_size(int step) {
++    if (display_shown().window_state != display_settings::State::live) return;
++    if (SDL_GetWindowFlags(g_window) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(g_window);
++    SDL_Rect screen{};
++    if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(g_window), &screen) != 0) return;
++    int top = 0, left = 0, bottom = 0, right = 0, x = 0, y = 0;
++    display_settings::Size now;
++    SDL_GetWindowBordersSize(g_window, &top, &left, &bottom, &right);  // all 0 where the system does not say
++    SDL_GetWindowSize(g_window, &now.w, &now.h);
++    SDL_GetWindowPosition(g_window, &x, &y);
++    const display_settings::Size room{screen.w - left - right, screen.h - top - bottom};
++    const auto size = display_settings::next(display_settings::offered(room, ps2::g_options.widescreen), now, step);
++    SDL_SetWindowSize(g_window, size.w, size.h);
++    const auto inside = [](int at, int low, int high) { return std::max(low, std::min(at, high)); };
++    SDL_SetWindowPosition(g_window, inside(x + (now.w - size.w) / 2, screen.x + left, screen.x + screen.w - right - size.w),
++                          inside(y + (now.h - size.h) / 2, screen.y + top, screen.y + screen.h - bottom - size.h));
++    g_keys.display.window = size;
++    save_display("windowsize", "window_size", display_settings::text(size));
++}
++
+ // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
+ void menu_paint(bool show_again = true) {
+     if (show_again) g_menu_redraw = true;
+-    g_overlay_on = g_menu.is_open() || !g_note_text.empty();
++    const bool speed = g_keys.display.show_speed && !g_speed_text.empty();
++    g_overlay_on = g_menu.is_open() || !g_note_text.empty() || speed;
+     if (!g_overlay_on) {
+ #ifdef PS2_GPU
+         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
+@@ -1121,6 +1204,7 @@ void menu_paint(bool show_again = true) {
+     if (g_menu.is_open()) {
+         g_scale_now = g_scale_next = static_cast<int>(ps2::video_scale());
+         quickmenu::Values v;
++        v.display = display_shown();
+         v.look = keymap::look_name(g_look);
+         v.scale_now = g_scale_now;
+         v.scale_next = g_menu_scale ? g_menu_scale : g_scale_next;
+@@ -1152,6 +1236,8 @@ void menu_paint(bool show_again = true) {
+             }
+         }
+         g_menu.draw(w, h, v, g_menu_picture);
++    } else if (g_note_text.empty()) {
++        quickmenu::Menu::draw_speed(w, h, g_speed_text, g_menu_picture);
+     } else {
+         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture);
+     }
+@@ -1191,7 +1277,8 @@ void menu_show_again() {
+     g_menu_redraw = false;
+ #ifdef PS2_GPU
+     if (g_gpu_present) {
+-        ps2::gs::gpu::present_again();
++        if (ps2::gs::gpu::present_again()) g_menu_retries = 0;
++        else if (g_menu_retries > 0) --g_menu_retries, g_menu_redraw = true;
+         return;
+     }
+ #endif
+@@ -1428,6 +1515,25 @@ void menu_command(quickmenu::Command c, int step) {
+         // the menu stays open behind the card (the game keeps holding); the card's own buttons close it when they save or load
+         show_key_card("Keys in the quick menu");
+         break;
++    case Command::vsync: {
++        const bool on = !vsync_now();
++        if (display_shown().vsync_state != display_settings::State::live || !set_vsync(on)) break;
++        g_keys.display.vsync = on;
++        save_display("vsync", "vsync", display_settings::word(on));
++        break;
++    }
++    case Command::display_page: break;  // (the menu has switched to it)
++    case Command::less_lag:
++        if (g_lag_locked) break;
++        g_keys.display.less_lag = !g_keys.display.less_lag;
++        ps2::set_picture_queue(display_settings::picture_queue(g_keys.display.less_lag));
++        save_display("lesslag", "less_lag", display_settings::word(g_keys.display.less_lag));
++        break;
++    case Command::window_size: step_window_size(step); break;
++    case Command::show_speed:
++        g_keys.display.show_speed = !g_keys.display.show_speed;
++        save_display("showspeed", "show_speed", display_settings::word(g_keys.display.show_speed));
++        break;
+     case Command::quit:
+         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
+         ps2::flush_memory_card();  // right away, as when the window is closed
+@@ -2111,6 +2217,14 @@ void show_speed() {
+     std::snprintf(title, sizeof title, "ps2-native-recomp  %.1f fps (target %d)  CPU %.0f%%  GPU %.0f%%  RAM %.0f MB  audio %.0f ms%s", static_cast<double>(frames) / seconds, target_hz,
+                   (cpu - cpu_start) / seconds * 100.0, (gpu - gpu_start) / (seconds * 10.0), resident_mb(), queued, stretched);
+     g_speed_title = title;
++    if (g_keys.display.show_speed) {
++        char shown[32];
++        std::snprintf(shown, sizeof shown, "%.0f / %d", static_cast<double>(frames) / seconds, target_hz);
++        if (g_speed_text != shown) {
++            g_speed_text = shown;
++            if (!g_menu.is_open() && g_note_text.empty()) menu_paint(false);
++        }
++    }
+     const auto extent = ps2::render_extent::read();
+     if (!extent.empty()) {
+         g_speed_title += "  |  " + extent;
+@@ -2486,6 +2600,7 @@ bool open_window(bool fullscreen) {
+             if (word == keymap::look_word(i) || word == std::to_string(i)) g_look = i, g_look_forced = true;
+         if (!g_look_forced) std::fprintf(stderr, "[video] PS2_LOOK=%s is not crisp, crisp_edges, soft, soft_edges, sharp, sharp_edges or 0 to 5, ignored\n", word.c_str());
+     }
++    g_lag_locked = !ps2::os::env("PS2_PICTURE_QUEUE").empty();  // before the file is read: its value must not win
+     load_keys();
+     // The inner resolution: PS2_SCALE when it is set, else the 'scale' line of keys.ini (the quick menu writes it), else 1. It is read
+     // when the graphics start (run_window, after this), so setting it here is in time.
+@@ -2494,6 +2609,17 @@ bool open_window(bool fullscreen) {
+         ps2::os::set_env("PS2_SCALE", std::to_string(g_keys.scale));
+         std::fprintf(stderr, "[video] resolution %dx from %s (scale = %d)\n", g_keys.scale, g_keys_path.c_str(), g_keys.scale);
+     }
++    // VSync and the window size: from outside, else keys.ini, else the program's own choice (display_settings.hpp). SDL has its own word for VSync.
++    g_vsync_locked = !ps2::os::env("PS2_PRESENT_MODE").empty();
++    if (const auto mode = display_settings::present_mode(ps2::os::env("PS2_PRESENT_MODE"), g_keys.display); !mode.empty()) {
++        ps2::os::set_env("PS2_PRESENT_MODE", mode);
++        SDL_SetHint(SDL_HINT_RENDER_VSYNC, display_settings::tears(mode) ? "0" : "1");
++    }
++    if (!g_lag_locked) ps2::set_picture_queue(display_settings::picture_queue(g_keys.display.less_lag));
++    g_size_locked = !ps2::os::env("PS2_WINDOW_SIZE").empty();
++    SDL_Rect screen{};
++    if (SDL_GetDisplayUsableBounds(0, &screen) != 0) screen = {};
++    if (const auto size = display_settings::window_at_start("", g_keys.display, {screen.w, screen.h}, {}); !g_size_locked && size.w) ps2::os::set_env("PS2_WINDOW_SIZE", display_settings::text(size));
+     // The picture pace (ps2/pace.hpp): the 'pace' line of keys.ini, unless PS2_PACE is set. The runtime reads it at boot, after this.
+     if (!g_keys.pace.empty() && ps2::os::env("PS2_PACE").empty()) {
+         ps2::os::set_env("PS2_PACE", g_keys.pace);
+diff --git a/runtime/include/ps2/system.hpp b/runtime/include/ps2/system.hpp
+--- a/runtime/include/ps2/system.hpp
++++ b/runtime/include/ps2/system.hpp
+@@ -167,6 +167,9 @@ void run_vu_thread();
+ double vu_thread_idle_ms();
+ std::uint64_t vu1_interpreted_calls();
+ void post_present();
++// How many pictures may wait to be drawn while the emulation goes on: 0 to 2. 2 unless PS2_PICTURE_QUEUE or the window (Less input lag) says less.
++void set_picture_queue(int waiting);
++int picture_queue();
+ std::uint32_t picture_frame();  // the emulation frame of the picture render_pending is presenting now
+ enum class Rendered { idle, presented, busy };
+ Rendered render_pending(bool surface, const std::function<void(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height)> &copy,
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -103,6 +103,8 @@ bool g_prime_startup_uploads = false;
+ WGPUSurface g_surface = nullptr;
+ WGPUTextureFormat g_surface_format = WGPUTextureFormat_Undefined;
+ WGPUPresentMode g_present_mode = WGPUPresentMode_Fifo;
++WGPUPresentMode g_vsync_mode = WGPUPresentMode_Fifo;  // what VSync on means here: the start's mode when that does not tear, else Mailbox where offered, else Fifo
++bool g_immediate_offered = false;    // the surface can show pictures without waiting for the screen (VSync off)
+ std::uint32_t g_frame_latency = 0;  // pictures the swap chain may keep in flight; 0 = the library's default (2)
+ std::uint32_t g_surface_width = 0, g_surface_height = 0;
+ WGPURenderPipeline g_blit = nullptr;
+@@ -7074,6 +7076,20 @@ void configure_surface() {
+     wgpuSurfaceConfigure(g_surface, &config);
+ }
+ 
++const char *present_mode_name(WGPUPresentMode mode);
++
++bool vsync_on() { return g_present_mode != WGPUPresentMode_Immediate; }
++bool vsync_off_offered() { return g_immediate_offered; }
++
++bool set_vsync(bool on) {
++    if (!g_surface || (!on && !g_immediate_offered)) return false;
++    if (vsync_on() == on) return true;
++    g_present_mode = on ? g_vsync_mode : WGPUPresentMode_Immediate;
++    configure_surface();
++    std::fprintf(stderr, "[gpu] presenting with %s from now on\n", present_mode_name(g_present_mode));
++    return true;
++}
++
+ const char *present_mode_name(WGPUPresentMode mode) {
+     switch (mode) {
+     case WGPUPresentMode_Fifo: return "Fifo";
+@@ -7133,9 +7149,12 @@ bool attach_surface(const SurfaceTarget &target) {
+             break;
+         }
+     g_present_mode = WGPUPresentMode_Fifo;
++    g_immediate_offered = false;
++    for (std::size_t i = 0; i < caps.presentModeCount; ++i) g_immediate_offered |= caps.presentModes[i] == WGPUPresentMode_Immediate;
+     for (const WGPUPresentMode wanted : {WGPUPresentMode_Immediate, WGPUPresentMode_Mailbox})
+         for (std::size_t i = 0; i < caps.presentModeCount; ++i)
+             if (caps.presentModes[i] == wanted) g_present_mode = wanted;
++    g_vsync_mode = g_present_mode == WGPUPresentMode_Mailbox ? WGPUPresentMode_Mailbox : WGPUPresentMode_Fifo;
+     // With the speed limit off (PS2_NO_LIMIT, a measuring run) on Direct3D 12, Mailbox makes the window thread wait for the screen's refresh
+     // when our window is in front; Immediate does not. Normal play keeps Mailbox. PS2_PRESENT_MODE below still wins.
+     if (g_dx12_compiler) {
+@@ -7146,7 +7165,10 @@ bool attach_surface(const SurfaceTarget &target) {
+     }
+     // PS2_PRESENT_MODE=fifo, relaxed, mailbox or immediate asks for one mode (when the surface offers it); PS2_FRAME_LATENCY=1..8 sets how many
+     // pictures the swap chain keeps in flight. Both are for experiments (docs/speed.md); the log line below says what is used.
+-    if (std::string want = os::env("PS2_PRESENT_MODE"); !want.empty()) {
++    // PS2_PRESENT_MODE=vsync (the 'vsync = on' line of keys.ini) is the mode of our own choice that does not tear.
++    if (std::string want = os::env("PS2_PRESENT_MODE"); want == "vsync") {
++        g_present_mode = g_vsync_mode;
++    } else if (!want.empty()) {
+         for (char &c : want) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+         const WGPUPresentMode asked = want == "fifo" ? WGPUPresentMode_Fifo : want == "relaxed" ? WGPUPresentMode_FifoRelaxed : want == "mailbox" ? WGPUPresentMode_Mailbox : want == "immediate" ? WGPUPresentMode_Immediate : WGPUPresentMode_Undefined;
+         bool offered = false;
+@@ -7154,6 +7176,7 @@ bool attach_surface(const SurfaceTarget &target) {
+         if (offered) g_present_mode = asked;
+         else std::fprintf(stderr, "[gpu] PS2_PRESENT_MODE=%s is not fifo, relaxed, mailbox or immediate, or this surface does not offer it: ignored\n", want.c_str());
+     }
++    if (vsync_on()) g_vsync_mode = g_present_mode;  // asked for by name: off and on again comes back to it
+     if (const int latency = std::atoi(os::env("PS2_FRAME_LATENCY").c_str()); latency >= 1 && latency <= 8) g_frame_latency = static_cast<std::uint32_t>(latency);
+     {
+         std::string offers;
+diff --git a/runtime/src/gs/gpu/overlay.hpp b/runtime/src/gs/gpu/overlay.hpp
+--- a/runtime/src/gs/gpu/overlay.hpp
++++ b/runtime/src/gs/gpu/overlay.hpp
+@@ -14,4 +14,12 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
+ // sends no new pictures. False when there is no window surface or no picture yet.
+ bool present_again();
+ 
++// VSync, for the same thread. On: no tearing, in the mode the start chose (Mailbox where the surface offers it, else Fifo; a mode asked for by
++// name stays). Off: it is shown at once
++// and may tear (Immediate). A change makes a new swap chain; show the last picture again after it. set_vsync is false when the surface does not
++// offer what was asked for, and then nothing changes.
++bool vsync_on();
++bool vsync_off_offered();
++bool set_vsync(bool on);
++
+ }  // namespace ps2::gs::gpu
+diff --git a/runtime/src/gs/gs.cpp b/runtime/src/gs/gs.cpp
+--- a/runtime/src/gs/gs.cpp
++++ b/runtime/src/gs/gs.cpp
+@@ -2337,13 +2337,25 @@ std::uint32_t g_present_frame = 0;
+ 
+ std::uint32_t present_frame() { return g_present_frame; }
+ 
++// Each waiting picture is one more between a press and the screen when drawing is slower than the game. PS2_PICTURE_QUEUE=0..2, else 2.
++std::atomic<std::uint32_t> &picture_queue() {
++    static std::atomic<std::uint32_t> waiting = [] {
++        const std::string value = os::env("PS2_PICTURE_QUEUE");
++        if (value.size() == 1 && value[0] >= '0' && value[0] <= '2') return static_cast<std::uint32_t>(value[0] - '0');
++        if (!value.empty()) std::fprintf(stderr, "[gs] PS2_PICTURE_QUEUE is 0, 1 or 2, ignored\n");
++        return 2u;
++    }();
++    return waiting;
++}
++
+ void post_present() {
+     const DisplayRegs regs = display_regs();
+     queue::post(queue::kPresent, static_cast<std::uint32_t>(frame_count()), 0, &regs, sizeof regs);
+     ++g_posted_presents;
+     queue::stats_vblank(static_cast<std::uint32_t>(frame_count()), g_posted_presents - g_presented.load(), kernel::pace_pictures(),
+                         kernel::pace_refreshes(), kernel::pace_copies());   // PS2_WAIT_STATS only
+-    for (std::uint32_t done = g_presented.load(); g_posted_presents - done > 2; done = g_presented.load()) queue::wait(g_presented, done, queue::Wait::Present);
++    const std::uint32_t waiting = picture_queue();
++    for (std::uint32_t done = g_presented.load(); g_posted_presents - done > waiting; done = g_presented.load()) queue::wait(g_presented, done, queue::Wait::Present);
+ }
+ 
+ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_present, double budget_ms) {
+diff --git a/runtime/src/gs/gs.hpp b/runtime/src/gs/gs.hpp
+--- a/runtime/src/gs/gs.hpp
++++ b/runtime/src/gs/gs.hpp
+@@ -3,6 +3,7 @@
+ #include "ps2/cpu.hpp"
+ #include "ps2/system.hpp"
+ 
++#include <atomic>
+ #include <cstdint>
+ #include <functional>
+ #include <vector>
+@@ -148,6 +149,7 @@ bool present(const DisplayRegs &regs);
+ void start_thread();
+ void flush_and_wait();
+ void post_present();
++std::atomic<std::uint32_t> &picture_queue();
+ std::uint32_t present_frame();  // the emulation frame the picture that is being presented belongs to (drawing thread)
+ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_present, double budget_ms);
+ double gpu_busy_ms();
+diff --git a/runtime/src/system.cpp b/runtime/src/system.cpp
+--- a/runtime/src/system.cpp
++++ b/runtime/src/system.cpp
+@@ -1353,6 +1353,8 @@ void run_vu_thread() {
+     }
+ }
+ void post_present() { gs::post_present(); }
++void set_picture_queue(int waiting) { gs::picture_queue() = static_cast<std::uint32_t>(std::clamp(waiting, 0, 2)); }
++int picture_queue() { return static_cast<int>(gs::picture_queue().load()); }
+ std::uint32_t picture_frame() { return gs::present_frame(); }
+ 
+ Rendered render_pending(bool surface, const std::function<void(const std::uint32_t *, std::uint32_t, std::uint32_t)> &copy,
+diff --git a/tests/display_settings.cpp b/tests/display_settings.cpp
+new file mode 100644
+--- /dev/null
++++ b/tests/display_settings.cpp
+@@ -0,0 +1,65 @@
++// VSync, less input lag, the speed display and the window size: values, what counts first, and the lines of the quick menu (host/display_settings.hpp). No window, no game data.
++#include "../host/display_settings.hpp"
++
++#include <cstdio>
++
++using namespace display_settings;
++
++int failed = 0;
++void check(bool ok, const char *what) {
++    if (!ok) ++failed, std::printf("FAILED %s\n", what);
++}
++
++int main() {
++    const auto hd = offered({1920, 1040}, false), wide = offered({1920, 1040}, true), tiny = offered({400, 300}, false), uhd = offered({3840, 2100}, true);
++    check(hd.front() == Size{640, 480} && hd.back() == Size{1280, 960}, "4:3 on a full HD screen: 640x480 to 1280x960");
++    check(wide.back() == Size{1706, 960} || wide.back() == Size{1708, 960}, "16:9 on a full HD screen ends at 960 lines");
++    check(uhd.back().h == 1800, "a 4K screen with a task bar");
++    check(tiny.size() == 1 && tiny[0] == Size{640, 480}, "a tiny screen still has one size");
++    for (const auto &list : {hd, wide, uhd})
++        for (const Size &s : list) check(s.w % 2 == 0 && s.w <= 3840 && s.h <= 2100, "even widths that fit");
++    check(next(hd, {640, 480}, 1) == Size{800, 600} && next(hd, {800, 600}, -1) == Size{640, 480}, "one step up and down");
++    check(next(hd, {1280, 960}, 1) == Size{640, 480} && next(hd, {640, 480}, -1) == Size{1280, 960}, "round at the ends");
++    check(next(hd, {1000, 700}, 1) == Size{960, 720} && next(hd, {1000, 700}, -1) == Size{800, 600}, "on from a size pulled by hand");
++    Size s{1, 1};
++    check(parse("1280x960", s) && s == Size{1280, 960} && text(s) == "1280x960", "reads and writes a size");
++    for (const char *bad : {"", "big", "1280", "1280x", "100x100", "9000x960", "1280x960p", "-640x480"}) check(!parse(bad, s) && s == Size{1280, 960}, bad);
++
++    Values v;
++    std::string problem;
++    check(!read("look", "sharp", v, problem) && problem.empty(), "leaves other lines alone");
++    check(present_mode("", v).empty() && present_mode("fifo", v) == "fifo", "without a line the program chooses, a word from outside is handed on");
++    check(read("vsync", "off", v, problem) && v.vsync == 0 && tears(present_mode("", v)) && present_mode("mailbox", v) == "mailbox", "off, and what comes from outside counts first");
++    check(read("vsync", "on", v, problem) && present_mode("", v) == "vsync" && !tears("vsync"), "on is the program's own mode that does not tear");
++    check(read("showspeed", "1", v, problem) && v.show_speed && read("windowsize", "800x600", v, problem) && v.window == Size{800, 600} && problem.empty(), "speed and size");
++    check(!v.less_lag && picture_queue(v.less_lag) == 2 && read("lesslag", "on", v, problem) && v.less_lag && picture_queue(true) == 0 && problem.empty(), "less lag: off at first, then no picture waits");
++    for (const char *name : {"vsync", "lesslag", "showspeed", "windowsize"}) {
++        problem.clear();
++        check(read(name, "maybe", v, problem) && !problem.empty() && v.vsync == 1 && v.less_lag && v.show_speed && v.window == Size{800, 600}, "an unknown value changes nothing and is reported");
++    }
++    Values autos = v;
++    check(read("vsync", "auto", autos, problem) && read("windowsize", "auto", autos, problem) && autos.vsync == -1 && autos.window == Size{}, "auto is the same as no line");
++    const Size own{960, 720}, screen{1920, 1040};
++    check(window_at_start("", Values{}, screen, own) == own && window_at_start("", v, screen, own) == Size{800, 600}, "the size at the start: own, keys.ini");
++    check(window_at_start("1280x960", v, screen, own) == Size{1280, 960} && window_at_start("huge", v, screen, own) == own, "the size at the start: from outside");
++    v.window = {3840, 2160};
++    check(window_at_start("", v, screen, own) == own && window_at_start("", v, {}, own) == v.window, "a saved size larger than the screen");
++    Shown s2;
++    s2.window = own;
++    check(vsync_line(s2) == "VSync:  < on >" && lag_line(s2) == "Less input lag:  < off >" && speed_line(s2) == "Show speed:  < off >" && window_line(s2) == "Window size:  < 960x720 >", "lines that can be changed");
++    check(std::string(lag_help(s2)) == "Less input lag; can cost speed on slow PCs.", "the price of less lag is beside it");
++    s2.vsync_state = vsync_state(false, true, false);
++    s2.window_state = State::unavailable;
++    check(vsync_line(s2) == "VSync: on" && window_line(s2) == "Window size: 960x720" && std::string(vsync_help(s2)) == "This system offers nothing else.", "lines that cannot, with the reason");
++    s2.vsync_state = vsync_state(true, false, true);
++    s2.vsync = false;
++    s2.window_state = s2.lag_state = State::locked;
++    check(vsync_line(s2) == "VSync: off" && lag_line(s2) == "Less input lag: off" && std::string(lag_help(s2)) == "Set at the start, outside this menu.", "locked lines");
++    for (const State state : {State::live, State::locked, State::unavailable}) {
++        s2.vsync_state = s2.lag_state = s2.window_state = state;
++        for (const std::string &l : {vsync_line(s2), lag_line(s2), speed_line(s2), window_line(s2), std::string(vsync_help(s2)), std::string(lag_help(s2)), std::string(speed_help()), std::string(window_help(s2))})
++            check(static_cast<int>(l.size()) <= kPageChars, "a line fits on the page");
++    }
++    std::printf(failed ? "%d checks FAILED\n" : "display settings: all checks passed\n", failed);
++    return failed != 0;
++}

@@ -268,6 +268,8 @@ Use `--vsync auto` for the default, `--vsync on` to request synchronization or `
 
 The runner now writes a snapshot of the memory card in the background after 50 quiet frames. Normal exit waits for pending saves. Existing card files and backups keep their format. Set `PS2_CARD_TIMING=1` to log validation, backup and replacement times.
 
+**Display settings in F1** has full screen, window size, VSync, less input lag and the pictures a second. A change counts at once and is kept in `keys.ini`. "Less input lag" lets no picture wait to be drawn, which can cost speed on a slow PC.
+
 Open **F1 → Reset picture filters** and confirm the reset to restore the default picture look and text filter. The picture look changes immediately. The text filter takes effect on restart. Launch overrides, resolution, fullscreen mode and controller bindings stay in place.
 
 If loud sounds crackle, try **F1 → Mix headroom**. Start with 3 dB and raise it to 6, 9 or 12 dB if needed. Higher values make the whole mix quieter so peaks have more room before clipping. The change takes effect on resume and is saved as `mix_headroom_db` in `keys.ini`. Choose 0 dB for original volume. This setting cannot restore distortion in the original recording or prevent stalls.

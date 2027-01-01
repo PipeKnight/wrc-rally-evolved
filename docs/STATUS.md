@@ -15,6 +15,10 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
   minute at most. `speed-65-auto-compiling.patch`, from my TOCA Race Driver 3 port (61414bf) by way of WRC II Extreme. `ps2autoscaletest` needs no game and passes on Linux. **Open:** the limit of 200 slow calls a picture was measured in TOCA Race Driver 3, not here.
 - **A window in the background lets go of the controller.** Whoever held a trigger and switched to another window left the game going on with it. Now the game gets no button and no stick there, and what is still held on the way back counts only after it was
   let go. `speed-66-background-window.patch`, from my engine ps2nr (672bd3e), with its test in `ps2padtest`, which passes on Linux for all three layouts. **Open:** a real window with a real controller.
+- **A page "Display settings" in F1**: full screen, window size, VSync on or off, less input lag, and the pictures a second in a corner. Kept in `keys.ini`; what the launcher or a variable sets wins and locks its line; without a choice nothing changes.
+  `speed-67-display-settings.patch` is Rumble Racing's, fitted to the line "Fast opening" of this menu, `speed-68-window-size-format.patch` Kaido Racer's, unchanged; `speed-69-window-size-game-wide.patch` is new.
+  The window sizes follow the picture: when the game's own option switches to 16:9, a window of one of the offered sizes gets wider, also at the next start; one pulled by hand stays. `ps2displaysettingstest` needs no game; `ps2padtest` passes as before.
+  **Open:** the page in a window of the real game. The start window on Windows opens the wide camera and 16:9 at 1280x720 and with that locks the line for the window size.
 - Esc presses Start and Triangle together. In the first WRC and WRC II Extreme that changed the view after a pause. Not here: from a saved drive, the view after the pause is the same with Start alone and with both, gone on with Esc or with "continue game" in
   the menu. Triangle alone does change it. So the keys stay as they are.
 
