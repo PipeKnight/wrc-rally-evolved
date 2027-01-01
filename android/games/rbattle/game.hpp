@@ -11,7 +11,8 @@ inline constexpr Program programs[] = {
 };
 inline constexpr char tried[] = "SLPM-65897";
 inline constexpr const char *files[] = {"BUILD.DAT", "MOV/MV1/00_OPMOV.PSS", "MOV/MV1/08_TTR02.PSS"};
-inline constexpr std::array<Switch, 0> switches{};
+// Where the game counts the free pixels of the sun: tools/disc.py of the desktop version (LATE_COUNT).
+inline constexpr Switch switches[] = {{"PS2_LATE_COUNT", "747190,747194,22AB34,22AAA0,229BF0,226910,226BF0"}};
 #ifdef ORDERED_RENDERER
 inline constexpr auto drawing = ordered_strip::TourStack;
 #endif

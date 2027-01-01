@@ -1,0 +1,336 @@
+The sun test of Racing Battle: C1 Grand Prix does not wait for the graphics chip
+
+The runtime part of patches/late-sun.patch and patches/late-count.patch of racing-battle-c1-grand-prix (MIT, commit 5651024), on top of
+../../interactive/late-depth.patch. PS2_LATE_COUNT in game.hpp names the addresses. The translation needs the translator's --probes with the same ones,
+see game.env.
+
+New here, as in late-depth.patch: the game gets the share of three pictures ago instead of waiting for the picture before (finish_late_depth_later).
+It is only the brightness of the lens flare. Left out: ee_live.cpp, a phone translates nothing while it runs. PS2_LATE_DEPTH=1 waits as the desktop does, 0 at the read itself.
+
+diff --git a/include/ps2/late_depth.hpp b/include/ps2/late_depth.hpp
+--- a/include/ps2/late_depth.hpp
++++ b/include/ps2/late_depth.hpp
+@@ -1,11 +1,41 @@
+ #pragma once
+ #include <cstdint>
++#include <string>
++#include <vector>
+ 
+ namespace ps2 {
+ 
++struct Cpu;
++
+ // At the start of the one function that looks at the depth values the game reads back into this piece of main memory (the translator's
+ // --late-depth): waits for values still on their way and puts them there. From the first call on, reading them back no longer waits (gs.cpp).
+ // With `step` there are two such places, at address and address + step, read back one after the other; one call takes the values of both.
+ void late_depth(std::uint32_t address, std::uint32_t bytes, std::uint32_t step = 0);
+ 
++// The same for the first two WRC games, which read a row of 32 depth values into the scratchpad, look at one of them at once and store only that:
++// whether it is 0 (SB) or the value itself (SW). PS2_LATE_SUN=PLACE,STORE,X,CODE[,CODE...] (hexadecimal): PLACE is where the row goes, STORE the
++// instruction that stores the answer, X the distance from there to the x that was asked about (-8 is fine), and CODE all the places that touch an
++// answer afterwards, none of them in a delay slot. The read returns at once, and the answer is worked out from the late values before the game goes
++// on at one of the places. The translated code calls probe() at them: the live translator by itself, eerecomp with --probes.
++struct LateSun {
++    std::uint32_t place = 0, store = 0, x = 0;
++    std::vector<std::uint32_t> code;  // STORE and the places; empty without the setting
++    std::string text;                 // the setting: translations made with another one do not fit
++};
++const LateSun &late_sun();
++// probe() at one of the addresses above, with the registers' lower words. False: another address.
++bool late_sun_at(std::uint32_t pc, const Cpu &c);
++
++// The same for Racing Battle: C1 Grand Prix. It copies up to 16 x 16 depth values of 16 bits from the sun's place, fills 512 bytes of main memory with
++// 0xFF, reads the copy back into them, counts how many of the 256 are 1 (nothing drawn there) and stores that share as a float. It does all that at the
++// end of a picture and uses only the share, in the next one. PS2_LATE_COUNT=PLACE,ANSWER,STORE,CODE[,CODE...] (hexadecimal): PLACE holds the address of
++// the 512 bytes, ANSWER is where the share goes, STORE an instruction between the count and the store, with the share in f0, and CODE all the places
++// where the game begins to count, uses the share or gives the 512 bytes back. No address may lie in a delay slot. --probes as above.
++struct LateCount {
++    std::uint32_t place = 0, answer = 0, store = 0;
++    std::vector<std::uint32_t> code;  // empty without the setting
++};
++const LateCount &late_count();
++bool late_count_at(std::uint32_t pc, Cpu &c);
++
+ }
+diff --git a/src/dispatch.cpp b/src/dispatch.cpp
+--- a/src/dispatch.cpp
++++ b/src/dispatch.cpp
+@@ -2,6 +2,7 @@
+ extern "C" { std::uint64_t ps2_ee_interpreted = 0; }
+ #include "interp.hpp"
+ 
++#include "ps2/late_depth.hpp"
+ #include "ps2/ee_live.hpp"
+ #include "ps2/generated.hpp"
+ #include "ps2/os.hpp"
+@@ -439,6 +440,7 @@ void stop(Cpu &c, std::uint32_t pc, const char *what) {
+ }
+ 
+ void probe(Cpu &c, std::uint32_t pc) {
++    if (late_sun_at(pc, c) || late_count_at(pc, c)) return;
+     std::fprintf(stderr, "[probe] 0x%08X a0 %08X a1 %08X a2 %08X a3 %08X ra %08X v0 %08X\n", pc, c.r[4].w[0], c.r[5].w[0], c.r[6].w[0],
+                  c.r[7].w[0], c.r[31].w[0], c.r[2].w[0]);
+ }
+diff --git a/src/gs/gs.cpp b/src/gs/gs.cpp
+--- a/src/gs/gs.cpp
++++ b/src/gs/gs.cpp
+@@ -292,6 +292,7 @@ bool g_transfer_stale = false;
+ 
+ // The drawing thread's part of late depth values (struct LateDepth below).
+ std::atomic<std::uint32_t> g_late_size{0};  // bytes of the read whose values may come late; 0: none
++std::atomic<bool> g_late_count{false};       // PS2_LATE_COUNT: up to 16 x 16 depth values of 16 bits may come late
+ struct LateSource {
+     std::uint64_t buf = 0, pos = 0, reg = 0;
+     bool copied = false;  // graphics memory is copied, its values not yet taken out
+@@ -304,14 +305,14 @@ std::uint32_t g_late_round = 0, g_late_frame = ~0u;  // pictures in which the ga
+ void late_settle(bool old_only = false);
+ std::atomic<std::uint32_t> g_late_answers{0};
+ 
+-// The pages of a depth rectangle, 24 or 32 bits a pixel. Addresses wrap at the end of graphics memory, coordinates at 2048, as in read_pixel(): the
++// The pages of a depth rectangle; `ph` is the height of a page, 32 with 24 or 32 bits a pixel, 64 with 16. Addresses wrap at the end of graphics memory, coordinates at 2048, as in read_pixel(): the
+ // sun is often above the picture, and the game then reads at y = -10. 0: too many.
+-std::uint32_t late_pages(std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h, std::uint32_t *pages) {
++std::uint32_t late_pages(std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h, std::uint32_t ph, std::uint32_t *pages) {
+     if (!w || !h || w > 64 || h > 32) return 0;
+     std::uint32_t n = 0;
+     for (const std::uint32_t py : {y, y + h - 1})
+         for (const std::uint32_t px : {x, x + w - 1}) {
+-            const std::uint32_t at = page_address(bp, bw, px & 0x7FFu, py & 0x7FFu, 64, 32) % kMemorySize;
++            const std::uint32_t at = page_address(bp, bw, px & 0x7FFu, py & 0x7FFu, 64, ph) % kMemorySize;
+             if (at > kMemorySize - 8192) return 0;
+             if (std::find(pages, pages + n, at) == pages + n) pages[n++] = at;
+         }
+@@ -329,9 +330,10 @@ void download_source(const State &s) {
+     const std::uint32_t end = page_address(sbp, sbw, x + w - 1, y + h - 1, pw, ph) + 8192;
+     ++g_transfer_serial;
+     g_transfer_stale = false;
+-    if (const std::uint32_t late = g_late_size.load(); late && ((spsm == PSMZ24 && w * h * 3 == late) || (spsm == PSMZ32 && w * h * 4 == late))) {
++    const bool counted = g_late_count.load() && (spsm == PSMZ16 || spsm == PSMZ16S) && w <= 16 && h <= 16;
++    if (const std::uint32_t late = g_late_size.load(); counted || (late && ((spsm == PSMZ24 && w * h * 3 == late) || (spsm == PSMZ32 && w * h * 4 == late)))) {
+         std::uint32_t pages[gpu::kLatePages];
+-        if (const std::uint32_t n = late_pages(sbp, sbw, x, y, w, h, pages)) {
++        if (const std::uint32_t n = late_pages(sbp, sbw, x, y, w, h, ph, pages)) {
+             const std::uint32_t slot = (g_late_last + 1) % gpu::kLateSlots;
+             if (g_late_sources[slot].copied || (g_late_sources[g_late_last].copied && !g_late_sources[g_late_last].claimed)) late_settle();
+             gpu::late_copy(slot, pages, n);
+@@ -1629,11 +1631,25 @@ struct LateDepth {
+     std::uint32_t at = 0;       // the place that `open` is about
+     bool open = false;          // the transfer that began in a place goes on
+     bool test = false;
++    bool sun = false;           // PS2_LATE_SUN: `home` lies in the scratchpad and only the answer is stored, at `answer`
++    std::uint32_t answer = 0;
++    bool raw = false;           // the value itself, not whether it is 0
++    bool count = false;         // PS2_LATE_COUNT: `size` is that of the read under way, `answer` gets the share of ones
++    bool early = false;         // the values came (for a saved state) while the game was still counting: `share` replaces what it found
++    float share = 0;
+     alignas(16) std::uint8_t bytes[2][0x200];
+ } g_late;
+ 
+ bool take_late(std::uint8_t *data, std::uint32_t offset, std::uint32_t bytes) {
+-    if (!offset && (data == g_late.home || (g_late.step && data == g_late.home + g_late.step))) {
++    if (g_late.count && !offset && data == g_late.home) {  // the size changes at the edge of the picture
++        finish_late_depth();
++        g_late.early = false;
++        const std::uint64_t size = g_shadow_download.active ? g_shadow_download.qwords * 16 : 0;
++        const bool fits = size && size <= sizeof g_late.bytes[0] && g_shadow_download.w <= 16 && g_shadow_download.h <= 16 && bits_per_pixel(g_shadow_download.psm) == 16;
++        g_late.size = fits ? static_cast<std::uint32_t>(size) : 0;
++        g_late.at = 0;
++        g_late.open = fits;
++    } else if (!offset && (data == g_late.home || (g_late.step && data == g_late.home + g_late.step))) {
+         const std::uint32_t place = data == g_late.home ? 0 : 1, other = g_late.taken[1 - place];
+         if (g_late.taken[place] || (other && other < g_late.size)) finish_late_depth();
+         g_late.at = place;
+@@ -1664,7 +1680,30 @@ bool finish_late_depth() {
+         }
+     for (std::uint32_t now = g_downloads.load(); now - seen < posts; now = g_downloads.load()) queue::wait(g_downloads, now, queue::Wait::Download);
+     for (int place = 0; place < 2; ++place) {
+-        if (g_late.taken[place]) std::memcpy(g_late.home + place * g_late.step, g_late.bytes[place], g_late.taken[place]);
++        if (g_late.count && g_late.taken[place] && g_late.taken[place] == g_late.size) {
++            std::memcpy(g_late.home, g_late.bytes[place], g_late.size);
++            std::uint32_t ones = 0;
++            for (std::uint32_t i = 0; i < 256; ++i) {  // all of them, as the game does: beyond a smaller read lies its 0xFF
++                std::uint16_t v;
++                std::memcpy(&v, g_late.home + i * 2, 2);
++                ones += v == 1;
++            }
++            g_late.share = static_cast<float>(ones) / 256.0f;
++            if (g_late.answer) std::memcpy(g_ram + g_late.answer, &g_late.share, 4);
++            else g_late.early = true;
++            g_late.answer = 0;
++        } else if (g_late.sun && g_late.taken[place] == g_late.size) {  // the row itself was looked at only once, for the answer
++            if (g_late.answer) {
++                std::uint32_t x, value;
++                std::memcpy(&x, g_ram + (g_late.answer + late_sun().x), 4);
++                std::memcpy(&value, g_late.bytes[place] + (x & 31u) * 4, 4);
++                if (g_late.raw) std::memcpy(g_ram + g_late.answer, &value, 4);
++                else g_ram[g_late.answer] = value != 0;
++            }
++            g_late.answer = 0;
++        } else if (g_late.taken[place]) {
++            std::memcpy(g_late.home + place * g_late.step, g_late.bytes[place], g_late.taken[place]);
++        }
+         g_late.taken[place] = 0;
+     }
+     return true;
+@@ -1683,7 +1722,19 @@ void finish_late_depth_later() {
+     if (!g_late.taken[0] && !g_late.taken[1]) return;
+     for (std::uint32_t now = g_late_answers.load(); now != asked; now = g_late_answers.load()) queue::wait(g_late_answers, now, queue::Wait::Download);
+     for (int place = 0; place < 2; ++place) {
+-        if (g_late.taken[place]) std::memcpy(g_late.home + place * g_late.step, g_late.bytes[place], g_late.size);
++        if (g_late.taken[place] && g_late.count) {  // `bytes` holds zeros behind a smaller read, the game its 0xFF: neither is a 1
++            std::uint32_t ones = 0;
++            for (std::uint32_t i = 0; i < 256; ++i) {
++                std::uint16_t v;
++                std::memcpy(&v, g_late.bytes[place] + i * 2, 2);
++                ones += v == 1;
++            }
++            g_late.share = static_cast<float>(ones) / 256.0f;
++            if (g_late.answer) std::memcpy(g_ram + g_late.answer, &g_late.share, 4);
++            g_late.answer = 0;
++        } else if (g_late.taken[place]) {
++            std::memcpy(g_late.home + place * g_late.step, g_late.bytes[place], g_late.size);
++        }
+         g_late.taken[place] = 0;
+     }
+     ++asked;
+@@ -1719,7 +1770,13 @@ void late_settle(bool old_only) {
+         }
+         l.copied = false;
+         if (!gpu::late_fetch(slot, g_memory)) std::fprintf(stderr, "[late-depth] the copy of graphics memory did not arrive\n");
+-        if (l.claimed) trip::decode_rect(l.buf, l.pos, l.reg, g_late.bytes[l.place], g_late.size);  // otherwise nobody read it
++        if (!l.claimed) continue;  // nobody read it
++        std::uint32_t bytes = g_late.size;
++        if (g_late_count.load()) {  // the last quadword can be part-filled
++            std::memset(g_late.bytes[l.place], 0, sizeof g_late.bytes[0]);
++            bytes = std::min<std::uint32_t>(sizeof g_late.bytes[0], (static_cast<std::uint32_t>(l.reg) & 0xFFFu) * (static_cast<std::uint32_t>(l.reg >> 32) & 0xFFFu) * 2);
++        }
++        trip::decode_rect(l.buf, l.pos, l.reg, g_late.bytes[l.place], bytes);
+     }
+ }
+ }  // namespace
+@@ -2500,6 +2557,125 @@ void state(ps2::state::Stream &s) {
+ 
+ }
+ 
++const ps2::LateSun &ps2::late_sun() {
++    static const LateSun sun = [] {
++        LateSun s;
++        const char *v = std::getenv("PS2_LATE_SUN");
++        if (!v || !*v) return s;
++        std::vector<std::uint32_t> n;
++        const char *at = v;
++        for (char *end = nullptr; *at; at = *end == ',' ? end + 1 : end) {
++            const long long value = std::strtoll(at, &end, 16);
++            if (end == at || (*end && *end != ',')) break;
++            n.push_back(static_cast<std::uint32_t>(value));
++            if (!*end) at = end;
++        }
++        if (*at || n.size() < 4 || n[0] < 0x70000000u || n[0] > 0x70004000u - 128u || n[0] % 16) {
++            std::fprintf(stderr, "[late-depth] PS2_LATE_SUN wants place,store,x,code[,code...]: not used\n");
++            return s;
++        }
++        s.place = n[0];
++        s.store = n[1];
++        s.x = n[2];
++        s.code.assign(n.begin() + 3, n.end());
++        s.code.push_back(s.store);
++        s.text = v;
++        return s;
++    }();
++    return sun;
++}
++
++bool ps2::late_sun_at(std::uint32_t pc, const Cpu &c) {
++    const LateSun &sun = late_sun();
++    if (std::find(sun.code.begin(), sun.code.end(), pc) == sun.code.end()) return false;
++    if (pc == sun.store) {
++        if (gs::g_late.sun && gs::g_late.taken[0] == gs::g_late.size) {
++            std::uint32_t insn;
++            std::memcpy(&insn, g_ram + (pc & (kRamSize - 1)), 4);
++            const std::uint32_t to = (c.r[insn >> 21 & 31u].w[0] + static_cast<std::uint32_t>(static_cast<std::int16_t>(insn))) & 0x1FFFFFFFu, op = insn >> 26;
++            const bool fits = (op == 40 || (op == 43 && to % 4 == 0)) && to < kRamSize - 4 && to + sun.x < kRamSize - 4;
++            if (!fits) std::fprintf(stderr, "[late-depth] PS2_LATE_SUN: no answer is stored at 0x%08X\n", pc);
++            gs::g_late.answer = fits ? to : 0;
++            gs::g_late.raw = op == 43;
++        }
++        return true;
++    }
++    if (gs::g_late.home) {
++        gs::finish_late_depth();
++        return true;
++    }
++    static const bool off = [] {
++        const char *v = std::getenv("PS2_LATE_DEPTH");
++        gs::g_late.test = v && std::strcmp(v, "test") == 0;
++        return v && std::strcmp(v, "0") == 0;
++    }();
++    if (off || !gs::queue::active()) return true;
++    gs::g_late.size = 128;
++    gs::g_late.sun = true;
++    gs::g_late.home = g_spr + (sun.place & 0x3FFFu);
++#ifdef PS2_GPU
++    gs::g_late_size = 128;
++#endif
++    return true;
++}
++
++const ps2::LateCount &ps2::late_count() {
++    static const LateCount count = [] {
++        LateCount k;
++        const char *v = std::getenv("PS2_LATE_COUNT");
++        if (!v || !*v) return k;
++        std::vector<std::uint32_t> n;
++        const char *at = v;
++        for (char *end = nullptr; *at; at = *end == ',' ? end + 1 : end) {
++            const unsigned long value = std::strtoul(at, &end, 16);
++            if (end == at || (*end && *end != ',')) break;
++            n.push_back(static_cast<std::uint32_t>(value));
++        }
++        if (*at || n.size() < 4 || std::any_of(n.begin(), n.end(), [](std::uint32_t a) { return !a || a % 4 || a > kRamSize - 4; })) {
++            std::fprintf(stderr, "[late-depth] PS2_LATE_COUNT wants place,answer,store,code[,code...]: not used\n");
++            return k;
++        }
++        k.place = n[0];
++        k.answer = n[1];
++        k.store = n[2];
++        k.code.assign(n.begin() + 3, n.end());
++        return k;
++    }();
++    return count;
++}
++
++bool ps2::late_count_at(std::uint32_t pc, Cpu &c) {
++    const LateCount &k = late_count();
++    if (k.code.empty()) return false;
++    if (pc == k.store) {
++        if (!gs::g_late.count) return true;
++        if (gs::g_late.taken[0] && gs::g_late.taken[0] == gs::g_late.size) gs::g_late.answer = k.answer;
++        else if (gs::g_late.early) std::memcpy(&c.f[0], &gs::g_late.share, 4);
++        gs::g_late.early = false;
++        return true;
++    }
++    if (std::find(k.code.begin(), k.code.end(), pc) == k.code.end()) return false;
++    static const bool later = [] { const char *v = std::getenv("PS2_LATE_DEPTH"); return !v || !std::strcmp(v, "later"); }();
++    if (later && gs::g_late.count) gs::finish_late_depth_later();
++    else gs::finish_late_depth();
++    gs::g_late.early = false;
++    static const bool off = [] {
++        const char *v = std::getenv("PS2_LATE_DEPTH");
++        gs::g_late.test = v && std::strcmp(v, "test") == 0;
++        return v && std::strcmp(v, "0") == 0;
++    }();
++    if (off || !gs::queue::active()) return true;
++    std::uint32_t at;
++    std::memcpy(&at, g_ram + k.place, 4);
++    at &= 0x1FFFFFFFu;
++    gs::g_late.count = true;
++    gs::g_late.home = at && at % 16 == 0 && at <= kRamSize - 512 ? g_ram + at : nullptr;
++#ifdef PS2_GPU
++    gs::g_late_count = true;
++#endif
++    return true;
++}
++
+ void ps2::late_depth(std::uint32_t address, std::uint32_t bytes, std::uint32_t step) {
+     if (gs::g_late.home) {
+         static const bool later = [] { const char *v = std::getenv("PS2_LATE_DEPTH"); return !v || !std::strcmp(v, "later"); }();
