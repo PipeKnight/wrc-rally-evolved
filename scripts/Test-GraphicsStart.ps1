@@ -96,5 +96,7 @@ else { Assert ($text -match 'the old shader compiler can need minutes') 'and say
 
 $text = Start-Graphics 'refused' 120 @{}
 Assert ($text -match 'graphics start: (no card|ready)') 'a normal start without a graphics card ends with an answer'
+# A window whose pictures the helper thread shows (3x and more), with a message to it before each one.
+Invoke-Tool "$tools\python\python.exe" -B (Join-Path $PSScriptRoot 'Test-HelperWait.py') $backend $build
 Write-Host 'PASS'
 exit 0

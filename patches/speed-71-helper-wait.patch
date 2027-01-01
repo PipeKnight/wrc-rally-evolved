@@ -1,0 +1,233 @@
+The drawing helpers wait without standing in each other's way
+
+The submit thread hands the drawing commands to the graphics library and shows the picture. On Windows showing a picture can send the window a message,
+and the sender waits for the answer. The window belongs to the drawing thread, and that one was waiting for the submit thread: both would have waited
+for ever. The drawing thread now answers such messages while it waits. Keys, the mouse and closing the window stay in the queue.
+
+The drawing thread also waited for the tile helper in a loop that kept its core busy. It sleeps now, and the core is free for the helper.
+
+The submit thread has its name in the crash report.
+
+Both helpers are still off on Windows unless PS2_TILE_THREAD=1 and PS2_GPU_SUBMIT_THREAD=1 turn them on: they have not run there with Direct3D 12.
+
+For tests: PS2_TEST_PRESENT_MESSAGE=1 sends the window a message before each picture (with the old wait the game stands still, under Wine too),
+PS2_TEST_SUBMIT_DELAY=<microseconds> starts the submit thread's jobs late, PS2_TEST_LOSE_DEVICE=<n> takes the graphics card away.
+
+Test: ps2tilelisttest.
+
+diff --git a/runtime/include/ps2/crash.hpp b/runtime/include/ps2/crash.hpp
+index e378f51..737c3bb 100644
+--- a/runtime/include/ps2/crash.hpp
++++ b/runtime/include/ps2/crash.hpp
+@@ -10,7 +10,7 @@
+ namespace ps2::crash {
+ 
+ // The threads of the program, named where each one starts. The names are what the crash lines and a debugger show.
+-enum class Thread : std::uint8_t { Main, Game, VectorUnit, Gpu, Sound, LiveEe, LiveVu, Log, Watchdog, Tiles, Count };
++enum class Thread : std::uint8_t { Main, Game, VectorUnit, Gpu, Sound, LiveEe, LiveVu, Log, Watchdog, Tiles, Submit, Count };
+ 
+ // Names the calling thread (kept for the crash report, and given to the system for debuggers and profilers) and, when the crash report
+ // is installed, gives it what a crash needs on its own thread (a second stack for a stack overflow).
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+index 4b7a00e..d0f6955 100644
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -6,6 +6,7 @@
+ #include "decode_index.hpp"
+ #include "tiles.hpp"
+ #include "ps2/first_present.hpp"
++#include "ps2/crash.hpp"
+ #include "ps2/hitch.hpp"
+ #include "slow_uploads.hpp"
+ #include "ps2/os.hpp"
+@@ -500,6 +501,9 @@ struct State {
+     bool busy = false;
+     Job job;
+     std::atomic<std::uint64_t> ns{0}, jobs{0};  // the thread's time in jobs, for PS2_GPU_WGPU_TIME
++#ifdef _WIN32
++    void *done = nullptr;  // an event, set while no job runs (wait_done)
++#endif
+ };
+ State *g_state = nullptr;  // made at the first hand-over and never freed (a detached thread may still wait on it at exit)
+ void drain();
+@@ -3706,6 +3710,10 @@ bool later(WGPUBuffer to, std::uint64_t offset, const void *from, std::uint64_t
+ }  // namespace host_uploads
+ 
+ namespace post {
++#ifdef _WIN32
++void test_message();
++#endif
++
+ // The calls submit() makes after recording, in the same order (upload_data, the parameter records, finish, submit, the timestamps' map,
+ // the poll; then present()'s present and releases).
+ void run(Job &j) {
+@@ -3746,6 +3754,9 @@ void run(Job &j) {
+     }
+     wgpuDevicePoll(g_device, false, nullptr);
+     if (j.view) {
++#ifdef _WIN32
++        test_message();
++#endif
+         if (wgpuSurfacePresent(g_surface) == WGPUStatus_Success) ps2::startup::presented("WebGPU");
+         wgpuTextureViewRelease(j.view);
+         wgpuTextureRelease(j.texture);
+@@ -3765,23 +3776,53 @@ void run(Job &j) {
+ extern "C" __declspec(dllimport) void *__stdcall GetModuleHandleW(const wchar_t *name);
+ extern "C" __declspec(dllimport) void *__stdcall GetCurrentThread();
+ extern "C" __declspec(dllimport) void *__stdcall GetProcAddress(void *module, const char *name);
++extern "C" __declspec(dllimport) void *__stdcall CreateEventW(void *security, int manual, int set, const wchar_t *name);
++extern "C" __declspec(dllimport) int __stdcall SetEvent(void *event);
++extern "C" __declspec(dllimport) int __stdcall ResetEvent(void *event);
++extern "C" __declspec(dllimport) unsigned long __stdcall MsgWaitForMultipleObjectsEx(unsigned long count, void *const *objects, unsigned long ms, unsigned long wake, unsigned long flags);
++extern "C" __declspec(dllimport) int __stdcall PeekMessageW(void *message, void *window, unsigned first, unsigned last, unsigned remove);
++extern "C" __declspec(dllimport) std::intptr_t __stdcall SendMessageW(void *window, unsigned message, std::uintptr_t w, std::intptr_t l);
++void *g_window = nullptr;  // the window of the surface (attach_surface)
++
++// A present on this thread can make the system or the driver send the window a message, and SendMessage returns only when the window's thread has
++// answered. That thread is the one that waits in drain(): a plain wait there would never end. So it answers sent messages while it waits.
++// Posted messages (keys, the mouse, closing) stay in the queue for SDL.
++void wait_done() {
++    alignas(8) unsigned char message[64];  // a MSG, 48 bytes
++    constexpr unsigned long kSent = 0x0040;  // QS_SENDMESSAGE; the 4 below: MWMO_INPUTAVAILABLE, also for a message that is there already
++    if (MsgWaitForMultipleObjectsEx(1, &g_state->done, 0xFFFFFFFFul, kSent, 4) == 1) PeekMessageW(message, nullptr, 0, 0, kSent << 16);  // PM_NOREMOVE | PM_QS_SENDMESSAGE
++}
++
++// PS2_TEST_PRESENT_MESSAGE=1 sends the window such a message before every present (a test aid).
++void test_message() {
++    static const bool on = ps2::os::env("PS2_TEST_PRESENT_MESSAGE") == "1";
++    if (on && g_window) SendMessageW(g_window, 0, 0, 0);  // WM_NULL
++}
+ #endif
++
++// PS2_TEST_SUBMIT_DELAY=<microseconds> makes this thread start its jobs late, each by another time up to that many (a test aid: the pictures must not change).
++void test_delay() {
++    static const unsigned most = static_cast<unsigned>(std::max(0, std::atoi(ps2::os::env("PS2_TEST_SUBMIT_DELAY").c_str())));
++    static unsigned seed = 1;
++    if (!most) return;
++    seed = seed * 1103515245u + 12345u;
++    std::this_thread::sleep_for(std::chrono::microseconds((seed >> 16) % (most + 1)));
++}
++
+ void loop() {
+-#ifdef _WIN32  // the name shows in profilers and speedcheck (SetThreadDescription, Windows 10 1607 on, looked up so older systems still start)
+-    using SetDescription = long(__stdcall *)(void *, const wchar_t *);
+-    if (void *kernel = GetModuleHandleW(L"kernel32.dll"))
+-        if (const auto set = reinterpret_cast<SetDescription>(GetProcAddress(kernel, "SetThreadDescription"))) set(GetCurrentThread(), L"ps2 submit");
+-#elif defined(__linux__)
+-    pthread_setname_np(pthread_self(), "ps2 submit");
+-#endif
++    ps2::crash::enter_thread(ps2::crash::Thread::Submit);  // its name for profilers and the crash report
+     std::unique_lock<std::mutex> lock(g_state->mutex);
+     for (;;) {
+         g_state->cv.wait(lock, [] { return g_state->busy; });
+         lock.unlock();
++        test_delay();
+         run(g_state->job);
+         lock.lock();
+         g_state->busy = false;
+         g_state->cv.notify_all();
++#ifdef _WIN32
++        SetEvent(g_state->done);
++#endif
+     }
+ }
+ 
+@@ -3790,13 +3831,24 @@ void drain() {
+     std::unique_lock<std::mutex> lock(g_state->mutex);
+     if (!g_state->busy) return;
+     wt::Scope s(wt::kDrain);
++#ifdef _WIN32
++    while (g_state->busy) {
++        lock.unlock();
++        wait_done();
++        lock.lock();
++    }
++#else
+     g_state->cv.wait(lock, [] { return !g_state->busy; });
++#endif
+ }
+ 
+ // The job to fill: the last one is done, the thread exists.
+ Job &slot() {
+     if (!g_state) {
+         g_state = new State;
++#ifdef _WIN32
++        g_state->done = CreateEventW(nullptr, 1, 0, nullptr);
++#endif
+         std::thread(loop).detach();
+         std::atexit([] { drain(); });  // the last picture is submitted before the library is torn down
+     }
+@@ -3807,6 +3859,9 @@ Job &slot() {
+ void go() {
+     std::lock_guard<std::mutex> lock(g_state->mutex);
+     g_state->busy = true;
++#ifdef _WIN32
++    ResetEvent(g_state->done);
++#endif
+     g_state->cv.notify_all();
+ }
+ }  // namespace post
+@@ -4141,6 +4196,9 @@ void submit(WGPUTextureView present_view = nullptr, ReadbackCopy *copy) {
+         write_blit();
+         return;
+     }
++    // PS2_TEST_LOSE_DEVICE=N takes the graphics card away at the N-th hand-over, while the submit thread may still be at work (a test aid).
++    static long until_lost = std::atol(ps2::os::env("PS2_TEST_LOSE_DEVICE").c_str());
++    if (until_lost > 0 && --until_lost == 0) wgpuDeviceDestroy(g_device);
+     post::drain();  // the last hand-over is submitted (and its picture presented) before anything of this one reaches the queue
+     host_uploads::send();
+     finish_tiles(true);  // the helper's lists go into the arena before it is measured, copied or uploaded
+@@ -6846,6 +6904,7 @@ bool attach_surface(const SurfaceTarget &target) {
+     if (target.kind != SurfaceTarget::Win32) return false;
+     hwnd.hinstance = target.display;
+     hwnd.hwnd = target.surface;
++    post::g_window = target.surface;
+     sd.nextInChain = &hwnd.chain;
+ #elif defined(__APPLE__)
+     if (target.kind != SurfaceTarget::Metal || !target.surface) return false;
+diff --git a/runtime/src/gs/gpu/tiles.cpp b/runtime/src/gs/gpu/tiles.cpp
+index 37e0a9e..e43bf40 100644
+--- a/runtime/src/gs/gpu/tiles.cpp
++++ b/runtime/src/gs/gpu/tiles.cpp
+@@ -554,6 +554,7 @@ struct Shared {
+     std::thread *thread = nullptr;  // never joined or destroyed: a running thread's destructor at exit would end the program
+     std::thread::id owner;          // the thread that starts and places the jobs (the window thread)
+     int stream_spin_us = 0;  // PS2_TILE_STREAM_SPIN: microseconds the helper looks for an open batch's next shapes before it sleeps (wait_for_shapes). On the God of War ship 0 drew as fast as 50 or 200 (6.05 against 6.0 ms) and spent 2.6 instead of 4.5 ms of the helper's processor a frame
++    std::atomic<std::uint32_t> waiting{0};  // the window thread sleeps until its job is done (next_finished)
+     int spin_us = 0;  // PS2_TILE_SPIN: microseconds the idle helper spins before it sleeps. 0, 50 and 300 drew at the same speed on the Ryzen PC (2026-11-11); 300 cost 1.3 ms of processor a frame
+     bool cores = false;
+ };
+@@ -695,7 +696,8 @@ void helper_main(Shared *s) {
+         if (job->claim.compare_exchange_strong(expect, kTaken, std::memory_order_acq_rel)) {
+             run_job(s, job);
+             s->tail.store(at + 1, std::memory_order_release);
+-            job->done.store(1, std::memory_order_release);
++            job->done.store(1);  // sequentially consistent, like next_finished's store and check: one of the two sees the other
++            if (s->waiting.load()) futex_wake(job->done);
+         } else {
+             s->tail.store(at + 1, std::memory_order_release);
+         }
+@@ -925,7 +927,10 @@ Job *next_finished(bool wait) {
+                     s.bell.fetch_add(1);
+                     futex_wake(s.bell);
+                 }
+-                std::this_thread::yield();
++                // Asleep the core is free for the helper. Giving way in a loop kept it busy, and Windows gives way only to threads of the same core.
++                s.waiting.store(1);
++                if (!job->done.load()) futex_wait(job->done, 0);
++                s.waiting.store(0);
+             }
+         }
+         if (log_on()) {
+diff --git a/runtime/src/system.cpp b/runtime/src/system.cpp
+index 22cd424..a926c70 100644
+--- a/runtime/src/system.cpp
++++ b/runtime/src/system.cpp
+@@ -1612,6 +1612,7 @@ constexpr ThreadInfo kThreads[] = {
+     {"log copy", "ps2 log", "tee"},
+     {"watchdog", "ps2 watchdog", "watchdog"},
+     {"drawing helper (tiles)", "ps2 tiles", "tiles"},
++    {"drawing helper (submit)", "ps2 submit", "submit"},
+ };
+ static_assert(sizeof kThreads / sizeof kThreads[0] == static_cast<std::size_t>(Thread::Count));
+ 
