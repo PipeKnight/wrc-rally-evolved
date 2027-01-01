@@ -11,6 +11,8 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
 
 - **A slow computer no longer loses the first-stage step to a time limit.** `Warm-Stage.py` ended it after an hour in all, or after ten minutes without a new file or log line. Now only an hour without one ends it, and ten minutes once the unseen game has played
   to its end, because a display driver can hang there and the run is checked once more then. Found in Tourist Trophy. Tried with a made-up game (`scripts/test_warm_stage.py`). **Open:** a setup on a computer that really is this slow.
+- Esc presses Start and Triangle together. In the first WRC and WRC II Extreme that changed the view after a pause. Not here: from a saved drive, the view after the pause is the same with Start alone and with both, gone on with Esc or with "continue game" in
+  the menu. Triangle alone does change it. So the keys stay as they are.
 
 ## 1 January 2027 · Version 1.0.4, published (from `d76b982`)
 
