@@ -1,5 +1,8 @@
 # Auditing a TOCA race on Android
 
+The TEST app also plays touches for tests of the buttons: put `hands.txt` into its external files folder. Each new text that ends with a line `end` is played once.
+`fingers MS X,Y [X,Y]` holds one or two fingers on the screen, `tilt MS DEGREES` gives the game that angle in place of the sensor's. `adb shell input` knows one finger only.
+
 Use [build.py](build.py) to wrap the exact candidate. Keep the candidate and TEST
 APK hashes, the installed APK hash and the common `libdriver.so` hash with each run.
 Use a private working directory. Keep all discs, cards, states, traces, reports

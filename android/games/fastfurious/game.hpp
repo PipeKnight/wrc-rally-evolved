@@ -15,8 +15,8 @@ inline constexpr Program programs[] = {
 };
 inline constexpr char tried[] = "SLUS-21449";
 inline constexpr const char *files[] = {"ARCHIVE.AR"};
-// It shows one buffer only, as Enthusia does.
-inline constexpr std::array switches{Switch{"PS2_FRAME_DROP_SINGLE", "1"}};
+// It shows one buffer only, as Enthusia does. The chip needs 30 ms and more for a race picture: leave one out as soon as the drawing is late.
+inline constexpr std::array switches{Switch{"PS2_FRAME_DROP_BEHIND", "1"}, Switch{"PS2_FRAME_DROP_SINGLE", "1"}};
 #ifdef ORDERED_RENDERER
 inline constexpr auto drawing = ordered_strip::TourStack;
 #endif
