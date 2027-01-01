@@ -27,6 +27,8 @@ class StageTests(unittest.TestCase):
         self.args = SimpleNamespace(cache=self.root, serial="SCES-53247", version="2.00",
                                     compiler="cc", disc="disc", progress=True,
                                     runner=self.root / "backend/build/native-game/ps2run")
+        self.args.runner.parent.mkdir(parents=True)
+        self.args.runner.write_bytes(b"runner")
 
     def simulate(self, command, work, env, log, progress):
         self.assertEqual(env["PS2_THREADS"], "0")

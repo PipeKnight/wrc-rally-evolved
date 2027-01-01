@@ -24,6 +24,8 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
   `speed-67-display-settings.patch` is Rumble Racing's, fitted to the line "Fast opening" of this menu, `speed-68-window-size-format.patch` Kaido Racer's, unchanged; `speed-69-window-size-game-wide.patch` is new.
   The window sizes follow the picture: when the game's own option switches to 16:9, a window of one of the offered sizes gets wider, also at the next start; one pulled by hand stays. `ps2displaysettingstest` needs no game; `ps2padtest` passes as before.
   **Open:** the page in a window of the real game. The start window on Windows opens the wide camera and 16:9 at 1280x720 and with that locks the line for the window size.
+- **No start repeats a preparation that did not finish.** `Warm-Stage.py` and `Warm-Card.py` ran again before every start of the EXE or AppImage when they had failed or had been closed, the first one for many minutes. Now the attempt is noted before it begins, the game starts, and only a
+  new setup or a new version tries again. RecompLauncher skips both steps, so its players never had this. Found in Tokyo Xtreme Racer Zero, and `scripts/test_one_attempt.py` comes from there; the scripts of 1.0.4 fail it three times. WRC 3 and WRC 4 do not have the fault.
 - Esc presses Start and Triangle together. In the first WRC and WRC II Extreme that changed the view after a pause. Not here: from a saved drive, the view after the pause is the same with Start alone and with both, gone on with Esc or with "continue game" in
   the menu. Triangle alone does change it. So the keys stay as they are.
 

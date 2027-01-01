@@ -13,7 +13,6 @@ import tempfile
 from pathlib import Path
 
 LIMIT = 600  # seconds, for all resolutions with an old shader compiler on a slow computer
-TRIES = 3  # failures after which a normal start does not wait for this any more
 SOFTWARE = ("soft", "software", "cpu")
 
 
@@ -89,26 +88,19 @@ def main():
         return 0
     marker = args.cache / ".easy-setup-card"
     done = state(args.revision, args.runner)
-    failures = 0
     try:
         # A start that comes right after must not wait for this each time. A setup does it again, because a new driver has an empty cache.
-        # After a failure it is not done: the next starts try again, but not for ever.
-        before = marker.read_text(encoding="ascii") if marker.is_file() else ""
-        if before.startswith(done + " failed "):
-            failures = int(before.rpartition(" ")[2])
-        if not args.progress and (before == done or failures >= TRIES):
+        # The attempt is noted before it begins: one that fails or is cut off is not tried again by every start either.
+        if not args.progress and marker.is_file() and marker.read_text(encoding="ascii") == done:
             return 0
+        args.cache.mkdir(parents=True, exist_ok=True)
+        marker.write_text(done, encoding="ascii")
         print(("progress 0.99 " if args.progress else "") + "Preparing the graphics card. This can take a few minutes", flush=True)
         ready = warm([str(args.runner), "--disc", str(args.disc), "--pal" if args.video == "PAL" else "--ntsc"], args.cache, args.compiler, args.version,
                      LIMIT if args.progress else LIMIT // 3)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"Preparing the graphics card: {type(error).__name__}", file=sys.stderr)
         ready = False
-    try:
-        args.cache.mkdir(parents=True, exist_ok=True)
-        marker.write_text(f"{done} failed {failures + 1}" if ready is False else done, encoding="ascii")
-    except OSError as error:
-        print(f"Preparing the graphics card: {type(error).__name__}", file=sys.stderr)
     if ready is None:
         api = {"darwin": "Metal", "win32": "Direct3D 12 or Vulkan"}.get(sys.platform, "Vulkan")
         print(f"No graphics card with {api} could be used. The processor will draw the picture, which is usually too slow to play.", flush=True)

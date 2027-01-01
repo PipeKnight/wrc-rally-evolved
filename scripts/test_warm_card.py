@@ -65,12 +65,12 @@ class WarmCardTests(unittest.TestCase):
         self.assertIn("was not prepared", self.main("--progress"))  # the program is missing
         self.assertEqual(self.code, 1)
         with mock.patch.object(card, "warm", return_value=False) as warm:
-            self.assertIn("was not prepared", self.main())  # the next starts try again
-            self.assertEqual(warm.call_args.args[-1], card.LIMIT // 3)  # and wait less than a setup
-            self.main()
-            self.assertEqual((self.main(), self.code, warm.call_count), ("", 0, card.TRIES - 1))  # but not for ever
-            self.assertIn("progress 0.99", self.main("--progress"))  # a setup always does it
+            self.assertEqual((self.main(), self.code, warm.call_count), ("", 0, 0))  # no start waits for another attempt
+            self.assertIn("progress 0.99", self.main("--progress"))  # a setup always makes one
             self.assertEqual(warm.call_args.args[-1], card.LIMIT)
+            (self.cache / ".easy-setup-card").unlink()
+            self.assertIn("was not prepared", self.main())  # a start of an installation that has had none makes one
+            self.assertEqual(warm.call_args.args[-1], card.LIMIT // 3)  # and waits less than a setup
 
     def test_done_only_once(self):
         for result in (True, None):  # a card, or none that could be prepared

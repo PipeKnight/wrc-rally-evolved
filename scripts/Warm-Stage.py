@@ -228,12 +228,21 @@ def warm(args):
             return
         retry_busy(lambda: marker.unlink(missing_ok=True))
 
+    # One attempt that failed or was cut off must not hold up every start of the game. Only a new setup or another runner tries again.
+    stamp = args.runner.stat()
+    attempt = f"{args.runner} {stamp.st_size} {stamp.st_mtime_ns}"
+    tried = cache / ".first-stage-tried"
+    if not args.progress and tried.is_file() and tried.read_text(encoding="utf-8", errors="replace") == attempt:
+        print("The first stage was not prepared completely last time. The game compiles the rest while it runs. A new setup tries again.", flush=True)
+        return
+    cache.mkdir(parents=True, exist_ok=True)
+    tried.write_text(attempt, encoding="utf-8")
+
     if args.progress:
         print(share() + "Preparing Monte Carlo code caches", flush=True)
     else:
         print("Preparing the first stage. The game window will open after setup. "
               "This may take several minutes.", flush=True)
-    cache.mkdir(parents=True, exist_ok=True)
     log = cache / "easy-setup-warmup.log"
     recovery = cache / ".prefer-vulkan"
     requested = os.environ.get("PS2_GPU_BACKEND")
@@ -343,6 +352,7 @@ def warm(args):
         complete = work / marker.name
         complete.write_text("\n".join(written) + "\n", encoding="ascii")
         retry_busy(lambda: complete.replace(marker))
+        tried.unlink(missing_ok=True)
 
 
 def main():
