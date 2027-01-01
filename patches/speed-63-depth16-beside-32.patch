@@ -1,0 +1,114 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7b31432..e5b0382 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -284,6 +284,9 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
+             target_link_libraries(ps2runtime ${PS2_API} "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework CoreFoundation" "-framework IOKit" "-framework IOSurface" objc)
+         endif()
+     endif()
++    # depth of 16 bits beside a picture of 32 bits (runtime/src/gs/depth_beside.hpp), no game and no runtime needed: ninja ps2depthbesidetest
++    add_executable(ps2depthbesidetest EXCLUDE_FROM_ALL tests/depth_beside.cpp)
++    target_include_directories(ps2depthbesidetest PRIVATE runtime/src)
+     # the GS's mipmapping in the software reference and the draw program, no game data (docs/mipmap.md): ninja ps2mipmaptest
+     if(NOT EMSCRIPTEN)
+         add_executable(ps2mipmaptest EXCLUDE_FROM_ALL tests/mipmap.cpp)
+diff --git a/runtime/src/gs/depth_beside.hpp b/runtime/src/gs/depth_beside.hpp
+new file mode 100644
+index 0000000..d0aa74a
+--- /dev/null
++++ b/runtime/src/gs/depth_beside.hpp
+@@ -0,0 +1,31 @@
++#pragma once
++// Depth of 16 bits beside a picture of 32 or 24 bits (PSMZ16 or PSMZ16S in ZBUF while FRAME has PSMCT32 or PSMCT24).
++// A game can leave ZBUF at such a place by accident: it clears a small area twice as fast by letting the depth write the other half,
++// and then draws over the whole screen without setting ZBUF again. Written as the registers say, that depth runs over the textures
++// behind the area. What a console does with this mix is not known to me; the one game where I met it brings a texture that only makes sense if
++// the depth is not written there. So this is a setting of the game: PS2_DEPTH16_BESIDE_32=0 leaves such depth unwritten, without it nothing changes.
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++
++namespace ps2::gs {
++
++constexpr std::uint64_t kDepthOff = 1ull << 32;      // ZMSK
++constexpr std::uint64_t kDepthOffHere = 1ull << 33;  // no bit of the console's register: ZMSK above was set here and not by the game
++
++// ZBUF as the drawing has to see it, from the last FRAME and ZBUF. What comes out can go in again after the next FRAME, and out of a saved state.
++constexpr std::uint64_t depth_beside(std::uint64_t frame, std::uint64_t zbuf, bool write) {
++    if (write) return zbuf;
++    if (zbuf & kDepthOffHere) zbuf &= ~(kDepthOff | kDepthOffHere);
++    const std::uint32_t colour = (frame >> 24) & 0x3Fu, depth = (zbuf >> 24) & 0xFu;
++    const bool mixed = colour <= 1u && (depth == 2u || depth == 0xAu);
++    return mixed && !(zbuf & kDepthOff) ? zbuf | kDepthOff | kDepthOffHere : zbuf;
++}
++
++inline bool depth16_beside_32() {
++    static const char *const value = std::getenv("PS2_DEPTH16_BESIDE_32");
++    static const bool write = !value || std::strcmp(value, "0") != 0;
++    return write;
++}
++
++}
+diff --git a/runtime/src/gs/gs.cpp b/runtime/src/gs/gs.cpp
+index eddd4e2..4d33228 100644
+--- a/runtime/src/gs/gs.cpp
++++ b/runtime/src/gs/gs.cpp
+@@ -1,5 +1,6 @@
+ #include "ps2/wide.hpp"
+ #include "gs.hpp"
++#include "depth_beside.hpp"
+ 
+ #include "gif.hpp"
+ #include "queue.hpp"
+@@ -964,10 +965,11 @@ void write(std::uint32_t reg, std::uint64_t value) {
+     case 0x4A: case 0x4B: s.ctx[reg - 0x4A].fba = value; break;
+     case 0x4C: case 0x4D:
+         s.ctx[reg - 0x4C].frame = value;
++        s.ctx[reg - 0x4C].zbuf = depth_beside(value, s.ctx[reg - 0x4C].zbuf, depth16_beside_32());
+         // one thread: PATH2 and PATH3 reach the GS here, unread by gif.cpp's scan (as SIGNAL below); PATH1's FRAME is the scan's then
+         if (!queue::active() && !g_path1_drawing) frame_set(trace::g_path, value);
+         break;
+-    case 0x4E: case 0x4F: s.ctx[reg - 0x4E].zbuf = value; break;
++    case 0x4E: case 0x4F: s.ctx[reg - 0x4E].zbuf = depth_beside(s.ctx[reg - 0x4E].frame, value, depth16_beside_32()); break;
+     case 0x50: s.bitbltbuf = value; break;
+     case 0x51: s.trxpos = value; break;
+     case 0x52: s.trxreg = value; break;
+diff --git a/tests/depth_beside.cpp b/tests/depth_beside.cpp
+new file mode 100644
+index 0000000..b9825b5
+--- /dev/null
++++ b/tests/depth_beside.cpp
+@@ -0,0 +1,33 @@
++// runtime/src/gs/depth_beside.hpp: which depth is left unwritten, and that the game's own lock comes back. No game needed: ninja ps2depthbesidetest
++#include <cstdio>
++#include <initializer_list>
++
++#include "gs/depth_beside.hpp"
++
++using ps2::gs::depth_beside;
++
++static int failed = 0;
++static void expect(const char *what, unsigned long long got, unsigned long long want) {
++    if (got == want) return;
++    std::printf("FAIL %s: %llX instead of %llX\n", what, got, want), ++failed;
++}
++
++int main() {
++    const auto frame = [](unsigned long long psm) { return 0x00080040ull | psm << 24; };
++    const auto depth = [](unsigned long long psm, bool off) { return 0x150ull | psm << 24 | (off ? 1ull << 32 : 0); };
++    const auto off = [](unsigned long long z) { return (z >> 32) & 1u; };
++    for (unsigned long long c : {0x00, 0x01, 0x02, 0x0A, 0x30, 0x31, 0x32, 0x3A})
++        for (unsigned long long z : {0x0, 0x1, 0x2, 0xA})
++            for (bool own : {false, true}) {
++                const bool mixed = (c == 0x00 || c == 0x01) && (z == 0x2 || z == 0xA);
++                expect("without the setting", depth_beside(frame(c), depth(z, own), true), depth(z, own));
++                const auto seen = depth_beside(frame(c), depth(z, own), false);
++                expect("lock", off(seen), own || mixed);
++                expect("place and format", seen & 0xFFFFFFFFull, depth(z, own) & 0xFFFFFFFFull);
++                expect("the same FRAME again", depth_beside(frame(c), seen, false), seen);
++                expect("back with a picture of 16 bits", depth_beside(frame(0x02), seen, false), depth(z, own));
++                expect("back with depth of 32 bits", depth_beside(frame(c), depth(0x0, own), false), depth(0x0, own));
++            }
++    std::printf(failed ? "%d failed\n" : "depth beside the picture: all right\n", failed);
++    return failed != 0;
++}

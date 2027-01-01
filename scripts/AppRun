@@ -214,6 +214,8 @@ if [[ $serial == SCES-53247 && -f "$cache/.easy-setup-monte-carlo-v2-$disc_versi
     export PS2_EE_INTERACTIVE="${PS2_EE_INTERACTIVE:-1}"
     if (( headless )); then export PS2_VU_LIVE_DRAIN="${PS2_VU_LIVE_DRAIN:-1}"; fi
 fi
+# the game leaves its depth buffer over the mask of the car's reflection (patches/speed-63-depth16-beside-32.patch)
+export PS2_DEPTH16_BESIDE_32="${PS2_DEPTH16_BESIDE_32:-0}"
 if [[ $serial == SCES-53247 && -z ${PS2_INTERP_RANGE:-} ]]; then
     export PS2_INTERP_RANGE=00257220,00257600
 fi

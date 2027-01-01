@@ -27,7 +27,7 @@ def environment(cache, compiler, version):
     if backend:
         env["PS2_GPU_BACKEND"] = backend
     env.update(PS2_EE_LIVE=str(cache / "ee"), PS2_VU_LIVE=str(cache / "vu"), PS2_EE_CXX=str(compiler), PS2_VU_CXX=str(compiler),
-               PS2_VU_DEFER_XGKICK="1", PS2_EE_LIVE_REPEATED_INTERPRET="1", PS2_LANGUAGE="1",
+               PS2_VU_DEFER_XGKICK="1", PS2_EE_LIVE_REPEATED_INTERPRET="1", PS2_LANGUAGE="1", PS2_DEPTH16_BESIDE_32="0",
                SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy", PS2_NO_SDL_PICTURE="1",  # no window, but the card draws
                PS2_PREWARM_STANDARD="1")  # every resolution now; the game itself builds only the chosen one before its first picture
     if sys.platform == "darwin":

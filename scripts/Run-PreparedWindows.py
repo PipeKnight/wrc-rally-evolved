@@ -276,6 +276,8 @@ def launch(args, disc, backend, identity, slot):
         if args.Headless:
             # Give the last VU batch the same bounded finish as Easy Setup.
             env.setdefault("PS2_VU_LIVE_DRAIN", "1")
+    # the game leaves its depth buffer over the mask of the car's reflection (patches/speed-63-depth16-beside-32.patch)
+    env.setdefault("PS2_DEPTH16_BESIDE_32", "0")
     if identity["serial"] == "SCES-53247" and not env.get("PS2_INTERP_RANGE"):
         env["PS2_INTERP_RANGE"] = "00257220,00257600"
     if not env.get("PS2_LANGUAGE"):
