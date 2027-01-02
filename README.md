@@ -1,5 +1,17 @@
 # WRC: Rally Evolved Recomp
 
+## Changes in v1.0.5
+
+[Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.5)
+
+On Windows at 3x and higher the game could freeze for good. I know of nobody who met it; it is repaired.
+
+The reflection on the car on wet roads no longer flickers.
+
+F1 has a page **Display settings**: full screen, window size, VSync, less input lag and the pictures a second.
+
+No start of the game repeats a preparation that did not finish.
+
 ## Changes in v1.0.4
 
 [Release files](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.4)
