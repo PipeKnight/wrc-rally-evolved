@@ -41,7 +41,7 @@ In the menus, Enter chooses and Esc goes back. This is the standard layout of th
 ### Known limits
 
 - On a slow computer one large step of the setup can still take a few minutes, and the progress stands still for that time.
-- Tried on one Windows 11 PC with an NVIDIA RTX 4070, at 3x: the whole setup from an empty folder (6 minutes), the first half minute of Monte Carlo at a steady 50 pictures a second, quick save and memory card, and three minutes of changing the window without a freeze. Not tried there: the update from an older version, and whole stages.
+- Tried on one Windows 11 PC with an NVIDIA RTX 4070: the whole setup from an empty folder, twice (6 and 19 minutes), the first half minute of Monte Carlo at 1x, 3x and 4x at a steady 50 pictures a second, quick save and memory card, and three minutes of changing the window without a freeze. Not tried there: the update from an older version, and whole stages.
 - Not tried: a Mac, a Steam Deck, AMD and Intel graphics cards, and a controller in a window that goes into the background.
 - The other limits are those of [1.0.4](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.4).
 
