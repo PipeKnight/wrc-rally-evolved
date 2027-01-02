@@ -73,6 +73,9 @@ jobs:
       - name: Test the folders of the patched sources in the PowerShell that players have
         shell: powershell
         run: ./scripts/Test-WindowsUpdate.ps1 -BackendArchive build/ci/backend.zip
+      - name: Test that the setup may run its own scripts with the setting Windows comes with
+        shell: powershell
+        run: ./scripts/Test-ScriptPolicy.ps1 -BackendArchive build/ci/backend.zip
       - name: Set the game up with the finished EXE, marked as downloaded, and a made-up disc
         shell: pwsh
         run: |
