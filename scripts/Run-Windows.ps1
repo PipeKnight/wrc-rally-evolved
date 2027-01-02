@@ -26,6 +26,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Loaded by name, before the first command: otherwise Windows PowerShell looks through the modules of the computer one by one for that command, at every start of the game.
+Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility
 # Limit peak compiler memory on small machines even if Easy Setup runs
 # before the launcher sends the player's display settings.
 if ($RenderScale -in @('low-spec', 'low-spec-single') -or ([Environment]::ProcessorCount -le 2 -and !$PSBoundParameters.ContainsKey('Jobs'))) {

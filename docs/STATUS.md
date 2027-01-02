@@ -4,6 +4,8 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
 
 ## Since 1.0.4, not released yet
 
+- **No Windows start looks through all PowerShell modules.** The script that runs at every start loads the two modules it needs by name, as my engine ps2nr does (f8e0c26).
+  `portable.ps1` is pinned by its checksum here, so the line stands in `Run-Windows.ps1`, which runs first. Measured on one Windows 11 PC with 300 made-up modules and a script of one command: the first start 7.3 s without the line, 1.8 s with it; later ones about the same. `scripts/test_module_names.py` watches the order.
 - **Reflection on the car on wet roads.** It went out for single pictures, and in the others it covered the whole car instead of fading out. The game clears a small map with its depth buffer set beside it, and then draws over the whole
   screen without setting the depth buffer back: that depth ran over the mask of the reflection. `speed-63-depth16-beside-32.patch` leaves 16-bit depth beside a 32-bit picture unwritten, `PS2_DEPTH16_BESIDE_32=1` brings the old way back, `ps2depthbesidetest` tests
   the rule. Checked with every picture on an NVIDIA card, the same program with and without it: 1,100 pictures of Spain have 20 sudden changes instead of 60, and what I saw of the rest is the scene itself; Monte Carlo (8) and Sweden (7) stay the same. What a console does
