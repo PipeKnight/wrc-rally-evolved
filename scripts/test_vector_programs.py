@@ -157,6 +157,11 @@ class VectorPrograms(unittest.TestCase):
                     return vectors.main()
 
             self.assertEqual(step("--built"), 1)  # nothing was taken yet
+            # A folder of 1.0.4 that was closed there: programs and note are in place, the game was never built with them. The note is the checksum
+            # of that version's script, so it does not count here, whatever the folder is called.
+            (game / ".vector-programs").write_text("e99808c6d7222d353f82b3b057181b501556e31d19d9fb85ff83615cb1445a82", encoding="ascii")
+            self.assertEqual(step("--disc", "disc.iso"), 3)
+            (game / ".vector-programs").unlink()
             self.assertEqual([step("--disc", "disc.iso") for _ in range(2)], [3, 3])  # closed after the first
             self.assertEqual([step("--built"), step("--disc", "disc.iso")], [0, 0])
 
