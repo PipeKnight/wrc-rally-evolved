@@ -1,3 +1,4 @@
+- **Windows: the setup ends well on every PC.** On a PC with the setting for PowerShell scripts that Windows comes with, the setup stopped with "VectorPrograms.ps1 cannot be loaded because running scripts is disabled on this system", and a second try stopped there too. A game started in spite of that ran without its prepared vector programs and compiled them during the races, which stutters. From the code, all versions since 0.2.27 have this fault, and I noticed it only now. If you changed that Windows setting because of it, you can set it back. I am sorry for the trouble.
 - **Windows: a possible freeze at 3x and higher.** With **Internal resolution** set to 3x or more, the game could stop for good: the picture stands still and the window no longer answers. I know of nobody who met it, and I could only bring it about with a test made for it. It was possible in 1.0.4, and with this version the same test runs through. If your game ever froze like that, please tell me whether it still does.
 - **The reflection on the car on wet roads is steady.** It went out for single pictures, and sometimes it covered the whole car.
 - **F1 has a page "Display settings".** Full screen, window size, VSync, less input lag and the pictures a second in a corner, all while you play. What you set in RecompLauncher or the start window still wins, and its line is then locked.
@@ -7,6 +8,7 @@
 - **Windows: a quicker start on some PCs.** With many PowerShell modules installed, Windows could look through all of them before the game started, for several seconds or longer.
 - **A setup that was closed at the wrong moment catches up.** If it was closed while it built the game for the second time, at 60 to 74 %, the game stayed without its prepared vector programs and compiled them during the races, which stutters. It was so in all versions since 0.2.27. This update also repairs such an installation.
 - **Slow computers get more time for the setup.** One step was ended after an hour, even if it was still working.
+- **Mac: the setup's last two steps work with Apple's own Python.** They should have ended with an error there. I found it in the code and have no Mac to try it on.
 
 ### Start here
 
@@ -39,7 +41,7 @@ In the menus, Enter chooses and Esc goes back. This is the standard layout of th
 ### Known limits
 
 - On a slow computer one large step of the setup can still take a few minutes, and the progress stands still for that time.
-- Not tried: the game on a real Windows PC with this version. The repair of the freeze was tried there with a made-up program.
+- Tried on one Windows 11 PC with an NVIDIA RTX 4070, at 3x: the whole setup from an empty folder (6 minutes), the first half minute of Monte Carlo at a steady 50 pictures a second, quick save and memory card, and three minutes of changing the window without a freeze. Not tried there: the update from an older version, and whole stages.
 - Not tried: a Mac, a Steam Deck, AMD and Intel graphics cards, and a controller in a window that goes into the background.
 - The other limits are those of [1.0.4](https://github.com/PipeKnight/wrc-rally-evolved/releases/tag/v1.0.4).
 
