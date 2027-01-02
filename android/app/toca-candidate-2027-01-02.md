@@ -32,6 +32,6 @@ Guest cycles and memory are equal in all of them. The rule of 1.1.0 showed no wr
 
 **Not closed:** the first light picture right after a race can still be left out, because the choice falls before the game draws it.
 
-## Still to do on the phone
+## On the phone
 
-20 minutes of a race with the clock, in both games. Races with all four discs, the touch controls, the update from 1.1.0 and the comparison with it are done: see [the notes of 2 January](phone-2027-01-02.md).
+Nothing. 20 minutes of a race with the clock, races with all four discs, the touch controls, the update from 1.1.0 and the comparison with it are done: see [the notes of 2 January](phone-2027-01-02.md).
