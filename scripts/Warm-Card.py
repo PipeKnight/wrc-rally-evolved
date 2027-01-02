@@ -12,6 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+KEEP_GOING = {"ignore_cleanup_errors": True} if sys.version_info >= (3, 10) else {}  # a Mac's own Python is 3.9 and does not know this option
 LIMIT = 600  # seconds, for all resolutions with an old shader compiler on a slow computer
 SOFTWARE = ("soft", "software", "cpu")
 
@@ -59,7 +60,7 @@ def warm(command, cache, compiler, version, limit=LIMIT):
     """True when the card drew the game's first two pictures, None when there is no card that the game can use."""
     cache.mkdir(parents=True, exist_ok=True)
     log = cache / "easy-setup-card.log"
-    with tempfile.TemporaryDirectory(prefix="card-", dir=cache, ignore_cleanup_errors=True) as folder, log.open("wb") as output:
+    with tempfile.TemporaryDirectory(prefix="card-", dir=cache, **KEEP_GOING) as folder, log.open("wb") as output:
         status = run_bounded([*command, "--game-dir", folder, "--no-record", "--window", "--frames", "2"], limit, cwd=folder,
                              env=environment(cache, compiler, version), stdout=output)
     text = log.read_text(encoding="utf-8", errors="replace")

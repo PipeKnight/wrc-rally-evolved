@@ -4,6 +4,8 @@ Older tests are in [windows-probe.md](windows-probe.md) and [slow-stages.md](slo
 
 ## Since 1.0.4, not released yet
 
+- **After 1.0.5: the last two steps of the setup on a Mac with Apple's own Python.** That is 3.9, and `Warm-Card.py` and `Tidy-Build.py` used an option of `tempfile` from 3.10. In 1.0.5 and before, these steps end with an error there: the card is not prepared and
+  the build's files are not deleted. That is read from the code, I have not run it on a Mac. `scripts/test_python39.py` looks for such calls in all packaged scripts.
 - **A setup that is closed during its second build catches up.** The setup takes the vector programs out of the running game and builds the game once more with them. It noted "done" when it had taken them. Closed after that, the next setup left
   the game without them, and they were compiled while playing, until the next version. So in every version since 0.2.27. Now the note counts only when that build is finished, on Linux and macOS the next setup also brings back the runner of the first build. Seen with the real disc on Linux:
   a setup ended at 68 % went on with 0 built-in programs, and its unseen race compiled 222. `scripts/test_vector_programs.py` and, on Windows, `scripts/Test-VectorPrograms.ps1` have it; the scripts of before fail both. A folder that an older version left

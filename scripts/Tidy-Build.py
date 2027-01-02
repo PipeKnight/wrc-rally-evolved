@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 
+KEEP_GOING = {"ignore_cleanup_errors": True} if sys.version_info >= (3, 10) else {}  # a Mac's own Python is 3.9 and does not know this option
 BUILD = ("build/tools", "build/cxx_flags", r"build/runtime-native-\d+", "generated/{game}", "third_party/wgpu-native/lib", "third_party/sdl2")
 RUNNER = ("CMakeFiles", r"CMakeCache\.txt", r"cmake_install\.cmake", r"build\.ninja", r"\.ninja_deps", r"\.ninja_log", r"ninja\.log", r"lowopt\.txt", r"\.port-config",
           r"libps2(game|runtime)\.a", r"librecomp_rc\.a", r"(ee|vu)recomp(\.exe)?", r"rcheevos\.zip", "rcheevos-[0-9a-f]{40}",
@@ -67,7 +68,7 @@ def starts(command, folder, compiler, store):
     """Whether the finished game still runs, with the software renderer."""
     env = {name: value for name, value in os.environ.items() if not name.upper().startswith(("PS2_", "SDL_"))}
     try:
-        with tempfile.TemporaryDirectory(dir=folder, ignore_cleanup_errors=True) as temp:
+        with tempfile.TemporaryDirectory(dir=folder, **KEEP_GOING) as temp:
             env.update(PS2_GS="software", PS2_THREADS="0", PS2_LANGUAGE="1", PS2_EE_LIVE=str(store), PS2_EE_CXX=str(compiler), PS2_VU_CXX=str(compiler), PS2_EE_LIVE_BG="0",
                        PS2_EE_LIVE_REPEATED_INTERPRET="1", PS2_INTERP_RANGE="00257220,00257600")
             done = subprocess.run([*command, "--game-dir", temp, "--no-record", "--frames", str(FRAMES)], cwd=temp, env=env, stdin=subprocess.DEVNULL,
