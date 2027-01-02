@@ -34,4 +34,4 @@ Guest cycles and memory are equal in all of them. The rule of 1.1.0 showed no wr
 
 ## Still to do on the phone
 
-Races with all four discs, the touch controls, the update from 1.1.0, 1.1.0 and 1.2.0 in turns, 20 minutes with the clock.
+20 minutes of a race with the clock, in both games. Races with all four discs, the touch controls, the update from 1.1.0 and the comparison with it are done: see [the notes of 2 January](phone-2027-01-02.md).
