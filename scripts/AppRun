@@ -143,6 +143,8 @@ steps=  # 1: the build writes progress lines for the launcher
 if [[ $mode == prepare ]]; then steps=1; fi
 runner="$runner_dir/ps2run"
 ready="$runner_dir/.wrc-ready"
+# A setup that was closed during the second build below may have left half a runner. The one of the first build is good.
+if (( ! direct )) && [[ -f "$runner.first" ]]; then mv -f -- "$runner.first" "$runner"; fi
 if [[ ! -x "$runner" || ! -f "$ready" || $(<"$ready") != "$runner_revision" ]]; then
     [[ $direct == 0 ]] || fail 3 'Run --prepare with this disc before using --direct.'
     if [[ $mode == prepare ]]; then echo 'progress 0.15 Building the native runner'; fi
@@ -180,6 +182,8 @@ if (( ! direct )); then
             mv -f -- "$runner.first" "$runner"
             rm -f -- "$backend/games/$slot/.vector-programs"
             echo 'The vector programs were not built in. They are compiled while playing.' >&2
+        else
+            python3 -B -I "$support/Vector-Programs.py" --backend "$backend" --game "$slot" --built || true
         fi
         rm -f -- "$runner.first"
     fi

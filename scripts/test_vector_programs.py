@@ -3,6 +3,8 @@
 import hashlib
 import importlib.util
 import io
+import os
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -141,6 +143,43 @@ class VectorPrograms(unittest.TestCase):
         code, said, failed, stamped = self.run_step(start, lambda _: {})
         self.assertEqual((code, failed, stamped), (0, "", True))
         self.assertIn("not known", said)
+
+    def test_a_setup_that_is_closed_before_the_build_gets_the_programs_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            game = Path(folder) / "games/made-up"
+            game.mkdir(parents=True)
+
+            def step(*more):
+                arguments = ["Vector-Programs.py", "--backend", folder, "--game", "made-up", *more]
+                with patch.object(vectors.sys, "argv", arguments), patch.object(vectors, "programs", lambda _: {"vu1/A_0000.bin": b"a"}), \
+                        patch.object(vectors.subprocess, "run", lambda *_, env, **__: Path(env["PS2_DUMP"]).write_bytes(b"\0")), \
+                        redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    return vectors.main()
+
+            self.assertEqual(step("--built"), 1)  # nothing was taken yet
+            self.assertEqual([step("--disc", "disc.iso") for _ in range(2)], [3, 3])  # closed after the first
+            self.assertEqual([step("--built"), step("--disc", "disc.iso")], [0, 0])
+
+    @unittest.skipIf(os.name == "nt" or not shutil.which("bash"), "AppRun is for Linux and macOS")
+    def test_the_linux_setup_builds_them_in_after_an_interruption(self):
+        """The lines of AppRun around the second build, with a made-up build and a made-up step beside the real order of calls."""
+        script = (Path(__file__).parent / "AppRun").read_text(encoding="utf-8")
+        first = script[script.index('if (( ! direct )) && [[ -f "$runner.first" ]]'):].split("\n")[0]
+        second = script[script.index("    code=0\n    python3 -B"):script.index("    warm_options=()")]
+        with tempfile.TemporaryDirectory() as folder:
+            top = Path(folder)
+            (top / "scripts").mkdir()
+            (top / "scripts/port.sh").write_bytes(b'#!/usr/bin/env bash\necho build >>calls\nif [[ -n "${CUT:-}" ]]; then echo half >runner; kill -KILL $PPID; fi\necho whole >runner\n')
+            (top / "scripts/port.sh").chmod(0o755)
+            (top / "Vector-Programs.py").write_bytes(b'import pathlib, sys\ns = pathlib.Path("stamp")\nif "--built" in sys.argv: s.write_text("built")\n'
+                                                     b'elif not s.exists() or s.read_text() != "built": s.write_text("waits"); sys.exit(3)\n')
+            (top / "runner").write_bytes(b"first\n")
+            (top / "runner").chmod(0o755)
+            (top / "run.sh").write_bytes(("set -euo pipefail\ndirect=0 mode=play steps= support=. backend=. slot=x disc=d runner=./runner\n" + first + "\ncat runner >>calls\n" + second).encode())
+            for cut in ("1", "", ""):
+                subprocess.run(["bash", "run.sh"], cwd=folder, env=dict(os.environ, CUT=cut), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+            self.assertEqual((top / "calls").read_text().split(), ["first", "build", "first", "build", "whole"])
+            self.assertEqual([(top / "runner").read_text(), (top / "stamp").read_text()], ["whole\n", "built"])
 
 
 if __name__ == "__main__":

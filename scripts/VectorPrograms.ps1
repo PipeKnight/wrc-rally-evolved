@@ -37,5 +37,7 @@ function Add-VectorPrograms {
         [IO.File]::WriteAllBytes($Runner, $before)
         [IO.File]::Delete((Join-Path $Backend "games/$Game/.vector-programs"))
         Write-Host 'The vector programs were not built in. They are compiled while playing.'
+    } else {
+        & $Python -B -I $Script --backend $Backend --game $Game --built 2>&1 | ForEach-Object { Write-Host $_.ToString() }
     }
 }

@@ -1,6 +1,7 @@
 """Take the vector unit programs from the player's disc, so that setup compiles them into the game.
 
 usage: Vector-Programs.py --disc ISO --backend DIR --game SLOT
+       Vector-Programs.py --backend DIR --game SLOT --built     after that build: note that the programs are in the game
 
 The runner compiles a program of the second vector unit when the game first starts it, and interprets it until then. The setup drive through
 Monte Carlo SS1 meets only the programs of that stage, so other rallies stuttered while theirs were compiled. Programs of the first
@@ -17,7 +18,8 @@ Another edition of the game has its table elsewhere. There the script searches t
 after the way of tools/vectors.py in this author's Kaido Battle 2 Recomp. In the known edition it finds 444 of the 449
 starts of the second unit, and more that the game may never use, so that edition keeps its list.
 
-Exit code 3: files written, run port.sh once more. 0: nothing to do, or a game version that is not known here (it plays, only slower).
+Exit code 3: files written, run port.sh once more and then this script with --built; a setup that is closed
+before that gets 3 again. 0: nothing to do, or a game version that is not known here (it plays, only slower).
 """
 
 import argparse
@@ -30,6 +32,7 @@ import tempfile
 from pathlib import Path
 
 FRAMES, LIMIT = 60, 300
+NOT_BUILT = " not built yet"  # behind the stamp until the game has been built with the programs
 FIRST_TIME = 946_728_000  # 1 January 2000, earlier than anything recorded while playing
 TABLE = (0x44FD14, 0x23D3C, "43484d4fb4d8bf11398663abfd03292eecdb035b9da4a66d0c60e51208d3208f")  # address, bytes, SHA-256
 BASE = 0x454914  # 248 bytes that stay at the start of the second unit's memory; the others are loaded behind them, one at a time
@@ -202,18 +205,27 @@ def write(game, files):
 
 
 def take():
-    """3 when programs were written, 0 when there is nothing to do. A failure leaves no stamp, so the next setup tries again."""
+    """3 when programs were written, 0 when there is nothing to do. A failure leaves no stamp, so the next setup tries again. Until the game is
+    built with the programs the stamp says so and counts for nobody: a setup that was closed in between once left a game without them for good."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--disc", required=True, type=Path)
+    parser.add_argument("--disc", type=Path)
     parser.add_argument("--backend", required=True, type=Path)
     parser.add_argument("--game", required=True)
+    parser.add_argument("--built", action="store_true")
     args = parser.parse_args()
+    if not (args.disc or args.built):
+        parser.error("--disc is missing")
     game = args.backend.resolve() / "games" / args.game
     runner = args.backend.resolve() / f"build/native-{args.game}/ps2run"
     if os.name == "nt":
         runner = runner.with_suffix(".exe")
     done = game / ".vector-programs"
     stamp = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    if args.built:
+        if done.read_text(encoding="ascii") != stamp + NOT_BUILT:
+            raise ValueError("no programs were waiting for a build")
+        done.write_text(stamp, encoding="ascii")
+        return 0
     if done.is_file() and done.read_text(encoding="ascii") == stamp:
         return 0
     with tempfile.TemporaryDirectory(dir=game) as folder:
@@ -226,7 +238,7 @@ def take():
                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         files = programs(dump.read_bytes())
     write(game, files)
-    done.write_text(stamp, encoding="ascii")
+    done.write_text(stamp + NOT_BUILT if files else stamp, encoding="ascii")
     if not files:
         print("Vector programs: this version of the game is not known, they are compiled while playing.")
         return 0

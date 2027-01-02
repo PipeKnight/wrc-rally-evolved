@@ -96,6 +96,15 @@ try {
     [void](Invoke-Step)
     Assert ((Get-Built) -eq 0) 'a second setup does not build again'
 
+    Write-Host '== closed during the second build'
+    Reset-Game
+    & $python -B -I $script --disc $disc --backend $backend --game 'made-up' | Write-Host
+    Assert ($LASTEXITCODE -eq 3 -and [IO.File]::Exists($stamp)) 'the programs are taken, and the setup ends here'
+    [void](Invoke-Step)
+    Assert ((Get-Built) -eq 1) 'the next setup builds them in'
+    [void](Invoke-Step)
+    Assert ((Get-Built) -eq 0) 'and the one after it does not'
+
     Write-Host '== wrong checksum'
     Reset-Game
     $good = [IO.File]::ReadAllBytes($memory)

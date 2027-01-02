@@ -5,6 +5,7 @@
 - **No start repeats a preparation that did not finish.** The EXE and the AppImage tried it again before every start, for many minutes. Now the game simply starts.
 - **A window in the background lets go of the controller.** If you held the throttle and switched to another window, the car drove on.
 - **Windows: a quicker start on some PCs.** With many PowerShell modules installed, Windows could look through all of them before the game started, for several seconds or longer.
+- **A setup that was closed at the wrong moment catches up.** If it was closed while it built the game for the second time, at 60 to 74 %, the game stayed without its prepared vector programs and compiled them during the races, which stutters. It was so in all versions since 0.2.27. This update also repairs such an installation.
 - **Slow computers get more time for the setup.** One step was ended after an hour, even if it was still working.
 
 ### Start here
