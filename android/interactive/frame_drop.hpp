@@ -34,6 +34,11 @@ inline bool hidden = false, mute = false;       // mute: uploads stay away as we
 inline bool dropping = false;
 constexpr unsigned kStill = 8;                   // fields: a game that shows the same buffer for so long draws into it directly
 inline unsigned still = 0;
+// A loading screen is drawn once, and then only the turning wheel in it: were that one picture left out, the wheel would turn over the menu before it.
+// Menus and loading screens are quick to draw, so nothing is gained there. A picture goes only after kBusy pictures in a row with at least `busy` draws.
+constexpr unsigned kBusy = 8;
+inline unsigned busy = 0;                        // primitives, strips or meshes, a number measured for each game; 0: every picture may go
+inline unsigned work = 0, loaded = 0;            // draws of this picture, and pictures in a row that had enough of them
 inline unsigned row = 0, buffer = ~0u, last_mark = 0;
 inline std::array<bool, 512> shown{}, stale{};   // by FBP
 constexpr unsigned kRegular = 16;                // pictures in a row that must have drawn a side picture
@@ -59,6 +64,7 @@ inline void configure(unsigned most) {
     if (const char *v = std::getenv("PS2_FRAME_DROP_SLACK")) slack = std::atoi(v);
     if (const char *v = std::getenv("PS2_FRAME_DROP_HALF")) half = std::atoi(v) != 0;
     if (const char *v = std::getenv("PS2_FRAME_DROP_SINGLE")) single = std::atoi(v) != 0;
+    if (const char *v = std::getenv("PS2_FRAME_DROP_BUSY")) busy = unsigned(std::atoi(v));
     log = std::getenv("PS2_FRAME_DROP_LOG") != nullptr;
     hidden = blind || every;
     active = limit || log || hidden;
@@ -94,7 +100,9 @@ inline void turn(unsigned waiting) {
     ++pictures;
     dropped += dropping;
     row = dropping ? row + 1 : 0;
-    dropping = (!single || regular[scene] >= kRegular) && leave_out(waiting, row);
+    loaded = work < busy ? 0 : loaded + 1;
+    work = 0;
+    dropping = (!busy || loaded >= kBusy) && (!single || regular[scene] >= kRegular) && leave_out(waiting, row);
 }
 
 // One primitive or strip is about to go to the chip. `frame` is FRAME of its context.
@@ -107,6 +115,7 @@ inline void turn(unsigned waiting) {
         if (last == buffer && fbp != buffer && limit && !early) turn(queued);
         last = fbp;
     }
+    ++work;
     if (log) ++drawn[fbp];
     touched[fbp] = true;
     if (!shown[fbp]) return dropping && regular[fbp] >= kRegular;
